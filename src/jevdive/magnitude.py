@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,7 @@ class MagnitudeStatus:
     active_model: str
     address: str
     models: int
+    engine: str = ""  # the instanceId the service reports ("jevdive" = the engine JevDive started itself)
 
 
 def executable() -> str | None:
@@ -183,4 +185,196 @@ def describe(state: MagnitudeStatus | None = None) -> str:
     if not state.running:
         return f"Magnitude service is not running on {SERVICE} (start it with `magnitude serve` or the desktop app)"
     active = state.active_model or "no model loaded"
-    return f"Magnitude {state.version or '?'} at {state.address or SERVICE} | active model {active} | {state.models} models"
+    kind = engine_kind(health())
+    engine = f" | engine {kind}" if kind else ""
+    return f"Magnitude {state.version or '?'} at {state.address or SERVICE} | active model {active} | {state.models} models{engine}"
+
+
+# -- the engine JevDive runs itself ------------------------------------------
+#
+# Magnitude's inference engine is a standalone native binary (magnitude-inference.exe
+# plus its NVRTC runtime and model-planning catalog) that Setup installs from
+# Magnitude's GitHub release. JevDive starts it as its own sidecar with its own
+# model store and cache, so nothing else of Magnitude needs to be installed.
+
+ENGINE_COMPONENT = "magnitude-inference"
+ENGINE_PORT = 10100
+ENGINE_INSTANCE = "jevdive"
+
+
+def engine_folder() -> Path | None:
+    """Where Setup put the engine, when it is installed."""
+    try:
+        from jevdive.setup import Setup
+
+        setup = Setup()
+        component = setup.component(ENGINE_COMPONENT)
+    except Exception:
+        return None
+    return setup.binary(component).parent.parent if setup.binary(component) else None
+
+
+def engine_exe() -> Path | None:
+    try:
+        from jevdive.setup import Setup
+
+        setup = Setup()
+        binary = setup.binary(setup.component(ENGINE_COMPONENT))
+    except Exception:
+        return None
+    return binary if binary is not None and binary.exists() else None
+
+
+def installation_file() -> Path | None:
+    """The installation.json the engine is launched with."""
+    folder = engine_folder()
+    if folder is None:
+        return None
+    candidate = folder / "installation.json"
+    return candidate if candidate.exists() else None
+
+
+def service_base(port: int = ENGINE_PORT) -> str:
+    return f"http://127.0.0.1:{port}"
+
+
+def health(port: int = ENGINE_PORT, timeout: float = 2.0) -> dict | None:
+    """The engine's /health payload, or None when nothing answers."""
+    try:
+        with urllib.request.urlopen(service_base(port) + "/health", timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def engine_kind(payload: dict | None) -> str:
+    """"bundled" for the engine JevDive starts, "magnitude-service" for Magnitude's own app."""
+    if not payload:
+        return ""
+    if "instanceId" in payload:
+        return "bundled" if payload.get("instanceId") == ENGINE_INSTANCE else "bundled-other"
+    if payload.get("service") == "magnitude-acn":
+        return "magnitude-service"
+    return "unknown"
+
+
+def start_engine(port: int = ENGINE_PORT, *, model_store: str | Path | None = None, cache_root: str | Path | None = None, timeout: float = 120.0) -> subprocess.Popen:
+    """Start the bundled engine on 127.0.0.1:<port> and wait until /health answers."""
+    exe = engine_exe()
+    installation = installation_file()
+    if exe is None or installation is None:
+        raise MagnitudeError(
+            "the Magnitude inference engine is not installed yet: run `jevdive setup install magnitude-inference`"
+        )
+    from jevdive.setup import data_dir
+
+    home = data_dir() / "magnitude"
+    store = Path(model_store) if model_store else home / "models"
+    cache = Path(cache_root) if cache_root else home / "cache"
+    store.mkdir(parents=True, exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    home.mkdir(parents=True, exist_ok=True)
+    log_path = home / "engine.log"
+    args = [
+        str(exe),
+        "serve",
+        "--installation",
+        str(installation),
+        "--bind",
+        f"127.0.0.1:{port}",
+        "--instance-id",
+        ENGINE_INSTANCE,
+        "--model-store",
+        str(store),
+        "--cache-root",
+        str(cache),
+    ]
+    with open(log_path, "ab") as log:
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise MagnitudeError(f"the Magnitude engine exited during start-up (code {proc.returncode}); see {log_path}")
+        if health(port):
+            return proc
+        time.sleep(0.5)
+    proc.terminate()
+    raise MagnitudeError(f"the Magnitude engine did not become ready on port {port} within {int(timeout)} s; see {log_path}")
+
+
+def stop_engine(proc: subprocess.Popen, timeout: float = 10.0) -> None:
+    """Stop an engine this process started."""
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def service_pid(port: int = ENGINE_PORT) -> int | None:
+    """The process listening on 127.0.0.1:<port>, when one is."""
+    if sys.platform != "win32":
+        return None
+    try:
+        result = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=20, creationflags=CREATE_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in (result.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[1].endswith(f":{port}") and parts[3].upper() == "LISTENING":
+            try:
+                return int(parts[4])
+            except ValueError:
+                return None
+    return None
+
+
+def _image_of(pid: int) -> str:
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    line = (result.stdout or "").strip().splitlines()
+    if not line or not line[0].startswith('"'):
+        return ""
+    return line[0].split('","')[0].strip('"').lower()
+
+
+def stop_service(port: int = ENGINE_PORT) -> bool:
+    """Stop the engine listening on <port>, but only if it is magnitude-inference."""
+    pid = service_pid(port)
+    if pid is None:
+        return False
+    image = _image_of(pid)
+    if "magnitude-inference" not in image:
+        raise MagnitudeError(f"port {port} is held by {image or 'another process'} (pid {pid}), not the Magnitude engine")
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30, creationflags=CREATE_NO_WINDOW)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if health(port, timeout=1.0) is None:
+            return True
+        time.sleep(0.5)
+    return health(port, timeout=1.0) is None
+
+
+def ensure_engine(port: int = ENGINE_PORT, **kwargs) -> tuple[str, subprocess.Popen | None]:
+    """Make sure an engine answers on <port>: reuse one that does, else start ours."""
+    payload = health(port)
+    if payload:
+        return f"already running ({engine_kind(payload)})", None
+    return "started", start_engine(port, **kwargs)

@@ -144,15 +144,28 @@ drafter `--spec-type draft-dflash|draft-mtp|draft-dspark|draft-dflash2|draft-lil
 --spec-draft-n-max N --model-draft <gguf> --n-gpu-layers-draft 99`). `jevdive gpu` and the doctor's
 GPU check print the GPU, the llama-server build and its devices. There is no CPU code path.
 
-## Magnitude (local LLM engine)
+## Magnitude engine (bundled local LLM runtime)
 
-Magnitude is a separate Rust engine, not llama-server. It serves an OpenAI-compatible API at
-`http://127.0.0.1:10100/inference/v1`; `config.PRESETS["magnitude"]` points there and
-`Config.resolve()` asks `magnitude.default_model()` which model is loaded when none is set.
-`jevdive magnitude` wraps the CLI: `status` (service, version, active model, model count),
-`models`, `recommend` (Magnitude's hardware-ranked models with estimated tok/s and the
-speculative method it pairs: Mtp, DFlash, DSpark, DFlash2, LiLiCorr), `drafter <model> <auto|none|built-in|id>`,
-`load`, `stop`. The doctor adds a Magnitude check when the provider is `magnitude`.
+Magnitude's inference engine is a separate Rust stack, not llama-server. JevDive ships it:
+
+1. `setup.MANIFEST` pins `magnitude-inference` = Magnitude's `icn-base-windows-x64-msvc.tar.gz`
+   release artifact (0.3.48, SHA-256 pinned, 189 MB) and unpacks it to
+   `tools/magnitude-inference/` (`bin/magnitude-inference.exe`, `runtime/` NVRTC DLLs, `catalog/`
+   model planner bundle). Setup also writes the `installation.json` declaration the engine expects
+   next to `bin/` (`Component.files`). No Magnitude desktop app or CLI is required.
+2. `magnitude.start_engine(port)` runs `magnitude-inference.exe serve --installation ... --bind
+   127.0.0.1:<port> --instance-id jevdive --model-store <data>/magnitude/models --cache-root
+   <data>/magnitude/cache` and waits for `/health` (`{"instanceId":"jevdive",...}`). `stop_service`
+   kills only a `magnitude-inference` process on that port. `ensure_engine` reuses whatever already
+   answers (e.g. Magnitude's own service on 10100) or starts ours.
+3. The engine serves the OpenAI-compatible API at `http://127.0.0.1:10100/inference/v1` (`/v1/models`,
+   `/v1/chat/completions`, `/v1/responses`) plus its own API: `/api/v1/explore` (ranked models with
+   their drafter method), `/api/v1/downloads` (pull a model), `/api/v1/local-models`,
+   `/api/v1/model-assessments`, `/api/v1/hardware` (device selection), `/api/v1/candidates/drafters`.
+4. `config.PRESETS["magnitude"]` points at that URL and `Config.resolve()` asks
+   `magnitude.default_model()` which model is loaded when none is set. `jevdive magnitude`
+   exposes `start`, `stop`, `status`, `models`, `recommend`, `drafter`, `load`; the doctor adds a
+   Magnitude check when the provider is `magnitude`.
 
 ## Stopping
 

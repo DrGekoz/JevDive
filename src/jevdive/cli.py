@@ -259,7 +259,18 @@ def _cmd_magnitude(args) -> int:
             print(magnitude.load(args.model))
             return 0
         if action == "stop":
-            print(magnitude.stop(args.model))
+            if args.model and args.model not in ("engine", "service"):
+                print(magnitude.stop(args.model))
+                return 0
+            port = args.port or magnitude.ENGINE_PORT
+            stopped = magnitude.stop_service(port)
+            print(f"engine stopped on port {port}" if stopped else f"no engine was listening on port {port}")
+            return 0
+        if action == "start":
+            port = args.port or magnitude.ENGINE_PORT
+            status, _proc = magnitude.ensure_engine(port)
+            payload = magnitude.health(port) or {}
+            print(f"engine {status} on port {port} ({magnitude.engine_kind(payload)})")
             return 0
         raise ValueError(f"unknown magnitude action {action!r}")
     except magnitude.MagnitudeError as e:
@@ -407,7 +418,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("gpu", help="check that local models run on the GPU (never the CPU)")
 
     p_mag = sub.add_parser("magnitude", help="the local LLM engine: status, models, recommendations, drafter")
-    p_mag.add_argument("action", nargs="?", choices=["status", "models", "recommend", "drafter", "load", "stop"], default="status")
+    p_mag.add_argument("action", nargs="?", choices=["status", "models", "recommend", "drafter", "load", "stop", "start"], default="status")
+    p_mag.add_argument("--port", type=int, help="engine port (default 10100)")
     p_mag.add_argument("model", nargs="?", help="model id (drafter, load, stop)")
     p_mag.add_argument("drafter", nargs="?", help="auto, none, built-in, a model id, an HF reference or a GGUF path")
 

@@ -56,7 +56,7 @@ The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs
 - Stop any time: the shortcut again, Esc twice, or **Stop**
 - Keys in Windows Credential Manager, never in `config.json`
 - GPU-only local inference: the managed llama-server is the CUDA build, `jevdive gpu` and `jevdive doctor` verify the GPU and the CUDA build, and any launch goes through `gpu.llama_args` (`--device CUDA0 --gpu-layers 99`, flash attention on, drafter speculation when given) - there is no CPU fallback
-- Local LLMs through Magnitude: `provider: magnitude` resolves the loaded model from the service, `jevdive magnitude` exposes status, models, recommendations and drafter pairing
+- Local LLMs through a bundled Magnitude engine: Setup installs `magnitude-inference` from Magnitude's release, `jevdive magnitude start` runs it as JevDive's sidecar (own model store and cache), `provider: magnitude` resolves the loaded model from it, and `jevdive magnitude` exposes status, models, recommendations and drafter pairing
 - Decision loop: reads the focused window through cua-driver, builds a closed candidate table from its controls, asks a decision model (deterministic mock, or a local Kev-4B llama-server over `/v1/systemone`), validates the answer, gates risky clicks behind Allow, clicks through the driver and verifies the change from a fresh observation
 - Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart
 - General: call toggle (default Ctrl+Shift+Space; press it again to stop), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once
@@ -82,17 +82,23 @@ jevdive decide "press Seven" --provider mock                       # one decisio
 jevdive decide "press Nine" --provider kev --base-url http://127.0.0.1:8010   # same, answered by a local Kev-4B llama-server
 
 jevdive gpu                           # GPU + CUDA llama-server check (local models never run on the CPU)
-jevdive magnitude status              # the local LLM engine: service, version, loaded model
+jevdive magnitude start               # start JevDive's own Magnitude engine on 127.0.0.1:10100
+jevdive magnitude status              # the engine, version, loaded model, and whether it is ours
 jevdive magnitude recommend           # Magnitude's ranked models for this GPU, with speed and drafter method
 jevdive magnitude drafter <model> auto   # pair a model with its drafter (or none / built-in / an id)
+jevdive magnitude stop                # stop the engine on the port
 ```
 
-Local LLMs go through **Magnitude** (`provider: magnitude`, its OpenAI-compatible service at
-`http://127.0.0.1:10100/inference/v1`). Magnitude is its own Rust engine, not llama-server: it picks
-the quant that fits this GPU, pairs each model with a drafter for speculative decoding (MTP, DFlash,
-DSpark, DFlash2, LiLiCorr) and streams experts when a model is bigger than VRAM. The local Kev
-decision servers run on llama-server's CUDA build with the same speed-ups: flash attention,
-continuous batching, explicit KV cache type and `--spec-type` with a draft model (`gpu.llama_args`).
+Local LLMs run on **Magnitude's inference engine, bundled with JevDive** (`provider: magnitude`,
+OpenAI-compatible at `http://127.0.0.1:10100/inference/v1`). Setup installs the engine binary
+(`magnitude-inference.exe` plus its NVRTC runtime and model-planning catalog, pinned by SHA-256 from
+Magnitude's GitHub release) into JevDive's own tools folder, and `jevdive magnitude start` runs it as
+JevDive's sidecar with JevDive's own model store and cache - Magnitude's desktop app and CLI are not
+needed. The engine is its own Rust inference stack, not llama-server: it picks the quant that fits
+this GPU, pairs each model with a drafter for speculative decoding (MTP, DFlash, DSpark, DFlash2,
+LiLiCorr) and streams experts when a model is bigger than VRAM. The local Kev decision servers run on
+llama-server's CUDA build with the same speed-ups: flash attention, continuous batching, explicit KV
+cache type and `--spec-type` with a draft model (`gpu.llama_args`).
 
 Desktop shell:
 

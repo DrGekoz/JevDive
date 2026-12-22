@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.error
@@ -62,6 +63,9 @@ class Component:
     needs: tuple[str, ...] = ()
     # companion archives (url, sha256, size) unpacked into the same folder, e.g. the CUDA runtime DLLs
     extra: tuple[tuple[str, str, int], ...] = ()
+    # small files written into the folder after unpacking (relative name, content), e.g. the
+    # installation declaration an engine binary expects next to its bin/ folder
+    files: tuple[tuple[str, str], ...] = ()
 
 
 # Pinned versions. Bump one here and the status check notices on the next start.
@@ -98,6 +102,25 @@ MANIFEST: tuple[Component, ...] = (
                 "https://github.com/ggml-org/llama.cpp/releases/download/b13599/cudart-llama-bin-win-cuda-12.4-x64.zip",
                 "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
                 391443627,
+            ),
+        ),
+    ),
+    Component(
+        "magnitude-inference",
+        "Magnitude inference engine",
+        "0.3.48",
+        what="Runs local LLMs on the GPU: quant choice, drafter pairing, expert streaming.",
+        url=(
+            "https://github.com/magnitudedev/magnitude/releases/download/"
+            "%40magnitudedev%2Fcli%400.3.48/magnitude-icn-base-windows-x64-msvc.tar.gz"
+        ),
+        sha256="4ad9ab89d5bb63d95a1c87fa7ca1104d22d3f5d42589edf010bc39d4c622c9bd",
+        size=189009265,
+        binary="bin/magnitude-inference.exe",
+        files=(
+            (
+                "installation.json",
+                '{"nativeBuild":"0.1.0+src.5ec2583947c2971e3ddceef9","schemaVersion":1}',
             ),
         ),
     ),
@@ -357,7 +380,8 @@ class Setup:
     def _install_zip(self, c: Component, progress: Progress) -> None:
         if not c.url or not c.sha256:
             raise SetupError(f"{c.label} has no pinned download")
-        archive = self.root / "downloads" / f"{c.id}-{c.version}.zip"
+        suffix = ".tar.gz" if c.url.lower().endswith((".tar.gz", ".tgz")) else ".zip"
+        archive = self.root / "downloads" / f"{c.id}-{c.version}{suffix}"
         self._download(c.url, archive, c.sha256, c.size, progress)
         progress(state="extracting", text="Unpacking…")
         tools = self.root / "tools"
@@ -367,8 +391,12 @@ class Setup:
         shutil.rmtree(old, ignore_errors=True)
         staging.mkdir(parents=True)
         try:
-            with zipfile.ZipFile(archive) as bundle:
-                self._extract(bundle, staging)
+            if suffix == ".tar.gz":
+                with tarfile.open(archive, "r:gz") as bundle:
+                    self._extract_tar(bundle, staging)
+            else:
+                with zipfile.ZipFile(archive) as bundle:
+                    self._extract(bundle, staging)
             for index, (url, sha256, size) in enumerate(c.extra):
                 companion = self.root / "downloads" / f"{c.id}-{c.version}-extra{index}.zip"
                 self._download(url, companion, sha256, size, progress)
@@ -389,6 +417,12 @@ class Setup:
             shutil.rmtree(staging, ignore_errors=True)
             shutil.rmtree(old, ignore_errors=True)
             archive.unlink(missing_ok=True)
+        for name, content in c.files:
+            written = (tools / c.id / name).resolve()
+            if tools.resolve() not in written.parents:
+                raise SetupError(f"refusing to write {name!r}")
+            written.parent.mkdir(parents=True, exist_ok=True)
+            written.write_text(content, encoding="utf-8")
         binary = self.binary(c)
         if binary is None or not binary.exists():
             raise SetupError(f"{c.label} unpacked without {c.binary}")
@@ -406,16 +440,33 @@ class Setup:
             bundle.extract(member, target)
 
     @staticmethod
+    def _extract_tar(bundle: tarfile.TarFile, target: Path) -> None:
+        root = target.resolve()
+        for member in bundle.getmembers():
+            name = Path(member.name.replace("\\", "/"))
+            if name.is_absolute() or ".." in name.parts:
+                raise SetupError(f"refusing to unpack {member.name!r}")
+            destination = (target / name).resolve()
+            if root != destination and root not in destination.parents:
+                raise SetupError(f"refusing to unpack {member.name!r}")
+        bundle.extractall(target, filter="data")
+
+    @staticmethod
     def _root_of(staging: Path, binary: str) -> Path:
-        """The folder that holds the binary: staging itself, or the single folder inside it."""
+        """The folder that holds the binary: staging itself, or the folder inside it.
+
+        ``binary`` may be nested (``bin/magnitude-inference.exe``); the folder
+        that gets installed is the one the whole tree hangs from.
+        """
         if (staging / binary).exists():
             return staging
         found = sorted(staging.rglob(binary))
-        if len(found) == 1:
-            return found[0].parent
-        if found:
-            return found[0].parent
-        return staging
+        if not found:
+            return staging
+        root = found[0].parent
+        for _ in range(len(Path(binary).parts) - 1):
+            root = root.parent
+        return root
 
     # -- downloads that resume and are checked ----------------------------------
 

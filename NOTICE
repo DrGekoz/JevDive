@@ -13,6 +13,8 @@ JevDive is built on top of, and would not exist without, these open-source proje
                      llama-server, hosts local Kev GGUFs over /v1/systemone.
   Magnitude          https://github.com/magnitudedev/magnitude     Apache License 2.0
                      Local LLM inference engine, hardware-based model recommendations and drafters.
+                     JevDive bundles Magnitude's released engine binary (magnitude-inference, icn-base
+                     artifact 0.3.48) unchanged, installed by Setup from Magnitude's GitHub release.
   Hugging Face       https://github.com/huggingface/huggingface_hub  Apache License 2.0
                      Model search, download and cache (with hf_transfer).
   HuggingFaceModelDownloader  https://github.com/bodaay/HuggingFaceModelDownloader  Apache License 2.0
