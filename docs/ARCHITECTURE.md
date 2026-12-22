@@ -414,6 +414,31 @@ yielding float32 chunks, and `.rate`.
   `save_settings` updates `speaker.voice` and hushes the speaker when speaking
   is turned off.
 
+## Speech-to-text: the sidecar, the catalog and Hugging Face
+
+* `stt_catalog.py` reads Handy's vendored `data/stt_catalog.json` (84 models) for
+  the Voice & STT tab; `stt_sidecar.py` is one `jevdive-stt --stream-jsonl`
+  process (stdout JSON lines in, `stop` / `select-model` on stdin). Its stderr is
+  drained into `Sidecar.stderr_tail` (a pipe nobody reads fills up and stalls the
+  sidecar) and the last line becomes the status error when the process dies badly.
+* Engine handlers: `stt.status`, `stt.catalog`, `stt.download`, `stt.start`,
+  `stt.stop`, `stt.select` (in place via `select-model` when running, else a
+  start) plus `stt.hf_search`, `stt.hf_files`, `stt.hf_download`.
+* `stt_hf.py` searches Hugging Face (`pipeline_tag=automatic-speech-recognition`,
+  `filter=gguf`) and reads each file's GGUF header with one HTTP range request
+  (`general.architecture`, `general.name`, `stt.capability.streaming`).
+  `supported()` is the catalog's `family` values minus the speaker, VAD and
+  diarisation-only models; no aliases, so an LLM's `qwen3`/`llama` never matches.
+  `stt.hf_download` probes again and raises before downloading when the verdict
+  is incompatible; a catalog file keeps its catalog id (`stt_catalog.id_for_filename`),
+  anything else is listed as a custom model under its file stem.
+* `config.stt_model` is the sidecar's model id (catalog id or file stem, empty
+  until chosen); `config.stt_api_model` (default `whisper-1`) is the provider's
+  API transcription model for the cloud fallback. `load_config` resets a
+  `stt_model` that is not a catalog id (a cloud name from an older config).
+* `_stt_installed` lists a catalog model when any of its quants is on disk (the
+  default quant preferred), then any other `.gguf` as `custom: true`.
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;

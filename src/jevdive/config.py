@@ -102,7 +102,7 @@ class Config:
     speak_captions: bool = False  # off by default: say on-screen captions out loud, when the speak extra is installed
     speaker_voice: str = "af_heart"  # a Kokoro voice; Settings lists them
 
-    stt_model: str = "whisper-1"
+    stt_api_model: str = "whisper-1"  # the provider's API transcription model (when no local model runs)
     speech_model: str = "parakeet"  # on this PC: "parakeet", or "whisper" for Whisper base.en only
     stt_base_url: str | None = None
     stt_api_key: str | None = None
@@ -191,6 +191,11 @@ def load_config(path: Path | None = None) -> Config:
 
     if cfg.speaker_voice not in KOKORO_VOICES:  # a voice from an older engine, or a hand-edited config
         cfg.speaker_voice = Config.speaker_voice
+    if cfg.stt_model:
+        from jevdive import stt_catalog
+
+        if cfg.stt_model not in {row["id"] for row in stt_catalog.rows()}:
+            cfg.stt_model = ""  # a cloud model name from an older config; the sidecar needs a catalog id
     for env, attr in _ENV_OVERRIDES.items():
         if os.environ.get(env):
             setattr(cfg, attr, os.environ[env])

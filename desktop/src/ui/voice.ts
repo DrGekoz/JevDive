@@ -1,13 +1,15 @@
 // The Voice & STT tab: the jevdive-stt sidecar, Handy's speech models from its
 // vendored catalog, downloads, and the microphone level.
 
-import type { EngineEvent, JevDiveApi, SttModel, SttStatus } from '../shared/ipc';
+import type { EngineEvent, JevDiveApi, SttHfFile, SttHfRepo, SttModel, SttStatus } from '../shared/ipc';
 
 const api = window.jevdive as JevDiveApi;
 let say: (text: string, tone?: 'ok' | 'error' | '') => void = () => undefined;
 let status: SttStatus | null = null;
 let models: SttModel[] = [];
 let query = '';
+let hfRows: SttHfRepo[] = [];
+const hfFilesByRepo = new Map<string, SttHfFile[]>();
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
@@ -100,6 +102,106 @@ function renderModels(): void {
   list.replaceChildren(...models.map(modelRow));
 }
 
+function count(value: number): string {
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
+  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
+  return String(value);
+}
+
+function hfFileRow(repo: string, file: SttHfFile): HTMLLIElement {
+  const item = el('li', 'dp__file');
+  item.append(el('span', 'dp__file-name', file.path.split('/').pop() ?? file.path));
+  if (file.quant) item.append(el('span', 'dp__tag', file.quant));
+  item.append(el('span', 'dp__file-size', bytes(file.size_bytes)));
+  const verdict = el(
+    'span',
+    file.compatible ? 'badge' : 'badge badge--off',
+    file.compatible ? `Compatible${file.architecture ? ` · ${file.architecture}` : ''}` : `Incompatible${file.architecture ? ` · ${file.architecture}` : ''}`,
+  );
+  if (!file.compatible && file.reason) verdict.title = file.reason;
+  item.append(verdict);
+  if (file.compatible && file.streaming) item.append(el('span', 'badge', 'Streaming'));
+  const download = el('button', 'btn btn--small', file.compatible ? 'Download' : 'Refused');
+  download.type = 'button';
+  download.dataset.action = 'stt-hf-download';
+  download.dataset.repo = repo;
+  download.dataset.file = file.path;
+  download.dataset.sha = file.sha256;
+  download.dataset.size = String(file.size_bytes);
+  download.disabled = !file.compatible;
+  if (!file.compatible && file.reason) download.title = file.reason;
+  item.append(download);
+  return item;
+}
+
+function renderSttHf(): void {
+  const list = $<HTMLUListElement>('.stt__hf');
+  if (!hfRows.length) {
+    list.replaceChildren();
+    return;
+  }
+  list.replaceChildren(
+    ...hfRows.map((repo) => {
+      const row = el('li', 'dp__row');
+      row.dataset.repo = repo.id;
+      const head = el('div', 'dp__head');
+      head.append(el('span', 'dp__name', repo.id), el('span', 'dp__model', `↓ ${count(repo.downloads)} · ♥ ${count(repo.likes)}`));
+      if (repo.gated) head.append(el('span', 'badge badge--off', 'Gated'));
+      row.append(head);
+      const files = el('button', 'btn btn--small', 'Check files');
+      files.type = 'button';
+      files.dataset.action = 'stt-hf-files';
+      files.dataset.repo = repo.id;
+      row.append(files);
+      const cached = hfFilesByRepo.get(repo.id);
+      if (cached) {
+        const fileList = el('ul', 'dp__files');
+        fileList.replaceChildren(...cached.map((file) => hfFileRow(repo.id, file)));
+        row.append(fileList);
+      }
+      return row;
+    }),
+  );
+}
+
+async function searchSttHf(): Promise<void> {
+  const text = $<HTMLInputElement>('#stt_hf_query').value.trim();
+  if (!text) {
+    say('Type a speech model name to search for.', 'error');
+    return;
+  }
+  say(`Searching Hugging Face for “${text}”…`);
+  try {
+    hfRows = (await api.request('stt.hf_search', { query: text, limit: 15 })) as SttHfRepo[];
+    hfFilesByRepo.clear();
+    renderSttHf();
+    say(hfRows.length ? `${hfRows.length} speech repositories. Check files to see the header verdict.` : 'Nothing matched.', hfRows.length ? 'ok' : '');
+  } catch (error) {
+    say((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+  }
+}
+
+async function checkSttHfFiles(repo: string): Promise<void> {
+  try {
+    const files = (await api.request('stt.hf_files', { repo })) as SttHfFile[];
+    hfFilesByRepo.set(repo, files);
+    renderSttHf();
+    const ok = files.filter((file) => file.compatible).length;
+    say(files.length ? `${ok} of ${files.length} files load in transcribe.cpp.` : `${repo} holds no GGUF files.`, files.length ? 'ok' : '');
+  } catch (error) {
+    say((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+  }
+}
+
+async function downloadSttHf(repo: string, file: string, sha: string, size: number): Promise<void> {
+  try {
+    await api.request('stt.hf_download', { repo, filename: file, sha256: sha, size });
+    say(`Downloading ${file.split('/').pop()}…`);
+  } catch (error) {
+    say((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+  }
+}
+
 export async function loadVoice(): Promise<void> {
   try {
     status = (await api.request('stt.status')) as SttStatus;
@@ -163,12 +265,23 @@ export function initVoiceTab(notify: (text: string, tone?: 'ok' | 'error' | '') 
       query = $<HTMLInputElement>('#stt_query').value.trim();
       void loadVoice();
     }
+    if (action === 'stt-hf-search') void searchSttHf();
+    if (action === 'stt-hf-files') void checkSttHfFiles(target!.dataset.repo ?? '');
+    if (action === 'stt-hf-download') {
+      void downloadSttHf(target!.dataset.repo ?? '', target!.dataset.file ?? '', target!.dataset.sha ?? '', Number(target!.dataset.size ?? 0));
+    }
   });
   $<HTMLInputElement>('#stt_query').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
       query = $<HTMLInputElement>('#stt_query').value.trim();
       void loadVoice();
+    }
+  });
+  $<HTMLInputElement>('#stt_hf_query').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void searchSttHf();
     }
   });
 }

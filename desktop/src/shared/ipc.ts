@@ -39,6 +39,9 @@ export const ENGINE_REQUESTS = [
   'stt.start',
   'stt.stop',
   'stt.select',
+  'stt.hf_search',
+  'stt.hf_files',
+  'stt.hf_download',
   'call.status',
 ] as const;
 export const ENGINE_COMMANDS = [
@@ -272,7 +275,29 @@ export interface SttInstalled {
   name: string;
   file: string;
   size: number;
-  streaming: boolean;
+  streaming: boolean | null;
+  custom: boolean;
+}
+
+export interface SttHfRepo {
+  id: string;
+  downloads: number;
+  likes: number;
+  gated: boolean;
+  pipeline: string;
+  tags: string[];
+  updated: string;
+}
+
+export interface SttHfFile {
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  quant: string;
+  architecture: string;
+  compatible: boolean;
+  reason: string;
+  streaming: boolean | null;
 }
 
 export interface SttStatus {

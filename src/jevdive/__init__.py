@@ -1,3 +1,3 @@
 """JevDive: an open-source desktop agent that sees your screen and acts in your apps."""
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"

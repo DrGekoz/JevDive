@@ -664,17 +664,36 @@ class Engine:
 
         directory = self._stt_dir()
         rows = []
+        known: set[str] = set()
         if directory.is_dir():
             for item in stt_catalog.rows():
-                file = item.get("file") or {}
-                if file.get("filename") and (directory / file["filename"]).is_file():
+                files = [f for f in (item.get("files") or []) if f.get("filename") and (directory / f["filename"]).is_file()]
+                if not files:
+                    continue
+                default = (item.get("file") or {}).get("filename")
+                chosen = next((f for f in files if f["filename"] == default), files[0])
+                rows.append(
+                    {
+                        "id": item["id"],
+                        "name": item["name"],
+                        "file": chosen["filename"],
+                        "size": chosen.get("size", 0),
+                        "streaming": item["streaming"],
+                        "custom": False,
+                    }
+                )
+                known.update(f["filename"] for f in files)
+        if directory.is_dir():
+            for path in sorted(directory.glob("*.gguf")):  # a model found on Hugging Face, not in the catalog
+                if path.name not in known and not path.name.endswith(".part"):
                     rows.append(
                         {
-                            "id": item["id"],
-                            "name": item["name"],
-                            "file": file["filename"],
-                            "size": file.get("size", 0),
-                            "streaming": item["streaming"],
+                            "id": path.stem,
+                            "name": path.stem,
+                            "file": path.name,
+                            "size": path.stat().st_size,
+                            "streaming": None,
+                            "custom": True,
                         }
                     )
         return rows
@@ -738,6 +757,72 @@ class Engine:
 
         threading.Thread(target=work, daemon=True).start()
         return download.to_wire()
+
+    def stt_hf_search(self, msg: dict) -> list:
+        from jevdive import stt_hf
+
+        return stt_hf.search(str(msg.get("query") or "").strip(), int(msg.get("limit") or 15))
+
+    def stt_hf_files(self, msg: dict) -> list:
+        from jevdive import stt_hf
+
+        repo = str(msg.get("repo") or "").strip()
+        if not repo:
+            raise ValueError("repo is required")
+        return stt_hf.files(repo, str(msg.get("revision") or "main"))
+
+    def stt_hf_download(self, msg: dict) -> dict:
+        """Download one GGUF from Hugging Face into the speech models folder, after its header
+        says transcribe.cpp can load it: an incompatible file is refused before any bytes move."""
+        from jevdive import decision_tab, stt_hf
+
+        repo = str(msg.get("repo") or "").strip()
+        filename = str(msg.get("filename") or "").strip()
+        if not repo or not filename:
+            raise ValueError("repo and filename are required")
+        revision = str(msg.get("revision") or "main")
+        verdict = stt_hf.probe(repo, filename, revision)
+        if not verdict["compatible"]:
+            raise ValueError(f"Refused {filename}: {verdict['reason']}")
+
+        from jevdive import stt_catalog
+
+        directory = self._stt_dir()
+        name = Path(filename).name
+        model_id = stt_catalog.id_for_filename(name) or Path(name).stem  # a catalog file keeps its catalog id
+        key = "stt:" + repo + "/" + name
+        download = decision_tab.Download(repo, name, directory / name)
+        download.total = int(msg.get("size") or 0)
+        self.downloads[key] = download
+
+        def work() -> None:
+            def progress(done: int, total: int) -> None:
+                download.done, download.total, download.state = done, total or download.total, "downloading"
+                self.emit({"type": "stt_download", **download.to_wire()})
+
+            try:
+                download.state = "downloading"
+                self.emit({"type": "stt_download", **download.to_wire()})
+                decision_tab.download_gguf(
+                    repo,
+                    filename,
+                    directory,
+                    revision=revision,
+                    sha256=str(msg.get("sha256") or ""),
+                    on_progress=progress,
+                    cancel=download.cancel,
+                )
+                download.state = "done"
+                if not self.cfg.stt_model:
+                    self.cfg.stt_model = model_id
+                    self.save(self.cfg)
+            except Exception as error:
+                download.state = "cancelled" if "cancelled" in str(error).lower() else "error"
+                download.error = str(error)[:300]
+            self.emit({"type": "stt_download", **download.to_wire()})
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"repo": repo, "filename": name, "model_id": model_id, "architecture": verdict["architecture"], **download.to_wire()}
 
     def stt_start(self, msg: dict) -> dict:
         import atexit
@@ -1316,6 +1401,9 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "stt.start": Engine.stt_start,
     "stt.stop": Engine.stt_stop,
     "stt.select": Engine.stt_select,
+    "stt.hf_search": Engine.stt_hf_search,
+    "stt.hf_files": Engine.stt_hf_files,
+    "stt.hf_download": Engine.stt_hf_download,
     "call.start": Engine.call_start,
     "call.stop": Engine.call_stop,
     "call.status": Engine.call_status,
@@ -1353,7 +1441,7 @@ def _wire_voice(engine: Engine) -> None:
         from jevdive.llm import make_stt_client
 
         def cloud(wav: bytes) -> str:
-            return voice.transcribe(make_stt_client(engine.cfg), engine.cfg.stt_model, wav)
+            return voice.transcribe(make_stt_client(engine.cfg), engine.cfg.stt_api_model, wav)
 
         engine.transcribe = cloud
     if engine.cfg.speech_model == "parakeet" and parakeet.runtime_available():  # takes over once it is ready

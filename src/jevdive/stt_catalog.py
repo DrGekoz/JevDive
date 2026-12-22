@@ -157,6 +157,18 @@ def file_for(model_id: str, quant: str = "") -> dict[str, Any]:
     return item["file"]
 
 
+def id_for_filename(filename: str) -> str:
+    """The catalog id of a file, or "" when the catalog does not know that file."""
+    name = filename.replace("\\", "/").split("/")[-1]
+    for entry in catalog().get("models", []):
+        if not isinstance(entry, dict):
+            continue
+        for file in _files(entry):
+            if file["filename"] == name:
+                return str(entry.get("id") or "")
+    return ""
+
+
 def languages_text(item: dict[str, Any]) -> str:
     codes: Iterable[str] = item.get("languages") or []
     return ", ".join(codes)

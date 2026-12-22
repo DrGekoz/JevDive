@@ -138,6 +138,14 @@
           </div>
           <ul class="dp__local stt__models" aria-label="Speech models"></ul>
 
+          <h3 class="behaviour">Find a speech model on Hugging Face <span class="field__note">header checked first</span></h3>
+          <div class="model-row">
+            <input id="stt_hf_query" type="search" autocomplete="off" spellcheck="false" placeholder="parakeet, whisper, qwen3-asr…" />
+            <button type="button" class="btn btn--small" data-action="stt-hf-search">Search</button>
+          </div>
+          <p class="field__help">Each file is read at its GGUF header before download: only an architecture transcribe.cpp loads (whisper, parakeet, canary, qwen3_asr …) can be downloaded, anything else is refused.</p>
+          <ul class="dp__hf stt__hf" aria-label="Hugging Face speech models"></ul>
+
           <h3 class="behaviour">Microphone</h3>
           <label class="check"><input id="wake_word" type="checkbox" /> Only start a task when I say “Jev” first</label>
 

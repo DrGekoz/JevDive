@@ -13,7 +13,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
-  <img alt="status v0.5.2" src="https://img.shields.io/badge/status-v0.5.2-12100e">
+  <img alt="status v0.5.3" src="https://img.shields.io/badge/status-v0.5.3-12100e">
 </p>
 
 ---
@@ -44,7 +44,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | **v0.4.0** | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
 | **v0.5.0** | Conversational context gate: ignores side conversations, asks when unsure, name override |
 | **v0.5.1** | Context gate confidence threshold in Settings (default 0.6) |
-| **v0.5.2** (this release) | Kokoro is the only speaking engine: the Pocket TTS path and PyTorch are gone, `speak` installs kokoro-onnx, a config from the Pocket era still loads |
+| **v0.5.2** | Kokoro is the only speaking engine: the Pocket TTS path and PyTorch are gone, `speak` installs kokoro-onnx, a config from the Pocket era still loads |
+| **v0.5.3** (this release) | Speech models from Hugging Face: the GGUF header is read over HTTP and only a transcribe.cpp architecture can be downloaded (an incompatible file is refused); the sidecar's stderr is drained; the sidecar model and the API transcription model are separate settings |
 
 v0.5.0 completed the first design pass: every feature in the design spec now ships.
 
@@ -72,6 +73,7 @@ The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs
 - Voice Allow gate: while an Allow prompt waits, saying "granted" (or your own words, editable in Voice & STT) approves it and "no" refuses; speech that began before the prompt never counts
 - Live partials: a partial from jevdive-stt steers the decision loop's goal before the sentence ends (one `transcript` history marker, the final replaces it in place); non-streaming models use the batch path
 - Voice & STT tab: Handy's bundled speech-model catalog (84 models, curated picks first, size, quant, speed, languages, streaming or batch), resumable sha256-checked model downloads, the jevdive-stt sidecar with Start/Stop and model switching, live partial/final text and a microphone level bar
+- Speech models from anywhere on Hugging Face: search the GGUF speech repos, and every file is read at its header over HTTP first - `general.architecture` must be one transcribe.cpp loads (whisper, parakeet, canary, qwen3_asr, voxtral ...), shown as a Compatible/Incompatible badge with the architecture, and an incompatible file is refused before any bytes move (an LLM's `qwen3` or `llama` GGUF, or NeMo's `asr`, never downloads). A model the catalog does not know is listed under its file name and can be started like any other
 - Local Kev servers: one supervised local decision-model server at a time (Kev-4B/9B/27B on the CUDA llama-server, Kev-0.8B via kev.serve, Cua-S1-4B), switched by model with a VRAM wait, one restart after a crash then unhealthy, and no orphan left on exit
 - Ordered fallback chain across decision providers (`decision_fallback`): a timeout, 402/429, quota, transport, malformed answer or setup error moves to the next provider mid-task and the goal and history carry on; abstain, reobserve and low confidence stay put; switches are logged with from/to/reason/time
 - Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart

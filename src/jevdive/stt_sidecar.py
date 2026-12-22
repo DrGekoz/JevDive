@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import threading
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -70,6 +71,7 @@ class Sidecar:
         self._popen = popen or subprocess.Popen
         self.proc: subprocess.Popen | None = None
         self.last_error = ""
+        self.stderr_tail: deque[str] = deque(maxlen=50)  # drained so a full pipe can never stall the sidecar
 
     def argv(self) -> list[str]:
         if self.binary is None:
@@ -91,7 +93,23 @@ class Sidecar:
             creationflags=CREATE_NO_WINDOW,
         )
         threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._drain, daemon=True).start()
         return self
+
+    def _drain(self) -> None:
+        """Keep reading stderr: the sidecar logs every load and utterance there, and a pipe nobody
+        reads fills up and blocks the writer."""
+        proc = self.proc
+        stream = proc.stderr if proc is not None else None
+        if stream is None:
+            return
+        try:
+            for line in stream:
+                text = line.strip()
+                if text:
+                    self.stderr_tail.append(text)
+        except (OSError, ValueError):
+            pass
 
     def _read(self) -> None:
         proc = self.proc
@@ -155,12 +173,17 @@ class Sidecar:
 
     def status(self) -> dict[str, Any]:
         proc = self.proc
+        running = self.running()
+        code = proc.poll() if proc is not None else None
+        error = self.last_error
+        if not running and not error and code not in (None, 0):
+            error = (self.stderr_tail[-1] if self.stderr_tail else f"jevdive-stt exited with {code}")[:300]
         return {
             "installed": self.binary is not None,
-            "running": self.running(),
+            "running": running,
             "model": self.model,
-            "exit_code": proc.poll() if proc is not None else None,
-            "error": self.last_error,
+            "exit_code": code,
+            "error": error,
         }
 
 
