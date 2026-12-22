@@ -392,25 +392,27 @@ jevdive-stt`, copies to `stt/bin/jevdive-stt.exe`). Built on this machine:
 jevdive-stt.exe 9,371,136 bytes, handy.exe 36,039,168 bytes.
 `stt/tests/stream_jsonl.md` has the WAV-through harness commands.
 
-## Two speaking engines
+## One speaking engine: Kokoro
 
-`config.tts_engine` is `pocket` (default: Pocket TTS on PyTorch, streaming) or
-`kokoro` (Kokoro v1.0 through `kokoro-onnx` on onnxruntime, no PyTorch). Both
-classes expose the same shape `Speaker` needs: `prepare(voice)`, `stream(text,
-stop, voice)` yielding float32 chunks, and `.rate`.
+Spoken captions are Kokoro v1.0 through `kokoro-onnx` on onnxruntime, with no
+PyTorch anywhere in the stack (Pocket TTS was removed in v0.5.2). `KokoroVoice`
+has the shape `Speaker` needs: `prepare(voice)`, `stream(text, stop, voice)`
+yielding float32 chunks, and `.rate`.
 
-* `speech.voices_for(engine)` gives the voice list (`VOICES` for Pocket,
-  `KOKORO_VOICES` for Kokoro); `_voice(value, current, engine)` validates
-  against the chosen engine.
-* `available_for(engine)` checks the install (`pocket_tts` + sounddevice, or
-  `kokoro_onnx`); `make_speaker(cfg)` picks `KokoroVoice` or `PocketVoice`.
-* `KokoroVoice` downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` (about 310 MB)
+* `speech.voices_for()` gives `KOKORO_VOICES` (28 American and British English
+  voices); `_voice(value, current)` validates against them, keeping a voice set
+  by hand in the config file. `config.load_config` resets any other voice to
+  `af_heart`, so a config from the Pocket era still loads.
+* `kokoro_available()` checks the install (`kokoro_onnx` + sounddevice) without
+  importing onnxruntime; `make_speaker(cfg)` returns a `Speaker` loading
+  `KokoroVoice`, or `None` when the extra is missing.
+* `KokoroVoice` downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` (about 350 MB)
   from the kokoro-onnx model-files-v1.0 release into `<config dir>/models/kokoro`
   on first use (`.part` file then rename). Kokoro synthesises a caption whole;
   `stream()` hands it over a quarter second at a time so a stop is heard at once.
-* Settings: the Voice & STT tab has a Voice engine select; the engine payload
-  carries `voices_by_engine`, so changing the engine re-renders the voice list,
-  and `save_settings` rebuilds the speaker when the engine changes.
+* Settings: the Voice & STT tab lists `voices` with a click-to-hear preview;
+  `save_settings` updates `speaker.voice` and hushes the speaker when speaking
+  is turned off.
 
 ## Local models run on the GPU, never the CPU
 

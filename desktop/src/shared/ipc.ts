@@ -96,12 +96,10 @@ export interface Settings {
     voice_allow_words: string;
     voice_deny_words: string;
     gate_threshold: number;
-    tts_engine: string;
   };
   hotkey: string;
   can_speak: boolean;
   voices: string[];
-  voices_by_engine?: Record<string, string[]>;
   providers: Provider[];
   ready: boolean;
 }

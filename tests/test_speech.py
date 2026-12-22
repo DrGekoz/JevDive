@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from jevdive.config import Config
 from jevdive.speech import MAX_SPOKEN, SAMPLE, Speaker, closing_caption, spoken
 
 
@@ -122,7 +123,7 @@ def test_a_voice_can_be_heard_before_it_is_chosen():
     assert voice.said == [SAMPLE] and states == ["loading", "speaking", "done"]
     s.say("hello")
     until(lambda: len(output.ended) == 2)
-    assert voice.names == ["marius", "alba"]  # captions keep the saved voice
+    assert voice.names == ["marius", "af_heart"]  # captions keep the saved voice
     s.voice = "marius"
     s.say("hello")
     until(lambda: len(output.ended) == 3)
@@ -186,3 +187,27 @@ def test_the_answer_becomes_the_last_caption_unless_it_adds_nothing(answer, capt
 def test_a_long_caption_stops_at_the_end_of_a_sentence():
     text = spoken("This is a sentence. " * 100)
     assert len(text) <= MAX_SPOKEN and text.endswith("sentence.")
+
+
+def test_kokoro_is_the_only_speaking_engine():
+    from jevdive import speech
+
+    assert speech.voices_for() is speech.KOKORO_VOICES
+    assert len(speech.voices_for()) == 28 and "af_heart" in speech.voices_for()
+    assert not hasattr(speech, "PocketVoice") and not hasattr(speech, "available_for")
+
+
+def test_make_speaker_is_none_without_kokoro(monkeypatch):
+    from jevdive import speech
+
+    monkeypatch.setattr(speech, "kokoro_available", lambda: False)
+    assert speech.make_speaker(Config(speak_captions=False)) is None
+
+
+def test_make_speaker_loads_kokoro_and_keeps_the_chosen_voice(monkeypatch):
+    from jevdive import speech
+
+    monkeypatch.setattr(speech, "kokoro_available", lambda: True)
+    monkeypatch.setattr(speech, "KokoroVoice", lambda: FakeVoice())
+    s = speech.make_speaker(Config(speak_captions=False, speaker_voice="am_adam"))
+    assert isinstance(s, Speaker) and s.voice == "am_adam"

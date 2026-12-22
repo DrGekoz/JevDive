@@ -687,7 +687,7 @@ def _until(condition, timeout=5):
 
 class FakeSpeaker:
     def __init__(self):
-        self.said, self.hushed, self.speaking, self.voice = [], 0, False, "alba"
+        self.said, self.hushed, self.speaking, self.voice = [], 0, False, "af_heart"
 
     def preview(self, voice, on_state):
         for state in ("loading", "speaking", "done"):
@@ -701,6 +701,7 @@ class FakeSpeaker:
 
 
 def talking(replies=(), **cfg):
+    cfg.setdefault("speak_captions", True)  # off by default; these tests are about a speaker that is on
     shell = Shell(replies, cfg=Config(provider="openai", model="m", api_key="sk-test", **cfg))
     shell.engine.speaker = FakeSpeaker()
     return shell, shell.engine.speaker
@@ -813,19 +814,19 @@ def test_a_caption_that_comes_after_stop_is_not_spoken():
 def test_a_voice_can_be_heard_and_chosen_in_settings():
     shell, speaker = talking()
     shell.send(type="settings.get", id=1)
-    assert "marius" in shell.reply_to(1)["result"]["voices"]
-    shell.send(type="voice.preview", voice="marius")
-    assert shell.next("preview") == {"type": "preview", "voice": "marius", "state": "loading"}
-    assert speaker.voice == "alba"  # heard, not chosen yet
-    shell.send(type="settings.save", id=2, provider="openai", speaker_voice="marius")
+    assert "am_adam" in shell.reply_to(1)["result"]["voices"]
+    shell.send(type="voice.preview", voice="am_adam")
+    assert shell.next("preview") == {"type": "preview", "voice": "am_adam", "state": "loading"}
+    assert speaker.voice == "af_heart"  # heard, not chosen yet
+    shell.send(type="settings.save", id=2, provider="openai", speaker_voice="am_adam")
     assert shell.reply_to(2)["ok"] is True
-    assert speaker.voice == "marius" and shell.saved[-1].speaker_voice == "marius"
+    assert speaker.voice == "am_adam" and shell.saved[-1].speaker_voice == "am_adam"
 
 
 def test_an_unknown_voice_is_refused():
     shell, speaker = talking()
     shell.send(type="settings.save", id=1, provider="openai", speaker_voice="../secrets")
-    assert shell.reply_to(1)["ok"] is False and speaker.voice == "alba"
+    assert shell.reply_to(1)["ok"] is False and speaker.voice == "af_heart"
     shell.send(type="voice.preview", id=2, voice="hf://someone/else.wav")
     assert shell.reply_to(2)["ok"] is False
 

@@ -70,7 +70,6 @@ class Config:
     decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
     decision_model: str = "kev"
     llm_chain: str = ""  # comma-separated LLM providers tried in order when composing text (empty: the active one)
-    tts_engine: str = "pocket"  # "pocket" or "kokoro"
     call_key: str = "<ctrl>+<shift>+<space>"  # starts and ends a call (an open session)
     voice_allow_words: str = ""  # extra words that approve a pending Allow prompt (comma-separated)
     voice_deny_words: str = ""  # extra words that refuse a pending Allow prompt (comma-separated)
@@ -100,8 +99,8 @@ class Config:
     wake_word: bool = False  # True: with no task running, act only on sentences that start with "Jev"
     microphone: str = ""  # input device name; empty means the system default microphone
     instructions: str = ""  # the user's own rules, added to every task
-    speak_captions: bool = True  # say on-screen captions out loud, when the speak extra is installed
-    speaker_voice: str = "alba"  # a Pocket TTS voice; Settings lists them
+    speak_captions: bool = False  # off by default: say on-screen captions out loud, when the speak extra is installed
+    speaker_voice: str = "af_heart"  # a Kokoro voice; Settings lists them
 
     stt_model: str = "whisper-1"
     speech_model: str = "parakeet"  # on this PC: "parakeet", or "whisper" for Whisper base.en only
@@ -188,6 +187,10 @@ def load_config(path: Path | None = None) -> Config:
         data = json.loads(path.read_text(encoding="utf-8"))
     known = {f.name for f in fields(Config)}
     cfg = Config(**{k: v for k, v in data.items() if k in known})
+    from jevdive.speech import KOKORO_VOICES
+
+    if cfg.speaker_voice not in KOKORO_VOICES:  # a voice from an older engine, or a hand-edited config
+        cfg.speaker_voice = Config.speaker_voice
     for env, attr in _ENV_OVERRIDES.items():
         if os.environ.get(env):
             setattr(cfg, attr, os.environ[env])

@@ -584,8 +584,7 @@ async function load(): Promise<void> {
   $<HTMLInputElement>('#speak_captions').disabled = !loaded.can_speak;
   $('#speak_missing').hidden = loaded.can_speak;
   $('.voices').hidden = !loaded.can_speak;
-  $<HTMLSelectElement>('#tts_engine').value = config.tts_engine ?? 'pocket';
-  renderVoices(engineVoices(loaded, $<HTMLSelectElement>('#tts_engine').value), config.speaker_voice);
+  renderVoices(loaded.voices, config.speaker_voice);
   $<HTMLTextAreaElement>('#instructions').value = config.instructions;
   $<HTMLInputElement>('#voice_allow_words').value = config.voice_allow_words ?? '';
   $<HTMLInputElement>('#voice_deny_words').value = config.voice_deny_words ?? '';
@@ -623,7 +622,6 @@ async function save(): Promise<void> {
       hotkey: hotkey.dataset.value ?? '',
       stop_key: stopKey.dataset.value ?? '',
       theme: currentTheme(),
-      tts_engine: $<HTMLSelectElement>('#tts_engine').value,
       voice_allow_words: $<HTMLInputElement>('#voice_allow_words').value,
       voice_deny_words: $<HTMLInputElement>('#voice_deny_words').value,
       gate_threshold: Number($<HTMLInputElement>('#gate_threshold').value),
@@ -641,16 +639,6 @@ async function save(): Promise<void> {
 }
 
 // A click, not a change: choosing the same voice again plays it again.
-function engineVoices(loaded: Settings, engine: string): string[] {
-  return loaded.voices_by_engine?.[engine] ?? loaded.voices;
-}
-
-$('#tts_engine').addEventListener('change', () => {
-  const engine = $<HTMLSelectElement>('#tts_engine').value;
-  const voices = engineVoices(settings!, engine);
-  renderVoices(voices, voices.includes(settings!.config.speaker_voice) ? settings!.config.speaker_voice : voices[0]);
-});
-
 $('.voices__list').addEventListener('click', (event) => {
   if (event.target instanceof HTMLInputElement) api.command('voice.preview', { voice: event.target.value });
 });

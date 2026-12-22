@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jevdive"
-version = "0.5.1"
+version = "0.5.2"
 description = "Open-source desktop agent: tell it what to do by text or voice, watch it see your screen, click, type and annotate."
 readme = "README.md"
 license = "MIT"
@@ -30,7 +30,7 @@ dependencies = [
 
 [project.optional-dependencies]
 voice = ["sounddevice>=0.4.6", "numpy>=1.24", "faster-whisper>=1.0", "onnx-asr==0.13.0"]
-speak = ["pocket-tts>=4", "sounddevice>=0.4.6", "numpy>=1.24"]  # says captions out loud; brings PyTorch
+speak = ["kokoro-onnx>=0.4", "sounddevice>=0.4.6", "numpy>=1.24"]  # says captions out loud, on onnxruntime
 dev = ["pytest>=8", "numpy>=1.24"]  # the voice tests build audio with numpy
 
 [project.scripts]

@@ -1,11 +1,9 @@
-"""Spoken captions: text to speech on this PC, with Pocket TTS or Kokoro.
+"""Spoken captions: text to speech on this PC, with Kokoro.
 
-Pocket TTS (Kyutai, MIT) runs on the CPU and streams, so the first sound comes about 0.1 s
-after the caption, measured on a desktop CPU. It needs PyTorch, hence an optional extra:
-pip install "jevdive[speak]". The first use downloads about 220 MB.
-
-Kokoro (Apache-2.0) runs through onnxruntime (pip install kokoro-onnx) and needs no PyTorch;
-its models (about 310 MB) download on first use into <config dir>/models/kokoro.
+Kokoro (Apache-2.0) runs through onnxruntime, installed with the speak extra:
+pip install "jevdive[speak]". It needs no PyTorch. Its models (about 350 MB) download on
+first use into <config dir>/models/kokoro, and a caption is handed to the loudspeaker a
+quarter of a second at a time, so Stop is heard quickly.
 """
 
 from __future__ import annotations
@@ -24,9 +22,6 @@ log = logging.getLogger(__name__)
 
 MAX_SPOKEN = 600  # characters; a longer caption is on screen anyway
 SAMPLE = "Hi, I'm JevDive. This is how I sound."
-# The English voices that come with Pocket TTS, without those licensed for non-commercial use only.
-VOICES = ("alba", "anna", "azelma", "bill_boerst", "caro_davy", "charles", "eponine", "eve", "fantine", "george", "jane",
-          "javert", "marius", "mary", "michael", "paul", "peter_yearsley", "stuart_bell", "vera")
 ECHO_SECONDS = 0.4  # the room still carries the voice for this long after it ends
 
 _CODE = re.compile(r"```.*?(?:```|$)", re.S)
@@ -34,15 +29,6 @@ _LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _URL = re.compile(r"https?://\S+")
 _MARKS = re.compile(r"^\s*(?:[-*+]|#+|>)\s+", re.M)
 _EMPHASIS = re.compile(r"\*\*|__|`")
-
-
-def available() -> bool:
-    """True when the speak extra is installed. Looks without importing: PyTorch takes seconds to load."""
-    try:
-        import sounddevice  # noqa: F401
-    except Exception:
-        return False
-    return importlib.util.find_spec("pocket_tts") is not None
 
 
 def spoken(text: str) -> str:
@@ -68,27 +54,6 @@ def closing_caption(answer: str, captions: list[str]) -> str:
     return text
 
 
-class PocketVoice:
-    """Pocket TTS, loaded, with the voices used so far. Not safe to use from two threads at once."""
-
-    def __init__(self) -> None:
-        from pocket_tts import TTSModel
-
-        self._model = TTSModel.load_model()
-        self._voices: dict[str, Any] = {}
-        self.rate = self._model.sample_rate
-
-    def prepare(self, name: str) -> Any:
-        """Get a voice ready; the first time, it is a small download."""
-        if name not in self._voices:
-            self._voices[name] = self._model.get_state_for_audio_prompt(name)
-        return self._voices[name]
-
-    def stream(self, text: str, stop: threading.Event, name: str):
-        for chunk in self._model.generate_audio_stream(self.prepare(name), text, stop=stop):
-            yield chunk.numpy()
-
-
 def _open_output(rate: int):
     import sounddevice as sd
 
@@ -99,10 +64,10 @@ class Speaker:
     """Says captions out loud, one at a time and in the background. Each one is said to the end; of those that
     come meanwhile, only the newest is said next, so the voice keeps up with the screen."""
 
-    def __init__(self, voice: str = "alba", load: Callable[[], Any] = PocketVoice,
+    def __init__(self, voice: str = "af_heart", load: Callable[[], Any] | None = None,
                  open_output: Callable[[int], Any] = _open_output, echo_seconds: float = ECHO_SECONDS) -> None:
         self.voice = voice
-        self._load = load
+        self._load = load or KokoroVoice  # looked up when first needed: KokoroVoice is defined below
         self._open_output = open_output
         self._echo_seconds = echo_seconds
         self._model: Any = None
@@ -185,9 +150,8 @@ class Speaker:
             self._audible = False
 
 
-# -- Kokoro: the second speaking engine, on onnxruntime --------------------------------
+# -- Kokoro: the speaking engine, on onnxruntime ----------------------------------------
 
-ENGINES = ("pocket", "kokoro")
 # Kokoro v1.0 voices (American and British English).
 KOKORO_VOICES = ("af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore", "af_nicole", "af_nova",
                  "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam",
@@ -197,18 +161,18 @@ KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/
 KOKORO_FILES = ("kokoro-v1.0.onnx", "voices-v1.0.bin")
 
 
-def voices_for(engine: str) -> tuple[str, ...]:
-    """The voices the engine knows."""
-    return KOKORO_VOICES if engine == "kokoro" else VOICES
+def voices_for() -> tuple[str, ...]:
+    """The voices Kokoro knows."""
+    return KOKORO_VOICES
 
 
 def kokoro_available() -> bool:
+    """True when the speak extra is installed. Looks without importing: onnxruntime takes a moment to load."""
+    try:
+        import sounddevice  # noqa: F401
+    except Exception:
+        return False
     return importlib.util.find_spec("kokoro_onnx") is not None
-
-
-def available_for(engine: str) -> bool:
-    """True when the chosen engine is installed."""
-    return kokoro_available() if engine == "kokoro" else available()
 
 
 def _kokoro_dir() -> Path:
@@ -266,11 +230,10 @@ class KokoroVoice:
 
 
 def make_speaker(cfg) -> Speaker | None:
-    """A speaker when the chosen engine is installed; its voice loads in the background."""
-    engine = getattr(cfg, "tts_engine", "pocket")
-    if not available_for(engine):
+    """A speaker when Kokoro is installed; its voice loads in the background."""
+    if not kokoro_available():
         return None
-    speaker = Speaker(cfg.speaker_voice, load=KokoroVoice if engine == "kokoro" else PocketVoice)
+    speaker = Speaker(cfg.speaker_voice)
     if cfg.speak_captions:
         threading.Thread(target=speaker.warm, daemon=True).start()
     return speaker

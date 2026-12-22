@@ -13,7 +13,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
-  <img alt="status v0.5.1" src="https://img.shields.io/badge/status-v0.5.1-12100e">
+  <img alt="status v0.5.2" src="https://img.shields.io/badge/status-v0.5.2-12100e">
 </p>
 
 ---
@@ -43,7 +43,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | **v0.3.0** | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
 | **v0.4.0** | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
 | **v0.5.0** | Conversational context gate: ignores side conversations, asks when unsure, name override |
-| **v0.5.1** (this release) | Context gate confidence threshold in Settings (default 0.6) |
+| **v0.5.1** | Context gate confidence threshold in Settings (default 0.6) |
+| **v0.5.2** (this release) | Kokoro is the only speaking engine: the Pocket TTS path and PyTorch are gone, `speak` installs kokoro-onnx, a config from the Pocket era still loads |
 
 v0.5.0 completed the first design pass: every feature in the design spec now ships.
 
@@ -65,7 +66,7 @@ The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs
 - LLM text composer: the decision loop's `type-text` candidate asks the LLM chain for the literal text, shows it in an editable Allow gate and types it through cua-driver; the LLM never dispatches actions
 - Magnitude panel in the LLM tab: engine status, installed models with estimated tok/s, the catalog with downloads, unload, and a fits-alongside VRAM note that accounts for the local decision model
 - STT sidecar `jevdive-stt` (Handy fork, `stt/`): headless `--stream-jsonl` partials/finals over stdout, `stop` and `select-model` on stdin, batch `--transcribe-file` fallback; CPU-only transcribe.cpp build script (`stt/build.ps1`)
-- Spoken captions on two engines: Pocket TTS (PyTorch, streaming) or Kokoro v1.0 via kokoro-onnx (onnxruntime, no PyTorch, models download on first use); pick the engine and voice in the Voice & STT tab
+- Spoken captions through Kokoro v1.0 via kokoro-onnx (onnxruntime, no PyTorch; models download on first use), off by default: tick "Say captions out loud" and pick one of the 28 voices in the Voice & STT tab, click to hear it
 - Context gate: with wake-word mode off, speech is classified command / side-conversation / unclear before anything acts ("Jev" forces command; below 0.6 confidence asks "Did you mean me?"; ignored speech stays in the rolling context, dimmed in the bar)
 - Call mode: Ctrl+Shift+Space opens a call that stays open — each utterance continues the same goal and CUA history, the mic button becomes Stop, and the keybind, Esc-Esc or Stop ends it; silence never ends it
 - Voice Allow gate: while an Allow prompt waits, saying "granted" (or your own words, editable in Voice & STT) approves it and "no" refuses; speech that began before the prompt never counts

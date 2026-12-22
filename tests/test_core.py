@@ -460,3 +460,15 @@ def test_jevdive_is_in_front_when_the_shell_owns_the_window(monkeypatch, owner, 
     monkeypatch.setattr(context, "foreground_handle", lambda: 42)
     monkeypatch.setattr(ctypes.windll.user32, "GetWindowThreadProcessId", owner_of)
     assert context.jevdive_in_front() is in_front
+
+
+def test_a_config_from_the_pocket_era_still_loads(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"speaker_voice": "alba", "tts_engine": "pocket"}), encoding="utf-8")
+    cfg = load_config(path)
+    assert cfg.speaker_voice == "af_heart"  # a Kokoro voice, the only engine left
+    assert not hasattr(cfg, "tts_engine")  # the field is gone; unknown keys are ignored
+
+
+def test_captions_are_off_by_default():
+    assert Config().speak_captions is False  # Kokoro only speaks when the box is ticked

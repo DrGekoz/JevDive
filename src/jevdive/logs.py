@@ -32,7 +32,7 @@ def setup_logging(verbose: bool = False) -> Path:
     root = logging.getLogger()
     root.addHandler(handler)
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
-    for noisy in ("httpx", "httpcore", "openai", "PIL", "pocket_tts"):
+    for noisy in ("httpx", "httpcore", "openai", "PIL", "onnxruntime"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
     def excepthook(exc_type, exc, tb):
