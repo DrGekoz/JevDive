@@ -1,21 +1,21 @@
 :root {
-  --paper: oklch(98.3% 0.014 85);
-  --paper-2: oklch(96.4% 0.018 85);
-  --paper-3: oklch(93.8% 0.02 85);
-  --card: oklch(99.4% 0.006 90);
-  --ink: oklch(23% 0.035 245);
-  --ink-2: oklch(36% 0.035 245);
-  --muted: oklch(50% 0.025 240);
-  --rule: oklch(89.5% 0.008 230);
-  --accent: oklch(50% 0.12 234);
-  --accent-hi: oklch(44% 0.12 236);
-  --accent-ink: oklch(99% 0.003 95);
-  --accent-soft: oklch(94% 0.025 220);
-  --focus: oklch(56% 0.14 234);
+  --paper: oklch(95.4% 0.013 82);
+  --paper-2: oklch(92.9% 0.017 85);
+  --paper-3: oklch(90.5% 0.02 85);
+  --card: oklch(98.3% 0.009 85);
+  --ink: oklch(17.5% 0.005 67);
+  --ink-2: oklch(32.9% 0.016 75);
+  --muted: oklch(50.3% 0.019 79);
+  --rule: oklch(88.2% 0.025 83);
+  --accent: oklch(68% 0.21 38);
+  --accent-hi: oklch(62% 0.20 37);
+  --accent-ink: oklch(17.5% 0.005 67);
+  --accent-soft: oklch(93% 0.032 50);
+  --focus: oklch(68% 0.21 38);
   --error: oklch(52% 0.19 27);
   --success: oklch(50% 0.12 150);
   --warn-soft: oklch(95.5% 0.045 85);
-  --night: oklch(21% 0.04 250);
+  --night: oklch(21% 0.007 67);
   --font-display: 'Funnel Display', ui-sans-serif, system-ui, sans-serif;
   --font-body: 'Funnel Sans', ui-sans-serif, system-ui, sans-serif;
   --radius-card: 22px;
@@ -24,7 +24,7 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-micro: 120ms;
   --dur-short: 220ms;
-  --shadow-card: 0 22px 48px -22px oklch(40% 0.09 230 / 0.45), 0 2px 6px -2px oklch(30% 0.05 230 / 0.18);
+  --shadow-card: 0 22px 48px -22px oklch(25% 0.03 70 / 0.40), 0 2px 6px -2px oklch(20% 0.02 70 / 0.18);
   --edge-light: inset 0 1px 0 oklch(100% 0 0 / 0.9), inset 0 0 0 1px oklch(100% 0 0 / 0.55);
 }
 

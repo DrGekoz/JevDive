@@ -3,7 +3,6 @@ import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { useGSAP } from '@gsap/react'
 import { asset } from '../links'
-import Wind from './Wind'
 import { CAPTURES } from '../captures'
 
 gsap.registerPlugin(ScrollTrigger, useGSAP)
@@ -18,7 +17,7 @@ const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(2)}%`
 type Props = {
   label?: string
   id?: string
-  /** Draw its own sky and wind; off when the page already sets it on the sky. */
+  /** Draw its own backdrop; off when the page already sets one. */
   sky?: boolean
 }
 
@@ -71,17 +70,16 @@ export default function Replay({ label = 'Paste it here', id, sky = true }: Prop
       <div className="replay__stage" ref={stage}>
         {sky && (
           <>
-            <div className="replay__sky" data-slot="desktop" data-alt="A bright blue sky with wind-blown clouds, as a desktop wallpaper">
+            <div className="replay__sky" data-slot="desktop" data-alt="A row of cream and orange ceramic shapes on a dark surface, as a desktop wallpaper">
               <img
-                src={asset('photos/sky-wind.jpg')}
-                width={2000}
-                height={1330}
+                src={asset('photos/buttons.jpg')}
+                width={1248}
+                height={832}
                 alt=""
-                style={{ objectPosition: '50% 40%' }}
+                style={{ objectPosition: '50% 50%' }}
                 fetchPriority="high"
               />
             </div>
-            <Wind />
           </>
         )}
 

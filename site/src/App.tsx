@@ -1,11 +1,9 @@
 import { MotionConfig } from 'motion/react'
 import BlurText from './components/reactbits/BlurText'
 import Button from './components/Button'
-import Clouds from './components/Clouds'
 import Modes from './components/Modes'
 import Replay from './components/Replay'
 import Tilt from './components/Tilt'
-import Wind from './components/Wind'
 import { CAPTURES } from './captures'
 import { asset, INSTALLER, RELEASE, REPO } from './links'
 import { useScrollScenes } from './scroll'
@@ -15,7 +13,7 @@ function Nav() {
     <header className="nav">
       <div className="nav__inner">
         <a className="wordmark pill" href="#top" aria-label="JevDive home">
-          <img src={asset('logo.svg')} width={28} height={28} alt="" />
+          <img src={asset('logo.png')} width={28} height={28} alt="" />
           JevDive
         </a>
         <div className="nav__group pill">
@@ -37,18 +35,16 @@ function Hero() {
   return (
     <section className="hero" id="top">
       <div className="hero__frame">
-        <div className="hero__sky" data-slot="hero-sky" data-alt="Towering white cumulus clouds in a deep blue sky">
+        <div className="hero__sky" data-slot="hero-sky" data-alt="A bone-white mechanical keycap with a signal-orange dot on a dark desk">
           <img
-            src={asset('photos/cumulus.jpg')}
-            width={2400}
-            height={1600}
+            src={asset('photos/hero.jpg')}
+            width={1248}
+            height={832}
             alt=""
-            style={{ objectPosition: '40% 60%' }}
+            style={{ objectPosition: '62% 50%' }}
             fetchPriority="high"
           />
-          <Clouds />
         </div>
-        <Wind count={60} />
         <div className="container hero__inner">
           <div className="hero__text">
             <BlurText
@@ -136,8 +132,8 @@ function Stop() {
 function Privacy() {
   return (
     <section className="band" aria-labelledby="privacy-h">
-      <div className="band__photo" data-slot="clouds" data-alt="A sea of clouds seen from above, under a clear blue sky">
-        <img src={asset('photos/above-clouds.jpg')} width={2000} height={1333} alt="" loading="lazy" style={{ objectPosition: '50% 55%' }} />
+      <div className="band__photo" data-slot="desk" data-alt="A dark desk with a cream sheet of paper, a pen and a cup of coffee">
+        <img src={asset('photos/desk.jpg')} width={1248} height={832} alt="" loading="lazy" style={{ objectPosition: '50% 50%' }} />
       </div>
       <div className="container band__inner">
         <div className="band__text" data-rise>
@@ -228,12 +224,6 @@ function Footer() {
           </ul>
           <p className="meta">JevDive is an independent project, not affiliated with OpenAI.</p>
         </div>
-        <p className="meta mast__credits" data-credits>
-          Photographs:{' '}
-          <a href="https://commons.wikimedia.org/wiki/File:Cumulus_clouds_Andalucia.jpg">kallerna</a> (CC BY-SA 4.0),{' '}
-          <a href="https://commons.wikimedia.org/wiki/File:Clouds_and_blue_sky_in_Russia._IMG_115.jpg">Dmitry Makeev</a> (CC BY-SA 4.0),{' '}
-          <a href="https://commons.wikimedia.org/wiki/File:Cumulus_clouds_as_seen_from_an_airplane.JPG">Jakec</a> (CC BY-SA 3.0), Wikimedia Commons.
-        </p>
       </div>
     </footer>
   )

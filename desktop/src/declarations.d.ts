@@ -5,7 +5,7 @@ interface Window {
 }
 
 declare module '*.css';
-declare module '*.svg' {
+declare module '*.png' {
   const url: string;
   export default url;
 }

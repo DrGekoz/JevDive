@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" width="112" alt="JevDive logo">
+  <img src="docs/assets/logo-256.png" width="112" alt="JevDive logo">
 </p>
 
 <h1 align="center">JevDive</h1>
@@ -11,9 +11,9 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2346c9"></a>
-  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-2346c9">
-  <img alt="status v0.1.0 in progress" src="https://img.shields.io/badge/status-v0.1.0%20in%20progress-ff3b6b">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
+  <img alt="status v0.1.0 in progress" src="https://img.shields.io/badge/status-v0.1.0%20in%20progress-12100e">
 </p>
 
 ---

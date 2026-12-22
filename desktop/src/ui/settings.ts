@@ -1,6 +1,6 @@
 import './fonts';
 import './settings.css';
-import logo from '../logo.svg';
+import logo from '../logo.png';
 import type { Provider, Settings } from '../shared/ipc';
 
 const INSTALL: Record<string, string> = {

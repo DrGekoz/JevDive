@@ -1,6 +1,6 @@
 import './fonts';
 import './bar.css';
-import logo from '../logo.svg';
+import logo from '../logo.png';
 import type { BarMode, EngineEvent } from '../shared/ipc';
 
 // JevDive is driven by voice: the microphone is always on, and the bar shows what it heard,

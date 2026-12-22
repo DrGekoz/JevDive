@@ -110,8 +110,8 @@ export default function Modes({ head }: { head: ReactNode }) {
             <motion.div className="modes__content" variants={PANEL} initial={switched ? 'hidden' : false} animate="shown">
               <motion.p className="modes__line" variants={PART}>{m.line}</motion.p>
               <motion.figure className="modes__shot" data-kind="product" variants={PART}>
-                <div className="modes__sky" data-slot="modes-sky" data-alt="Blue sky with wind-blown clouds">
-                  <img src={asset('photos/sky-wind.jpg')} width={2000} height={1330} alt="" loading="lazy" />
+                <div className="modes__sky" data-slot="modes-sky" data-alt="A row of cream and orange ceramic shapes on a dark surface">
+                  <img src={asset('photos/buttons.jpg')} width={1248} height={832} alt="" loading="lazy" />
                 </div>
                 {m.shots.map((shot) => (
                   <motion.div key={shot.img} className="modes__frame" style={{ maxWidth: Math.min(shot.w, 600) }} variants={PART}>

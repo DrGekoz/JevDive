@@ -1,17 +1,14 @@
-/* Hallmark · shape: Conversational FAQ · genre: atmospheric · theme: Refract (clouds and wind with computer use) · job: try · draw: 94c766
- * hero: Stage, the product on a full-bleed framed sky · nav: floating pills · footer: mast · imagery: the product (6 captures) and photographs, live-searched stand-ins 3, natural · signature: JevDive pointing at its own API key field on a windy blue-sky desktop · refract: wind/pool
- * axes: light/grotesk-sans/cool · posture: restrained · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: E, Refract's light is water; here it is wind, drawn as streaks over the sky photo inside the product frame only, never under text */
-/* Hallmark · dismissed F7 · the remaining pills are controls: skip link, Play again, mode tabs · the JevDive page keeps pills for things you press */
+/* Ink and signal: ink-black, bone paper, one signal-orange accent. */
+
 @import url("./tokens.css");
 @import url("./base.css");
 
 :root {
   /* The real app's own overlay colours, used only inside product frames. */
-  --color-product: oklch(66% 0.22 12);
-  --color-product-ink: oklch(98% 0.01 12);
-  --color-product-deep: oklch(53% 0.2 12);
-  --color-product-panel: oklch(22% 0.04 265);
+  --color-product: oklch(68% 0.21 38);
+  --color-product-ink: oklch(98% 0.009 85);
+  --color-product-deep: oklch(55% 0.18 37);
+  --color-product-panel: oklch(21% 0.007 67);
   --radius-product: 14px;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --nav-h: 84px;
@@ -59,11 +56,7 @@ h1, h2 { font-weight: var(--display-weight); line-height: 1.02; }
 .hero { padding: var(--frame); }
 .hero__frame { position: relative; isolation: isolate; display: grid; align-items: center; min-height: calc(100svh - 2 * var(--frame)); overflow: hidden; border-radius: var(--radius-card); background: var(--color-shade); }
 .hero__sky { position: absolute; inset: 0; z-index: 0; }
-.hero__sky::after { content: ""; position: absolute; inset: 0; z-index: 2; background: linear-gradient(90deg, color-mix(in oklab, var(--color-paper) 78%, transparent) 0%, color-mix(in oklab, var(--color-paper) 52%, transparent) 38%, transparent 62%); pointer-events: none; }
-.hero .wind { z-index: 1; }
-/* The WebGL sky (Clouds.tsx) over the photograph: its own gradient, faded in once the first frame is drawn. */
-.clouds { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; background: linear-gradient(180deg, #3d7cc4 0%, #6fa6de 38%, #a9cbec 62%, #d9e7f4 100%); opacity: 0; transition: opacity 1.4s var(--ease-out); pointer-events: none; }
-.clouds.is-on { opacity: 1; }
+.hero__sky::after { content: ""; position: absolute; inset: 0; z-index: 2; background: linear-gradient(90deg, color-mix(in oklab, var(--color-ink) 88%, transparent) 0%, color-mix(in oklab, var(--color-ink) 62%, transparent) 38%, transparent 64%); pointer-events: none; }
 
 /* Tilt.tsx: a card leaning toward the pointer */
 .tilt { perspective: 1100px; }
@@ -71,12 +64,15 @@ h1, h2 { font-weight: var(--display-weight); line-height: 1.02; }
 .hero__inner { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gap-columns); row-gap: var(--space-xl); align-items: center; padding-block: calc(var(--nav-h) + var(--space-xl)) var(--space-2xl); }
 .hero__text { grid-column: 1 / span 5; display: grid; gap: var(--space-lg); justify-items: start; }
 .hero__head { max-width: 11ch; }
-.hero__text .lead { color: var(--color-ink-2); }
-.hero__text .meta { margin-top: calc(-1 * var(--space-xs)); color: var(--color-ink-2); }
+.hero__text { color: var(--color-paper); }
+.hero__text .lead { color: color-mix(in oklab, var(--color-paper) 80%, transparent); }
+.hero__text .meta { margin-top: calc(-1 * var(--space-xs)); color: color-mix(in oklab, var(--color-paper) 70%, transparent); }
+.hero__text .btn--secondary { background: color-mix(in oklab, var(--color-paper) 14%, transparent); color: var(--color-paper); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-paper) 35%, transparent); }
+.hero__text .btn--secondary:hover { background: color-mix(in oklab, var(--color-paper) 24%, transparent); }
 .hero__stage { grid-column: 6 / span 7; min-width: 0; }
 @media (max-width: 60rem) {
   .hero__text, .hero__stage { grid-column: 1 / -1; }
-  .hero__sky::after { background: linear-gradient(180deg, color-mix(in oklab, var(--color-paper) 80%, transparent) 0%, color-mix(in oklab, var(--color-paper) 55%, transparent) 45%, transparent 70%); }
+  .hero__sky::after { background: linear-gradient(180deg, color-mix(in oklab, var(--color-ink) 88%, transparent) 0%, color-mix(in oklab, var(--color-ink) 60%, transparent) 45%, transparent 72%); }
 }
 
 /* ---------- the replay (signature) ---------- */
@@ -84,7 +80,6 @@ h1, h2 { font-weight: var(--display-weight); line-height: 1.02; }
 .replay { margin: 0; }
 .replay__stage { position: relative; isolation: isolate; aspect-ratio: 7 / 6; width: min(100%, calc((100svh - var(--nav-h) - 2 * var(--space-2xl)) * 7 / 6)); margin-inline: auto; overflow: hidden; border-radius: var(--radius-card); background: var(--color-shade); box-shadow: var(--shadow-cast); }
 .replay__sky { position: absolute; inset: 0; z-index: 0; }
-.wind { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
 .replay__bar { position: absolute; z-index: 4; left: 50%; top: 6%; width: 88%; max-width: 680px; translate: -50% 0; border-radius: var(--radius-product); box-shadow: var(--shadow-card); }
 .replay__dialog { position: absolute; z-index: 3; left: 50%; top: 23%; width: 64%; max-width: 520px; translate: -50% 0; border-radius: 8px; overflow: visible; box-shadow: var(--shadow-cast); }
 .replay__dialog > img { width: 100%; height: 100%; border-radius: 8px; }
