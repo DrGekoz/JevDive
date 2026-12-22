@@ -160,6 +160,69 @@ calls the active provider directly and validates its scores with the vendored
   provider for the rest of the task; the goal and history carry over because
   they live in each request.
 
+## The Decision Model tab
+
+`decision_tab.py` is what the tab asks the engine for (engine commands in brackets):
+
+* `provider_rows(cfg, supervisor)` (`decision.status`): one row per provider
+  (typesafe, drex, openjev, kev, cua-s1, mock) with label, kind, model, chain
+  position, `has_key` and `status`: `ready`, `missing_key`, `unreachable`,
+  `out_of_credits`, `rate_limited` (from the last failure each provider gave, in
+  `LAST`) or the Kev supervisor's `server_running` / `server_starting` /
+  `server_unhealthy` / `server_stopped`.
+* `get_chain` / `set_chain` (`decision.chain.set {providers}`): rewrites
+  `decision_provider` + `decision_fallback` and saves config.
+* `test_provider` (`decision.test {provider}`): the fixed `TEST_REQUEST` choice
+  (Continue / Cancel / reobserve / abstain) through one provider; returns
+  `{ok, selected, confidence, probabilities, model, ms}` or `{ok: false, reason,
+  error, ms}` and records the failure for the status badge.
+* `kev_models` (`kev.models`): the supervisor's models with `fits` (against
+  `nvidia-smi` total VRAM), `downloaded`, `running`, `state`.
+* `search_gguf` (`hf.search {query, limit}`), `gguf_files` (`hf.files {repo}`) and
+  `download_gguf` (`models.download {repo, filename, sha256}`): Hugging Face GGUF
+  repos, their files (size, quant, LFS sha256), and a resumable (HTTP Range)
+  download into the Kev models folder that deletes the `.part` file and raises
+  when the sha256 does not match. Progress is emitted as `{"type": "download"}`.
+* `key_set` (`key.set {provider, api_key}`): stores a decision provider's key in
+  the OS keychain (`jevdive.secrets`); config.json never holds a key.
+
+Desktop: `desktop/src/ui/decision.ts` renders the rows, the chain editor
+(↑/↓, add/remove), the Test line, the local Kev list (Start/Stop), the Hugging
+Face search and the downloads list.
+
+## The LLM text composer (type-text)
+
+`composer.py` is the LLM half of the `type-text` candidate:
+
+* `provider_names(cfg)` = the active provider then `llm_chain` entries.
+* `resolve_named(cfg, provider)` resolves a named provider's base URL, model and
+  key (presets, env, keychain) without changing the active one.
+* `compose(cfg, instruction, context=...)` asks each provider in turn for the
+  literal text only (system prompt forbids explanations and fences) and falls
+  over with `decision.fallback.run_chain` - the same classified failure rules and
+  `Switch` records as the decision chain. It returns
+  `{text, provider, model, ms, switches}`.
+
+`DecisionRunner(compose=..., review=...)`: when `compose` is given the candidate
+table gains `type-text` ("Write the text the goal asks for with the LLM and type
+it into the focused field."). If the decision model picks it, the runner calls
+`compose(goal, history)`, passes the text through `review(text)` - the engine's
+editable Allow gate (`ask_text`, `confirm` event with `editable` + `draft`, the
+bar shows a textarea and sends the edited text back) - then types it with the
+driver's `type_text` tool and verifies the window changed. The LLM never gets a
+driver tool; only the runner types.
+
+## Magnitude in the LLM tab
+
+`magnitude_tab.py` shapes the bundled engine's API for the panel
+(`magnitude.status`, `magnitude.installed`, `magnitude.explore`,
+`magnitude.plan`, `magnitude.pull`, `magnitude.stop`, `magnitude.start`):
+installed models with state, size and estimated tok/s when the engine reports
+it (below 150 flagged), the catalog flattened to name, params, quant, size,
+speed and download size, the engine's `load-plan` (required memory, context,
+device), and a fits-alongside note that subtracts the running local decision
+model's VRAM from this PC's total. `magnitude` is a local provider (no key).
+
 ## Local decision-model servers (Kev)
 
 `kev_servers.py` supervises one local decision-model server at a time:
