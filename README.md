@@ -42,6 +42,7 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | v0.2.0 | LLM tab + text composer, Magnitude local LLM integration (hardware recommendations, drafters, tok/s ranking) |
 | v0.3.0 | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
 | v0.4.0 | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
+| v0.5.0 | Conversational context gate: ignores side conversations, asks when unsure, name override |
 
 The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs/ultrapowers/specs/2026-12-22-jevdive-design.md).
 

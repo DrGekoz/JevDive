@@ -188,3 +188,38 @@ JevDive is an Electron UI + Python engine. The engine gains a decision-model loo
 - Handy's CLI has no headless streaming mode today (only `--transcribe-file`, `--list-models`, `--list-devices`), hence the Rust fork.
 - Kev-4B Artemis Q4_K_M abstains on the jev-use live fixture step where Kev-0.8B acts; expect provider-quality differences, not bugs.
 - On the 8 GB 3070 a Kev-4B GGUF at `-c 8192` leaves almost no VRAM; the VRAM badge must be conservative.
+
+## Conversational context gate (v0.5.0)
+
+### Problem
+In a room or on a call, the microphone hears everything: side conversations, the user talking to another person, background chatter. Today every sentence is treated as a command, so JevDive would act on speech that was never meant for it. We cannot hear tone and volume the way a raw-audio model would, so a text-level gate decides first.
+
+### User Stories
+76. As a user, I want a gate to run before any action whenever the mic is listening (call mode or always-listening), unless wake-word mode is on, so that side conversations never trigger actions.
+77. As a user, I want the gate to return one of three answers - command for me, side conversation, unclear - from a closed choice, so that its decision is testable.
+78. As a user, I want the gate to see the last ~30 s of transcript, the focused app name and window title, the window text (UIA), the current goal and the last few actions, so that "do the same for the other one" reads as a command while chatter about the spreadsheet does not.
+79. As a user, I want saying "Jev" or "JevDive" to force a command regardless of the gate's answer, so that addressing it always works.
+80. As a user, I want an "unclear" answer to ask aloud "Did you mean me?" and wait up to 10 s for yes/no, then act or drop, so that low-confidence guesses never act on their own.
+81. As a user, I want answers to JevDive's own prompts (Allow, "Did you mean me?") to bypass the gate, so that yes/no always reaches the pending question.
+82. As a user, I want the gate to run on every utterance even while a task is running, so that a side conversation cannot steer the task.
+83. As a user, I want ignored speech kept in the rolling 30 s context (muted in the bar, not shown as commands), so that a later command still has the conversation behind it.
+84. As a user, I want the gate to use the same decision chain as the main loop, so that provider fallback applies to it too.
+85. As a user, I want a confidence below ~0.6 to count as "unclear", so that the threshold is explicit and adjustable.
+86. As a user, I want the gate to be a cheap single choice question, so that it adds little latency per sentence.
+
+### Implementation Decisions
+- Gate placement: a separate decision call before DecisionRunner. Its state document holds the rolling transcript window (default 30 s), the focused app name, window title, window text via UI Automation, the current goal and the last N actions. One `choice` question with three candidates: `command`, `side-conversation`, `unclear`. It runs through the same FallbackChain as the main loop, so quota and transport failover apply; a gate provider failure resolves to `unclear` rather than acting.
+- Threshold: `probabilities["command"] >= 0.6` -> command; otherwise if the top candidate is `side-conversation` with >= 0.6 -> ignore; else `unclear`. Threshold stored in config.
+- Name override: a transcript containing "jev" or "jevdive" (word boundary, case-insensitive) forces `command` without a gate call.
+- Bypass: while an Allow prompt or a "Did you mean me?" prompt is pending, the utterance goes straight to that prompt's yes/no matcher and never to the gate.
+- Unclear: JevDive speaks "Did you mean me?" (when speech output is on, else shows it in the bar) and waits up to 10 s for a yes/no; timeout drops the utterance. A non-answer in that window is treated as no.
+- Side conversation: the utterance is appended to the rolling context with `ignored: true`, shown muted in the bar, and never reaches the DecisionRunner or the task history.
+- Wake-word mode (`wake_word: true`) disables the gate; the wake-word match is the gate.
+- Gate off switch in Voice & STT for users who do not want it.
+
+### Testing
+- Gate decision matrix with a fake decision provider: command / side-conversation / unclear at threshold boundaries.
+- Name override bypasses the provider.
+- Allow and clarifying-question bypass paths never call the gate.
+- Side-conversation text stays in the rolling window and never enters task history.
+- Gate provider error -> unclear -> asks, never acts.
