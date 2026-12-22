@@ -38,7 +38,7 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 
 | Version | Ships |
 | --- | --- |
-| **v0.1.0** (in progress) | Rebrand, Decision Model tab, cua-driver decision loop, local Kev servers, fallback chain, Decision Model downloader |
+| **v0.1.0** (in progress) | Rebrand, Setup (managed venv + pinned llama-server and cua-driver), Decision Model tab, cua-driver decision loop, local Kev servers, fallback chain, Decision Model downloader |
 | v0.2.0 | LLM tab + text composer, Magnitude local LLM integration (hardware recommendations, drafters, tok/s ranking) |
 | v0.3.0 | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
 | v0.4.0 | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
@@ -55,6 +55,7 @@ The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs
 - Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**
 - Stop any time: the shortcut again, Esc twice, or **Stop**
 - Keys in Windows Credential Manager, never in `config.json`
+- Setup in Settings: one folder holds JevDive's own Python environment plus pinned, checksum-verified llama-server and cua-driver, with live download progress, resume and retry
 
 ## Quick start (from source)
 
@@ -69,6 +70,8 @@ pip install -e ".[dev]"
 
 jevdive init --provider openai        # provider setup (LLM tab lands in v0.2)
 jevdive doctor --ping                 # checks screen capture, input, key, model
+jevdive setup                         # shows the managed environment (venv, llama-server, cua-driver)
+jevdive setup install                 # installs or repairs it in %LOCALAPPDATA%\JevDive
 ```
 
 Desktop shell:
@@ -80,6 +83,7 @@ npm start
 ```
 
 The engine lives in `.venv`; set `JEVDIVE_PYTHON` to use another interpreter.
+`jevdive setup` keeps its own copy of the environment and tools in `%LOCALAPPDATA%\JevDive` (`JEVDIVE_DATA` overrides it), separate from the system Python.
 `JEVDIVE_*` environment variables override the config file, which lives in `~/.jevdive/config.json`.
 
 ## How it fits together

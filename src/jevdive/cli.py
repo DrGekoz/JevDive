@@ -176,6 +176,62 @@ def _cmd_doctor(args) -> int:
     return 0 if ok else 1
 
 
+def _cmd_setup(args) -> int:
+    from jevdive.setup import Setup
+
+    setup = Setup()
+    action = args.action or "status"
+    if action == "status":
+        state = setup.status()
+        print(f"JevDive's environment: {state['root']}  ({_size(state['total_bytes'])})")
+        for row in state["components"]:
+            mark = row["state"].ljust(10)
+            version = f" {row['version']}" if row["version"] else ""
+            size = f"{_size(row['disk_bytes']):>9}" if row["kind"] != "later" else "        -"
+            line = f"  {mark} {row['label']}{version}  {size}"
+            if row["state"] == "error":
+                line += f"  {row['error']}"
+            elif row["kind"] == "later":
+                line += f"  {row['what']}"
+            print(line)
+        return 0 if state["ready"] else 1
+
+    if action == "install":
+        last: dict[str, int] = {}
+
+        def show(event: dict) -> None:
+            cid = event.get("id", "")
+            state = event.get("state", "")
+            total = event.get("total") or 0
+            done = event.get("done") or 0
+            if state == "downloading" and total:
+                percent = done * 100 // total
+                if percent >= last.get(cid, -10) + 5:
+                    last[cid] = percent
+                    print(f"  {cid}: {percent}%  ({_size(done)} of {_size(total)})", flush=True)
+            elif state == "error":
+                print(f"  {cid}: FAILED  {event.get('text', '')}", flush=True)
+            elif state in ("verifying", "extracting", "installing", "done"):
+                print(f"  {cid}: {state}  {event.get('text', '')}".rstrip(), flush=True)
+
+        results = setup.install(args.ids or None, show)
+        failed = [r for r in results if not r.get("ok")]
+        print("Done." if not failed else f"{len(failed)} failed.")
+        return 0 if not failed else 1
+
+    print(f"jevdive setup: unknown action {action!r} (use status or install)", file=sys.stderr)
+    return 2
+
+
+def _size(count: int) -> str:
+    value = float(count)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
 def _cmd_engine(_args) -> int:
     from jevdive.engine import serve
 
@@ -202,8 +258,12 @@ def main(argv: list[str] | None = None) -> int:
     p_doc = sub.add_parser("doctor", help="check your setup")
     p_doc.add_argument("--ping", action="store_true", help="also send a tiny request to the model")
 
+    p_setup = sub.add_parser("setup", help="show or install JevDive's managed environment")
+    p_setup.add_argument("action", nargs="?", choices=["status", "install"], default="status")
+    p_setup.add_argument("ids", nargs="*", help="components to install (default: everything)")
+
     args = parser.parse_args(argv)
-    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine}
+    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup}
     if args.command is None:  # the desktop app lives in desktop/ and starts the engine itself
         parser.print_help()
         return 0

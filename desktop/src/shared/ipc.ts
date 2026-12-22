@@ -8,8 +8,8 @@ export const CHANNELS = {
   ui: 'ui:action', // renderer -> main: window actions
 } as const;
 
-export const ENGINE_REQUESTS = ['hello', 'settings.get', 'settings.save', 'models.list', 'microphones.list'] as const;
-export const ENGINE_COMMANDS = ['task.run', 'task.stop', 'task.confirm', 'chat.new', 'voice.start', 'voice.stop', 'voice.preview'] as const;
+export const ENGINE_REQUESTS = ['hello', 'settings.get', 'settings.save', 'models.list', 'microphones.list', 'setup.status'] as const;
+export const ENGINE_COMMANDS = ['task.run', 'task.stop', 'task.confirm', 'chat.new', 'voice.start', 'voice.stop', 'voice.preview', 'setup.install'] as const;
 export const UI_ACTIONS = ['bar:show', 'bar:hide', 'settings:open', 'settings:close'] as const;
 export const BAR_MODES = ['idle', 'working', 'confirm', 'done'] as const;
 
@@ -52,6 +52,29 @@ export interface Settings {
   voices: string[];
   providers: Provider[];
   ready: boolean;
+}
+
+export interface SetupComponent {
+  id: string;
+  label: string;
+  what: string;
+  kind: 'zip' | 'venv' | 'later';
+  version: string;
+  installed_version: string | null;
+  state: 'installed' | 'missing' | 'busy' | 'error' | 'later';
+  error: string;
+  download_bytes: number;
+  disk_bytes: number;
+  path: string;
+  needs: string[];
+}
+
+export interface SetupStatus {
+  root: string;
+  components: SetupComponent[];
+  total_bytes: number;
+  ready: boolean;
+  busy: string | null;
 }
 
 export interface JevDiveApi {

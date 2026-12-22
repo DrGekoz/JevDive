@@ -29,6 +29,7 @@ from jevdive import __version__, secrets
 from jevdive.bridges import BACKENDS
 from jevdive.config import FREE_TIER_HINT, PRESETS, Config, load_config, save_config
 from jevdive.logs import private
+from jevdive.setup import Setup
 from jevdive.speech import VOICES, closing_caption
 
 log = logging.getLogger("jevdive.engine")
@@ -188,6 +189,7 @@ class Engine:
     agent: Any = None
     running: bool = False
     context: dict = field(default_factory=dict)
+    setup: Setup = field(default_factory=Setup)  # the managed venv and binaries under the app data dir
     _listen_lock: threading.Lock = field(default_factory=threading.Lock)  # listen/stop never overlap
     _confirm: threading.Event = field(default_factory=threading.Event)
     _confirm_ok: bool = False
@@ -229,7 +231,15 @@ class Engine:
 
     def hello(self, _msg: dict) -> dict:
         return {"version": __version__, "ready": is_ready(self.cfg), "voice": self.recorder is not None,
-                "listening": self.recording}
+                "listening": self.recording, "setup_ready": self.setup.ready()}
+
+    def setup_status(self, _msg: dict) -> dict:
+        return self.setup.status()
+
+    def setup_install(self, msg: dict) -> dict:
+        target = str(msg.get("component") or "all")
+        self.setup.install_async(target, self.emit)
+        return {"started": True, "component": target}
 
     def get_settings(self, _msg: dict) -> dict:
         return {"config": {k: getattr(self.cfg, k) for k in SETTABLE}, "hotkey": self.cfg.hotkey,
@@ -571,6 +581,8 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "settings.save": Engine.save_settings,
     "models.list": Engine.list_models,
     "microphones.list": Engine.list_microphones,
+    "setup.status": Engine.setup_status,
+    "setup.install": Engine.setup_install,
     "task.run": Engine.run_task,
     "task.stop": Engine.stop,
     "task.confirm": Engine.confirm_answer,

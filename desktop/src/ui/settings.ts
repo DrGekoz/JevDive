@@ -1,7 +1,7 @@
 import './fonts';
 import './settings.css';
 import logo from '../logo.png';
-import type { Provider, Settings } from '../shared/ipc';
+import type { EngineEvent, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
 
 const INSTALL: Record<string, string> = {
   chatgpt: 'https://github.com/openai/codex',
@@ -30,10 +30,37 @@ const speed = $<HTMLInputElement>('#mouse_speed');
 const hotkey = $<HTMLInputElement>('#hotkey');
 const microphone = $<HTMLSelectElement>('#microphone');
 const message = $('.message');
+const providerDetail = $<HTMLElement>('.detail:not(.setup)');
+const setupDetail = $<HTMLElement>('.detail.setup');
+const setupList = $<HTMLUListElement>('.setup__list');
+const setupTotal = $<HTMLElement>('.setup__total');
+const setupAll = $<HTMLButtonElement>('[data-action="setup-all"]');
 $<HTMLImageElement>('.top__logo').src = logo;
 
 let settings: Settings | null = null;
+let setup: SetupStatus | null = null;
+let view: 'provider' | 'setup' = 'provider';
 let selected: Provider;
+
+const STATE_LABEL: Record<SetupComponent['state'], string> = {
+  installed: 'Installed',
+  missing: 'Not installed',
+  busy: 'Installing',
+  error: 'Failed',
+  later: 'Later',
+};
+
+function bytes(count: number): string {
+  if (count < 1024) return `${count} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = count / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
 
 function say(text: string, tone: 'ok' | 'error' | '' = ''): void {
   message.textContent = text;
@@ -93,10 +120,31 @@ function renderNav(): void {
       nav.append(button);
     }
   }
+  const heading = document.createElement('h3');
+  heading.textContent = 'This PC';
+  nav.append(heading);
+  const entry = document.createElement('button');
+  entry.type = 'button';
+  entry.className = 'provider';
+  entry.dataset.id = 'setup';
+  entry.setAttribute('aria-current', String(view === 'setup'));
+  const name = document.createElement('span');
+  name.className = 'provider__name';
+  name.textContent = 'Setup';
+  const mark = document.createElement('span');
+  const missing = setup ? setup.components.filter((c) => c.kind !== 'later' && c.state !== 'installed').length : 0;
+  mark.className = missing ? 'provider__mark provider__mark--off' : 'provider__mark';
+  mark.textContent = setup ? (missing ? `${missing} to install` : 'ready') : '';
+  entry.append(name, mark);
+  nav.append(entry);
 }
 
 function select(provider: Provider): void {
   selected = provider;
+  view = 'provider';
+  form.dataset.view = 'provider';
+  setupDetail.hidden = true;
+  providerDetail.hidden = false;
   const current = provider.id === settings?.config.provider;
   form.dataset.kind = provider.kind;
   $('.detail__title').textContent = provider.label;
@@ -130,6 +178,128 @@ function select(provider: Provider): void {
   }
   renderNav();
   say('');
+}
+
+function setupRow(c: SetupComponent): HTMLLIElement {
+  const row = document.createElement('li');
+  row.className = 'setup__row';
+  row.dataset.id = c.id;
+  row.dataset.state = c.state;
+
+  const head = document.createElement('div');
+  head.className = 'setup__head';
+  const name = document.createElement('span');
+  name.className = 'setup__name';
+  name.textContent = c.label;
+  if (c.version) {
+    const version = document.createElement('span');
+    version.className = 'setup__version';
+    version.textContent = c.version;
+    name.append(' ', version);
+  }
+  const badge = document.createElement('span');
+  badge.className = c.state === 'installed' ? 'badge' : 'badge badge--off';
+  badge.textContent = STATE_LABEL[c.state];
+  head.append(name, badge);
+  if (c.state === 'missing' || c.state === 'error') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn--small';
+    button.dataset.action = 'setup-install';
+    button.dataset.id = c.id;
+    button.textContent = c.state === 'error' ? 'Retry' : 'Install';
+    head.append(button);
+  }
+
+  const what = document.createElement('p');
+  what.className = 'setup__what';
+  what.textContent = c.what;
+
+  const bar = document.createElement('progress');
+  bar.className = 'setup__bar';
+  bar.max = 100;
+  bar.value = 0;
+  bar.hidden = true;
+
+  const detail = document.createElement('p');
+  detail.className = 'setup__detail';
+  if (c.state === 'error') detail.textContent = c.error;
+  else if (c.state === 'installed') detail.textContent = `${bytes(c.disk_bytes)} on disk`;
+  else if (c.kind === 'zip') detail.textContent = `${bytes(c.download_bytes)} download`;
+
+  row.append(head, what, bar, detail);
+  return row;
+}
+
+function renderSetup(): void {
+  if (!setup || view !== 'setup') return;
+  setupList.replaceChildren(...setup.components.map(setupRow));
+  setupTotal.textContent = `${bytes(setup.total_bytes)} in ${setup.root}`;
+  setupAll.disabled = setup.busy !== null || setup.components.every((c) => c.kind === 'later' || c.state === 'installed');
+}
+
+async function loadSetup(): Promise<void> {
+  try {
+    setup = (await api.request('setup.status')) as SetupStatus;
+    renderSetup();
+    if (settings) renderNav();
+  } catch (error) {
+    say(`Setup is not answering: ${(error as Error).message}`, 'error');
+  }
+}
+
+async function showSetup(): Promise<void> {
+  view = 'setup';
+  form.dataset.view = 'setup';
+  providerDetail.hidden = true;
+  setupDetail.hidden = false;
+  renderNav();
+  say('');
+  await loadSetup();
+}
+
+function installComponent(id: string): void {
+  for (const button of setupList.querySelectorAll<HTMLButtonElement>('[data-action="setup-install"]')) button.disabled = true;
+  setupAll.disabled = true;
+  api.command('setup.install', { component: id });
+  say(id === 'all' ? 'Installing everything JevDive needs…' : 'Installing…');
+}
+
+function onSetupEvent(event: EngineEvent): void {
+  const id = String(event.id ?? '');
+  const row = setupList.querySelector<HTMLElement>(`.setup__row[data-id="${CSS.escape(id)}"]`);
+  if (!row) return;
+  const state = String(event.state ?? '');
+  const badge = row.querySelector<HTMLElement>('.badge')!;
+  const bar = row.querySelector<HTMLProgressElement>('.setup__bar')!;
+  const detail = row.querySelector<HTMLElement>('.setup__detail')!;
+  if (state === 'downloading') {
+    const total = Number(event.total) || 0;
+    const done = Number(event.done) || 0;
+    row.dataset.state = 'busy';
+    badge.textContent = total ? `${Math.floor((done * 100) / total)}%` : 'Downloading';
+    bar.hidden = false;
+    bar.value = total ? (done * 100) / total : 0;
+    detail.textContent = total ? `${bytes(done)} of ${bytes(total)}` : '';
+  } else if (state === 'verifying' || state === 'extracting' || state === 'installing' || state === 'starting') {
+    row.dataset.state = 'busy';
+    badge.textContent = state[0].toUpperCase() + state.slice(1);
+    bar.hidden = true;
+    detail.textContent = String(event.text ?? '');
+  } else if (state === 'done' || state === 'installed') {
+    row.dataset.state = 'installed';
+    badge.className = 'badge';
+    badge.textContent = 'Installed';
+    bar.hidden = true;
+    detail.textContent = '';
+    void loadSetup();
+  } else if (state === 'error') {
+    row.dataset.state = 'error';
+    badge.textContent = 'Failed';
+    bar.hidden = true;
+    detail.textContent = String(event.text ?? 'Failed');
+    void loadSetup();
+  }
 }
 
 async function loadMicrophones(chosen: string): Promise<void> {
@@ -168,6 +338,7 @@ async function load(): Promise<void> {
   setHotkey(loaded.hotkey);
   select(loaded.providers.find((p) => p.id === config.provider) ?? loaded.providers[0]);
   if (!loaded.ready) say('Pick a provider and save to get started.');
+  void loadSetup();
 }
 
 const MODIFIER_KEYS = new Set(['Control', 'Alt', 'Shift', 'Meta']);
@@ -260,6 +431,10 @@ $('.voices__list').addEventListener('click', (event) => {
 });
 
 api.onEvent((event) => {
+  if (event.type === 'setup') {
+    onSetupEvent(event);
+    return;
+  }
   if (event.type !== 'preview') return;
   const voice = document.querySelector<HTMLElement>(`.voice[data-voice="${CSS.escape(String(event.voice))}"]`);
   if (voice) voice.dataset.state = String(event.state);
@@ -267,6 +442,10 @@ api.onEvent((event) => {
 
 nav.addEventListener('click', (event) => {
   const id = (event.target as HTMLElement).closest<HTMLElement>('.provider')?.dataset.id;
+  if (id === 'setup') {
+    void showSetup();
+    return;
+  }
   const provider = settings?.providers.find((p) => p.id === id);
   if (provider) select(provider);
 });
@@ -281,6 +460,8 @@ document.addEventListener('click', (event) => {
     say('Forgotten. The next task starts a new conversation.', 'ok');
   }
   if (action === 'copy') void navigator.clipboard.writeText(selected.sign_in).then(() => say('Copied. Paste it in a terminal.', 'ok'));
+  if (action === 'setup-all') installComponent('all');
+  if (action === 'setup-install') installComponent((event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? 'all');
 });
 
 speed.addEventListener('input', () => ($('#speed_out').textContent = speedLabel(Number(speed.value))));

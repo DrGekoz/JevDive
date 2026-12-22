@@ -1,0 +1,328 @@
+import hashlib
+import io
+import json
+import sys
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from jevdive.config import Config
+from jevdive.engine import Engine
+from jevdive.setup import MANIFEST, Component, Setup, SetupError, data_dir
+
+TOOL = b"MZ fake tool binary" * 50
+
+
+def make_zip(name="tool.exe", content=TOOL, folder=None):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr(f"{folder}/{name}" if folder else name, content)
+    return buffer.getvalue()
+
+
+class FileServer:
+    """Serves bytes over HTTP with Range support, and can cut a response short once."""
+
+    def __init__(self):
+        self.files: dict[str, bytes] = {}
+        self.requests: list[tuple[str, str]] = []
+        self.cuts: dict[str, int] = {}
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                payload = outer.files.get(self.path)
+                outer.requests.append((self.path, self.headers.get("Range", "")))
+                if payload is None:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                start = 0
+                header = self.headers.get("Range")
+                if header and header.startswith("bytes="):
+                    start = int(header[6:].split("-")[0])
+                body = payload[start:]
+                if start:
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}")
+                else:
+                    self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                cut = outer.cuts.pop(self.path, None)
+                if cut is not None:
+                    self.wfile.write(body[:cut])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                self.wfile.write(body)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def url(self, path: str) -> str:
+        return f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@pytest.fixture
+def server():
+    s = FileServer()
+    yield s
+    s.close()
+
+
+def component(server, payload, name="tool", version="1.0", **extra):
+    path = f"/{name}-{version}.zip"
+    server.files[path] = payload
+    return Component(
+        id=extra.pop("id", name),
+        label=extra.pop("label", name.title()),
+        version=version,
+        url=server.url(path),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        size=len(payload),
+        binary=extra.pop("binary", "tool.exe"),
+        **extra,
+    )
+
+
+def test_status_lists_missing_and_later_components(tmp_path):
+    manifest = (
+        Component("tool", "Tool", "1.0", url="https://example.invalid/tool.zip", sha256="0" * 64, size=10, binary="tool.exe"),
+        Component("stt", "Speech to text", "0.3.0", kind="later", what="Arrives with v0.3."),
+    )
+    state = Setup(tmp_path, manifest).status()
+    tool, stt = state["components"]
+    assert (tool["state"], tool["version"], tool["disk_bytes"]) == ("missing", "1.0", 0)
+    assert (stt["state"], stt["kind"]) == ("later", "later")
+    assert state["ready"] is False
+    assert state["root"] == str(tmp_path)
+
+
+def test_install_downloads_verifies_unpacks_and_does_not_download_twice(tmp_path, server):
+    c = component(server, make_zip())
+    setup = Setup(tmp_path, (c,))
+    events = []
+    results = setup.install(["tool"], events.append)
+    assert results == [{"id": "tool", "ok": True}]
+    assert (tmp_path / "tools" / "tool" / "tool.exe").read_bytes() == TOOL
+    assert not list((tmp_path / "downloads").glob("*.zip"))  # the archive is removed after unpacking
+    assert not list(tmp_path.rglob("*.part"))
+    states = [e["state"] for e in events]
+    assert "downloading" in states and "verifying" in states and states[-1] == "done"
+    assert any(e["state"] == "downloading" and e["done"] == c.size and e["total"] == c.size for e in events)
+
+    state = setup.status()
+    row = state["components"][0]
+    assert row["state"] == "installed" and row["installed_version"] == "1.0"
+    assert row["disk_bytes"] == len(TOOL)
+    assert state["ready"] is True
+
+    hits = len(server.requests)
+    again = setup.install(["tool"], events.append)
+    assert again == [{"id": "tool", "ok": True}]
+    assert len(server.requests) == hits  # already installed: nothing is downloaded again
+    assert events[-1]["state"] == "installed"
+
+
+def test_checksum_mismatch_is_refused(tmp_path, server):
+    good = component(server, make_zip())
+    bad = Component(good.id, good.label, good.version, url=good.url, sha256="f" * 64, size=good.size, binary=good.binary)
+    setup = Setup(tmp_path, (bad,))
+    events = []
+    results = setup.install(["tool"], events.append)
+    assert results[0]["ok"] is False
+    assert "Checksum mismatch" in results[0]["error"]
+    assert not (tmp_path / "tools" / "tool" / "tool.exe").exists()
+    assert not list(tmp_path.rglob("*.part"))
+    row = setup.status()["components"][0]
+    assert row["state"] == "error" and "Checksum mismatch" in row["error"]
+
+
+def test_interrupted_download_resumes_with_a_range_request(tmp_path, server):
+    payload = make_zip()
+    c = component(server, payload)
+    server.cuts[c.url.removeprefix(server.url(""))] = 200  # first response stops after 200 bytes
+    setup = Setup(tmp_path, (c,))
+    results = setup.install(["tool"])
+    assert results == [{"id": "tool", "ok": True}]
+    ranges = [rng for _, rng in server.requests]
+    assert ranges[0] == "" and any(r.startswith("bytes=") for r in ranges)
+    assert (tmp_path / "tools" / "tool" / "tool.exe").read_bytes() == TOOL
+
+
+def test_a_finished_part_file_is_verified_without_downloading(tmp_path, server):
+    payload = make_zip()
+    c = component(server, payload)
+    part = tmp_path / "downloads" / f"tool-{c.version}.zip.part"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(payload)
+    results = Setup(tmp_path, (c,)).install(["tool"])
+    assert results == [{"id": "tool", "ok": True}]
+    assert server.requests == []
+
+
+def test_a_bad_part_file_is_thrown_away_and_reported(tmp_path, server):
+    payload = make_zip()
+    c = component(server, payload)
+    part = tmp_path / "downloads" / f"tool-{c.version}.zip.part"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"x" * len(payload))  # same length, wrong bytes
+    results = Setup(tmp_path, (c,)).install(["tool"])
+    assert results[0]["ok"] is False and "Checksum mismatch" in results[0]["error"]
+    assert not part.exists()
+
+
+def test_a_new_pinned_version_replaces_the_old_copy(tmp_path, server):
+    old = component(server, make_zip(content=b"old"), version="1.0")
+    setup = Setup(tmp_path, (old,))
+    assert setup.install(["tool"])[0]["ok"]
+    new = component(server, make_zip(content=b"new tool"), version="2.0")
+    setup = Setup(tmp_path, (new,))
+    assert setup.status()["components"][0]["state"] == "missing"  # the pin moved on
+    assert setup.install(["tool"])[0]["ok"]
+    assert (tmp_path / "tools" / "tool" / "tool.exe").read_bytes() == b"new tool"
+
+
+def test_a_zip_with_a_top_folder_still_lands_on_the_binary(tmp_path, server):
+    c = component(server, make_zip(folder="tool-1.0"))
+    assert Setup(tmp_path, (c,)).install(["tool"])[0]["ok"]
+    assert (tmp_path / "tools" / "tool" / "tool.exe").exists()
+
+
+def test_a_zip_cannot_write_outside_its_folder(tmp_path, server):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr("../escape.txt", "no")
+    c = component(server, buffer.getvalue())
+    results = Setup(tmp_path, (c,)).install(["tool"])
+    assert results[0]["ok"] is False and "refusing" in results[0]["error"]
+    assert not (tmp_path / "escape.txt").exists()
+
+
+def test_install_async_emits_events_and_refuses_a_second_run(tmp_path, server):
+    c = component(server, make_zip())
+    setup = Setup(tmp_path, (c,))
+    done = threading.Event()
+    events = []
+
+    def emit(event):
+        events.append(event)
+        if event.get("state") == "done":
+            done.set()
+
+    setup.install_async("tool", emit)
+    with pytest.raises(RuntimeError, match="already running"):
+        setup.install_async("tool", emit)
+    assert done.wait(10)
+    assert events[-1] == {"type": "setup", "id": "tool", "state": "done", "done": 1, "total": 1, "text": "Installed."}
+    assert setup.status()["busy"] is None
+
+
+def test_install_async_rejects_an_unknown_or_later_component(tmp_path):
+    setup = Setup(tmp_path, MANIFEST)
+    with pytest.raises(ValueError):
+        setup.install_async("nope", lambda e: None)
+    with pytest.raises(ValueError, match="not available yet"):
+        setup.install_async("jevdive-stt", lambda e: None)
+
+
+class FakeRunner:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append(args)
+        if "venv" in args:
+            folder = Path(args[2])
+            python = folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+            python.parent.mkdir(parents=True, exist_ok=True)
+            python.write_text("")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
+def test_venv_installs_uv_first_then_creates_the_environment_and_installs_the_engine(tmp_path, server):
+    uv_zip = make_zip(name="uv.exe", content=b"uv")
+    uv = component(server, uv_zip, id="uv", name="uv", label="uv", binary="uv.exe")
+    venv = Component("venv", "Python environment", "0.1.0", kind="venv", needs=("uv",))
+    runner = FakeRunner()
+    setup = Setup(tmp_path, (uv, venv), runner=runner)
+    results = setup.install(["venv"])
+    assert [r["id"] for r in results] == ["uv", "venv"]  # the dependency came first
+    assert all(r["ok"] for r in results)
+    uv_exe = str(tmp_path / "tools" / "uv" / "uv.exe")
+    venv_dir = str(tmp_path / "venv")
+    assert runner.calls[0][:3] == [uv_exe, "venv", venv_dir]
+    assert runner.calls[1][:4] == [uv_exe, "pip", "install", "--python"]
+    joined = " ".join(runner.calls[1])
+    assert "-e" in runner.calls[1] or "jevdive==" in joined  # this checkout, or the published package
+    state = setup.status()
+    assert state["ready"] is True
+    assert state["components"][1]["state"] == "installed"
+
+
+def test_a_failing_install_command_is_reported_as_the_component_error(tmp_path, server):
+    uv = component(server, make_zip(name="uv.exe", content=b"uv"), id="uv", name="uv", label="uv", binary="uv.exe")
+    venv = Component("venv", "Python environment", "0.1.0", kind="venv", needs=("uv",))
+
+    def runner(args, **kwargs):
+        return SimpleNamespace(returncode=1, stdout="", stderr="error: No interpreter found for Python 3.11\nsecond line")
+
+    setup = Setup(tmp_path, (uv, venv), runner=runner)
+    results = setup.install(["venv"])
+    assert results[-1]["ok"] is False
+    assert "No interpreter found" in results[-1]["error"]
+    row = setup.status()["components"][1]
+    assert row["state"] == "error"
+
+
+def test_data_dir_honours_jevdive_data(monkeypatch, tmp_path):
+    monkeypatch.setenv("JEVDIVE_DATA", str(tmp_path / "env"))
+    assert data_dir() == tmp_path / "env"
+    monkeypatch.delenv("JEVDIVE_DATA")
+    assert data_dir().name == "JevDive"
+
+
+def test_engine_exposes_setup_status_and_install(tmp_path, server):
+    events = []
+    engine = Engine(Config(provider="openai", model="m", api_key="sk-test"), events.append, lambda e: None)
+    engine.setup = Setup(tmp_path, (component(server, make_zip()),))
+
+    engine.handle_line(json.dumps({"type": "hello", "id": 1}))
+    hello = next(e for e in events if e.get("type") == "reply" and e.get("id") == 1)
+    assert hello["ok"] and hello["result"]["setup_ready"] is False
+
+    engine.handle_line(json.dumps({"type": "setup.status", "id": 2}))
+    status = next(e for e in events if e.get("type") == "reply" and e.get("id") == 2)
+    assert status["ok"] and status["result"]["components"][0]["state"] == "missing"
+
+    engine.handle_line(json.dumps({"type": "setup.install", "id": 3, "component": "nope"}))
+    engine.handle_line(json.dumps({"type": "setup.install", "id": 4, "component": "tool"}))
+    engine.handle_line(json.dumps({"type": "setup.install", "id": 5, "component": "tool"}))
+    replies = {e["id"]: e for e in events if e.get("type") == "reply" and e.get("id") in (3, 4, 5)}
+    assert replies[3]["ok"] is False  # unknown component
+    assert replies[4]["ok"] is True
+    assert replies[5]["ok"] is False  # a second install while one runs is refused
+
+    deadline = threading.Event()
+    for _ in range(200):
+        if any(e.get("type") == "setup" and e.get("state") == "done" for e in events):
+            deadline.set()
+            break
+        deadline.wait(0.05)
+    assert deadline.is_set()

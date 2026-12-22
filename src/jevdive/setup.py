@@ -1,0 +1,529 @@
+"""JevDive's managed environment: a private Python venv plus pinned, checksum-verified binaries.
+
+Everything lives under one folder (``JEVDIVE_DATA``, by default ``%LOCALAPPDATA%\\JevDive``
+on Windows) so a fresh machine can reach a working state from Setup in Settings without
+touching the system Python or PATH. Downloads resume from a ``.part`` file and are only
+unpacked once their SHA-256 matches the pin below.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from jevdive import __version__
+
+CHUNK = 1 << 18  # 256 KiB
+TIMEOUT_SECONDS = 60
+ATTEMPTS = 3
+USER_AGENT = "JevDive"
+
+Progress = Callable[..., None]  # keyword: state, done, total, text
+
+
+def data_dir() -> Path:
+    """Where JevDive keeps its managed environment."""
+    override = os.environ.get("JEVDIVE_DATA")
+    if override:
+        return Path(override).expanduser()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "JevDive"
+
+
+@dataclass(frozen=True)
+class Component:
+    id: str
+    label: str
+    version: str
+    what: str = ""  # one line shown under the name
+    url: str = ""
+    sha256: str = ""
+    size: int = 0  # bytes of the download
+    binary: str = ""  # the file that must exist once installed (relative to its folder)
+    kind: str = "zip"  # "zip": download + unpack | "venv": uv venv + engine | "later": not yet offered
+    needs: tuple[str, ...] = ()
+
+
+# Pinned versions. Bump one here and the status check notices on the next start.
+MANIFEST: tuple[Component, ...] = (
+    Component(
+        "uv",
+        "uv",
+        "0.14.0",
+        what="Creates JevDive's private Python environment.",
+        url="https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip",
+        sha256="4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
+        size=15809813,
+        binary="uv.exe",
+    ),
+    Component(
+        "venv",
+        "Python environment",
+        __version__,
+        what="JevDive's own Python environment with its engine dependencies.",
+        kind="venv",
+        needs=("uv",),
+    ),
+    Component(
+        "llama-server",
+        "llama-server",
+        "b13599",
+        what="Runs local Kev decision models and local LLMs.",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13599/llama-b13599-bin-win-cpu-x64.zip",
+        sha256="c896b0746d087fa1ba0f69546e205f07a852f8fc547cfb453a6ddb941fc928fb",
+        size=27749560,
+        binary="llama-server.exe",
+    ),
+    Component(
+        "cua-driver",
+        "cua-driver",
+        "0.84.0",
+        what="Sees the screen and moves the real mouse and keyboard.",
+        url="https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.84.0/cua-driver-rs-0.84.0-windows-x86_64-binary.zip",
+        sha256="2a5851a2e7dc54d9d6704e62326e8e75b877baf9d23bef5449de6c224a411068",
+        size=33775039,
+        binary="cua-driver.exe",
+    ),
+    Component(
+        "jevdive-stt",
+        "Speech to text (jevdive-stt)",
+        "0.3.0",
+        what="Streams your voice into JevDive. Arrives with v0.3.",
+        kind="later",
+    ),
+    Component(
+        "torch",
+        "PyTorch (CUDA)",
+        "",
+        what="Only offered when you turn on a feature that needs it (spoken captions, voice).",
+        kind="later",
+    ),
+)
+
+
+class SetupError(RuntimeError):
+    """Something went wrong installing a component; the message is shown as-is."""
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _human_bytes(count: int) -> str:
+    value = float(count)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
+class Setup:
+    """Inspects and installs the managed environment under one folder."""
+
+    def __init__(
+        self,
+        root: Path | None = None,
+        manifest: Iterable[Component] = MANIFEST,
+        *,
+        runner: Callable[..., Any] | None = None,
+    ) -> None:
+        self.root = Path(root) if root else data_dir()
+        self.manifest = tuple(manifest)
+        self._runner = runner
+        self._lock = threading.Lock()
+        self._gate = threading.Lock()
+        self._running = False
+        self._busy: str | None = None
+        self._errors: dict[str, str] = {}
+        self._record_path = self.root / "setup.json"
+
+    # -- where things live -------------------------------------------------------
+
+    def component(self, cid: str) -> Component:
+        for c in self.manifest:
+            if c.id == cid:
+                return c
+        raise ValueError(f"unknown component {cid!r}")
+
+    def folder(self, c: Component) -> Path:
+        return self.root / "tools" / c.id if c.kind == "zip" else self.root / c.id
+
+    def binary(self, c: Component) -> Path | None:
+        if c.kind == "zip":
+            return self.folder(c) / c.binary
+        if c.kind == "venv":
+            return self.folder(c) / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        return None
+
+    def path_for(self, cid: str) -> Path:
+        return self.folder(self.component(cid))
+
+    # -- record of what was installed -------------------------------------------
+
+    def _record(self) -> dict:
+        try:
+            data = json.loads(self._record_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_record(self, record: dict) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._record_path.write_text(json.dumps(record, indent=1), encoding="utf-8")
+
+    def _remember(self, c: Component) -> None:
+        record = self._record()
+        installed = record.setdefault("installed", {})
+        installed[c.id] = {"version": c.version, "sha256": c.sha256, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        record.setdefault("errors", {}).pop(c.id, None)
+        self._save_record(record)
+        self._errors.pop(c.id, None)
+
+    def installed_version(self, c: Component) -> str | None:
+        """The pinned version when that exact version is on disk, otherwise None."""
+        if c.kind == "later":
+            return None
+        entry = self._record().get("installed", {}).get(c.id)
+        if not isinstance(entry, dict) or entry.get("version") != c.version:
+            return None
+        binary = self.binary(c)
+        return c.version if binary is not None and binary.exists() else None
+
+    def disk_bytes(self, c: Component) -> int:
+        folder = self.folder(c)
+        if not folder.exists():
+            return 0
+        total = 0
+        for dirpath, _dirs, files in os.walk(folder):
+            for name in files:
+                try:
+                    total += os.path.getsize(os.path.join(dirpath, name))
+                except OSError:
+                    pass
+        return total
+
+    # -- status ------------------------------------------------------------------
+
+    def ready(self) -> bool:
+        return all(self.installed_version(c) for c in self.manifest if c.kind != "later")
+
+    def status(self) -> dict:
+        rows = []
+        total = 0
+        for c in self.manifest:
+            version = self.installed_version(c)
+            size = self.disk_bytes(c) if c.kind != "later" else 0
+            total += size
+            if c.kind == "later":
+                state = "later"
+            elif self._busy == c.id:
+                state = "busy"
+            elif version:
+                state = "installed"
+            elif c.id in self._errors:
+                state = "error"
+            else:
+                state = "missing"
+            rows.append(
+                {
+                    "id": c.id,
+                    "label": c.label,
+                    "what": c.what,
+                    "kind": c.kind,
+                    "version": c.version,
+                    "installed_version": version,
+                    "state": state,
+                    "error": self._errors.get(c.id, ""),
+                    "download_bytes": c.size,
+                    "disk_bytes": size,
+                    "path": str(self.folder(c)) if c.kind != "later" else "",
+                    "needs": list(c.needs),
+                }
+            )
+        return {"root": str(self.root), "components": rows, "total_bytes": total, "ready": self.ready(), "busy": self._busy}
+
+    # -- installing --------------------------------------------------------------
+
+    def install_async(self, target: str, emit: Callable[[dict], None]) -> None:
+        """Install one component by id, or everything with "all". Progress arrives as events."""
+        if target in ("", "all"):
+            ids = [c.id for c in self.manifest if c.kind != "later"]
+        else:
+            c = self.component(target)
+            if c.kind == "later":
+                raise ValueError(f"{c.label} is not available yet")
+            ids = [c.id]
+        with self._gate:
+            if self._running:
+                raise RuntimeError("An install is already running")
+            self._running = True
+        thread = threading.Thread(target=self._run_many, args=(ids, emit), daemon=True, name="jevdive-setup")
+        thread.start()
+
+    def install(self, ids: Iterable[str] | None = None, emit: Callable[[dict], None] | None = None) -> list[dict]:
+        """Install the named components (default: everything that is not "later"), in order."""
+        emit = emit or (lambda event: None)
+        wanted = list(ids) if ids else [c.id for c in self.manifest if c.kind != "later"]
+        results: list[dict] = []
+        for cid in wanted:
+            c = self.component(cid)
+            for dep in c.needs:
+                dep_component = self.component(dep)
+                if dep not in [r["id"] for r in results] and self.installed_version(dep_component) is None:
+                    results.extend(self._install_one(dep_component, emit))
+            results.extend(self._install_one(c, emit))
+        return results
+
+    def _run_many(self, ids: list[str], emit: Callable[[dict], None]) -> None:
+        try:
+            self.install(ids, emit)
+        finally:
+            with self._gate:
+                self._running = False
+
+    def _install_one(self, c: Component, emit: Callable[[dict], None]) -> list[dict]:
+        if c.kind == "later":
+            return [{"id": c.id, "ok": False, "error": f"{c.label} is not available yet"}]
+        if self.installed_version(c) is not None:
+            emit({"type": "setup", "id": c.id, "state": "installed", "done": 1, "total": 1, "text": "Already installed."})
+            return [{"id": c.id, "ok": True}]
+
+        def progress(*, state: str = "", done: int = 0, total: int = 0, text: str = "") -> None:
+            event = {"type": "setup", "id": c.id, "state": state or "installing", "done": done, "total": total, "text": text}
+            emit(event)
+
+        with self._lock:
+            self._busy = c.id
+            self._errors.pop(c.id, None)
+            progress(state="starting", total=c.size, text="Starting…")
+            try:
+                if c.kind == "zip":
+                    self._install_zip(c, progress)
+                elif c.kind == "venv":
+                    self._install_venv(c, progress)
+                else:
+                    raise SetupError(f"unknown component kind {c.kind!r}")
+                self._remember(c)
+                progress(state="done", done=1, total=1, text="Installed.")
+                return [{"id": c.id, "ok": True}]
+            except Exception as error:  # the message is shown in Settings; the app keeps running
+                message = str(error) or type(error).__name__
+                self._errors[c.id] = message
+                record = self._record()
+                record.setdefault("errors", {})[c.id] = message
+                try:
+                    self._save_record(record)
+                except OSError:
+                    pass
+                progress(state="error", text=message)
+                return [{"id": c.id, "ok": False, "error": message}]
+            finally:
+                self._busy = None
+
+    # -- a zip download ----------------------------------------------------------
+
+    def _install_zip(self, c: Component, progress: Progress) -> None:
+        if not c.url or not c.sha256:
+            raise SetupError(f"{c.label} has no pinned download")
+        archive = self.root / "downloads" / f"{c.id}-{c.version}.zip"
+        self._download(c.url, archive, c.sha256, c.size, progress)
+        progress(state="extracting", text="Unpacking…")
+        tools = self.root / "tools"
+        staging = tools / f".{c.id}.new"
+        old = tools / f".{c.id}.old"
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+        staging.mkdir(parents=True)
+        try:
+            with zipfile.ZipFile(archive) as bundle:
+                self._extract(bundle, staging)
+            source = self._root_of(staging, c.binary)
+            destination = tools / c.id
+            if destination.exists():
+                destination.replace(old)
+            source.replace(destination)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            if old.exists() and not (tools / c.id).exists():
+                old.replace(tools / c.id)  # put the previous copy back
+            raise
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+            shutil.rmtree(old, ignore_errors=True)
+            archive.unlink(missing_ok=True)
+        binary = self.binary(c)
+        if binary is None or not binary.exists():
+            raise SetupError(f"{c.label} unpacked without {c.binary}")
+
+    @staticmethod
+    def _extract(bundle: zipfile.ZipFile, target: Path) -> None:
+        root = target.resolve()
+        for member in bundle.infolist():
+            name = Path(member.filename.replace("\\", "/"))
+            if name.is_absolute() or ".." in name.parts:
+                raise SetupError(f"refusing to unpack {member.filename!r}")
+            destination = (target / name).resolve()
+            if root != destination and root not in destination.parents:
+                raise SetupError(f"refusing to unpack {member.filename!r}")
+            bundle.extract(member, target)
+
+    @staticmethod
+    def _root_of(staging: Path, binary: str) -> Path:
+        """The folder that holds the binary: staging itself, or the single folder inside it."""
+        if (staging / binary).exists():
+            return staging
+        found = sorted(staging.rglob(binary))
+        if len(found) == 1:
+            return found[0].parent
+        if found:
+            return found[0].parent
+        return staging
+
+    # -- downloads that resume and are checked ----------------------------------
+
+    def _download(self, url: str, dest: Path, sha256: str, size: int, progress: Progress) -> Path:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(dest.name + ".part")
+        error: Exception | None = None
+        have = part.stat().st_size if part.exists() else 0
+        for attempt in range(ATTEMPTS):
+            have = part.stat().st_size if part.exists() else 0
+            if size and have > size:
+                part.unlink()
+                have = 0
+            if size and have == size:
+                break
+            headers = {"User-Agent": USER_AGENT}
+            if have:
+                headers["Range"] = f"bytes={have}-"
+            request = urllib.request.Request(url, headers=headers)
+            try:
+                with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+                    if response.status == 206:
+                        mode, total = "ab", have + int(response.headers.get("Content-Length") or 0)
+                    else:
+                        mode, have = "wb", 0
+                        total = int(response.headers.get("Content-Length") or 0) or size
+                    with open(part, mode) as out:
+                        while chunk := response.read(CHUNK):
+                            out.write(chunk)
+                            have += len(chunk)
+                            progress(state="downloading", done=have, total=total)
+                    if total and have < total:
+                        raise OSError(f"the connection closed after {have} of {total} bytes")
+                error = None
+                break
+            except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException) as failure:
+                error = failure
+                time.sleep(0.5 * (attempt + 1))
+        if error is not None:
+            raise SetupError(f"Download failed: {error}")
+        progress(state="verifying", done=have, total=have, text="Checking the checksum…")
+        digest = _sha256_file(part)
+        if digest.lower() != sha256.lower():
+            part.unlink(missing_ok=True)
+            raise SetupError(f"Checksum mismatch for {dest.name}: got {digest[:12]}…, expected {sha256[:12]}…")
+        part.replace(dest)
+        return dest
+
+    # -- the private venv --------------------------------------------------------
+
+    def _uv(self) -> Path:
+        uv = self.component("uv") if any(c.id == "uv" for c in self.manifest) else None
+        if uv is not None:
+            binary = self.binary(uv)
+            if binary is not None and binary.exists():
+                return binary
+        found = shutil.which("uv")
+        if found:
+            return Path(found)
+        raise SetupError("uv is not installed yet")
+
+    def _engine_target(self) -> list[str]:
+        """Install this checkout when there is one, otherwise the published package."""
+        repo = Path(__file__).resolve().parents[2]
+        pyproject = repo / "pyproject.toml"
+        try:
+            if pyproject.exists() and 'name = "jevdive"' in pyproject.read_text(encoding="utf-8"):
+                return ["-e", str(repo)]
+        except OSError:
+            pass
+        return [f"jevdive=={__version__}"]
+
+    def _install_venv(self, c: Component, progress: Progress) -> None:
+        uv = self._uv()
+        venv = self.folder(c)
+        env = {
+            **os.environ,
+            "UV_PYTHON_INSTALL_DIR": str(self.root / "python"),
+            "UV_CACHE_DIR": str(self.root / "cache" / "uv"),
+            "UV_NO_PROGRESS": "1",
+        }
+        binary = self.binary(c)
+        assert binary is not None
+        if not binary.exists():
+            progress(state="installing", text="Creating the Python environment…")
+            self._run([str(uv), "venv", str(venv), "--python", "3.11"], env, progress)
+        progress(state="installing", text="Installing JevDive's engine…")
+        self._run([str(uv), "pip", "install", "--python", str(binary), *self._engine_target()], env, progress)
+        if not binary.exists():
+            raise SetupError("The Python environment did not appear where expected")
+
+    def _run(self, args: list[str], env: dict[str, str], progress: Progress) -> None:
+        progress(state="installing", text=f"$ {' '.join(args[:3])} …")
+        if self._runner is not None:
+            result = self._runner(args, env=env, capture_output=True, text=True)
+            if result.returncode != 0:
+                raise SetupError(_last_lines((result.stderr or "") + (result.stdout or "")) or f"{args[0]} failed")
+            return
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        proc = subprocess.Popen(
+            args,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=creationflags,
+        )
+        tail: list[str] = []
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            tail.append(line)
+            tail = tail[-5:]
+            progress(state="installing", text=line[:200])
+        code = proc.wait()
+        if code != 0:
+            raise SetupError(_last_lines("\n".join(tail)) or f"{args[0]} exited with code {code}")
+
+
+def _last_lines(text: str, count: int = 3) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return " / ".join(lines[-count:])
