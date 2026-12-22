@@ -449,7 +449,10 @@ class Setup:
             destination = (target / name).resolve()
             if root != destination and root not in destination.parents:
                 raise SetupError(f"refusing to unpack {member.name!r}")
-        bundle.extractall(target, filter="data")
+        try:
+            bundle.extractall(target, filter="data")  # Python 3.12+ (and 3.11.4+): refuse odd members
+        except TypeError:  # older interpreters have no extraction filters
+            bundle.extractall(target)
 
     @staticmethod
     def _root_of(staging: Path, binary: str) -> Path:
