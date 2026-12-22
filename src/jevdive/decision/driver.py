@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 PROTOCOL_VERSION = "2025-06-18"
-CLIENT = {"name": "jevdive", "version": "0.3.0"}
+CLIENT = {"name": "jevdive", "version": "0.4.0"}
 
 
 class DriverError(RuntimeError):
