@@ -16,7 +16,6 @@ import time
 from typing import Any, Mapping
 
 from .decision.models import DecisionRequest, choose
-from .decision.request import validate_request
 
 WINDOW_SECONDS = 30.0
 MIN_CONFIDENCE = 0.6
@@ -72,7 +71,10 @@ def decide(model, text: str, context: Mapping[str, Any]) -> dict[str, Any]:
     forced, rest = split_force(text)
     if forced:
         return {"verdict": "command", "confidence": 1.0, "forced": True, "text": rest or str(text).strip()}
-    request = DecisionRequest.from_validated(validate_request(build_request(text, context)))
+    # The gate asks its own closed question (command / side-conversation / unclear),
+    # so it builds the request directly: validate_request() requires the agent loop's
+    # reserved reobserve and abstain candidates, which the gate never offers.
+    request = DecisionRequest.from_validated(build_request(text, context))
     result = choose(model, request)
     if result.kind == "error":
         return {"verdict": "unclear", "confidence": None, "error": result.reason or "model_error"}
