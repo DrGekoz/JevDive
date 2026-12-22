@@ -70,6 +70,8 @@ class Config:
     decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
     decision_model: str = "kev"
     llm_chain: str = ""  # comma-separated LLM providers tried in order when composing text (empty: the active one)
+    stt_model: str = ""  # the speech-to-text model the jevdive-stt sidecar runs
+    stt_models_dir: str = ""  # where the speech models live; empty means <data>/models/stt
     kev_model: str = ""  # the local decision model to run (kev-4b, kev-9b, kev-27b, kev-0.8b, cua-s1)
     kev_models_dir: str = ""  # where the Kev GGUFs live; empty means <data>/models/kev
     decision_min_score: float = 0.55

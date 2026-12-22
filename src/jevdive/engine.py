@@ -596,6 +596,133 @@ class Engine:
         download.cancel.set()
         return download.to_wire()
 
+    # -- speech to text: the jevdive-stt sidecar ---------------------------------
+
+    def _stt_dir(self) -> Path:
+        return Path(self.cfg.stt_models_dir) if self.cfg.stt_models_dir else (data_dir() / "models" / "stt")
+
+    def _stt_installed(self) -> list:
+        from jevdive import stt_catalog
+
+        directory = self._stt_dir()
+        rows = []
+        if directory.is_dir():
+            for item in stt_catalog.rows():
+                file = item.get("file") or {}
+                if file.get("filename") and (directory / file["filename"]).is_file():
+                    rows.append(
+                        {
+                            "id": item["id"],
+                            "name": item["name"],
+                            "file": file["filename"],
+                            "size": file.get("size", 0),
+                            "streaming": item["streaming"],
+                        }
+                    )
+        return rows
+
+    def stt_status(self, _msg: dict) -> dict:
+        from jevdive import stt_sidecar
+
+        sidecar = getattr(self, "_stt", None)
+        status = (
+            sidecar.status()
+            if sidecar is not None
+            else {"installed": stt_sidecar.installed(), "running": False, "model": self.cfg.stt_model or "", "exit_code": None, "error": ""}
+        )
+        status["selected"] = self.cfg.stt_model or ""
+        status["models"] = self._stt_installed()
+        return status
+
+    def stt_catalog(self, msg: dict) -> list:
+        from jevdive import stt_catalog
+
+        return stt_catalog.rows(query=str(msg.get("query") or ""), limit=int(msg.get("limit") or 0))
+
+    def stt_download(self, msg: dict) -> dict:
+        from jevdive import decision_tab, stt_catalog
+
+        model_id = str(msg.get("model_id") or "").strip()
+        if not model_id:
+            raise ValueError("model_id is required")
+        file = stt_catalog.file_for(model_id, str(msg.get("quant") or ""))
+        item = stt_catalog.model(model_id)
+        directory = self._stt_dir()
+        key = "stt:" + model_id
+        download = decision_tab.Download(item["repository"], file["filename"], directory / file["filename"])
+        self.downloads[key] = download
+
+        def work() -> None:
+            def progress(done: int, total: int) -> None:
+                download.done, download.total, download.state = done, total or download.total, "downloading"
+                self.emit({"type": "stt_download", **download.to_wire()})
+
+            try:
+                download.state = "downloading"
+                self.emit({"type": "stt_download", **download.to_wire()})
+                decision_tab.download_gguf(
+                    item["repository"],
+                    file["filename"],
+                    directory,
+                    revision=item["revision"],
+                    sha256=file["sha256"],
+                    on_progress=progress,
+                    cancel=download.cancel,
+                )
+                download.state = "done"
+                if not self.cfg.stt_model:
+                    self.cfg.stt_model = model_id
+                    self.save(self.cfg)
+            except Exception as error:
+                download.state = "cancelled" if "cancelled" in str(error).lower() else "error"
+                download.error = str(error)[:300]
+            self.emit({"type": "stt_download", **download.to_wire()})
+
+        threading.Thread(target=work, daemon=True).start()
+        return download.to_wire()
+
+    def stt_start(self, msg: dict) -> dict:
+        import atexit
+
+        from jevdive import stt_sidecar
+
+        model = str(msg.get("model") or self.cfg.stt_model or "").strip()
+        if not model:
+            raise ValueError("model is required")
+        previous = getattr(self, "_stt", None)
+        if previous is not None:
+            previous.stop()
+
+        def on_event(event: dict) -> None:
+            payload = {key: value for key, value in event.items() if key != "type"}
+            self.emit({"type": "stt", "event": str(event.get("type") or ""), **payload})
+
+        sidecar = stt_sidecar.Sidecar(model, on_event=on_event, binary_path=msg.get("binary") or None)
+        sidecar.start()
+        self._stt = sidecar
+        self.cfg.stt_model = model
+        self.save(self.cfg)
+        atexit.register(sidecar.stop)
+        return sidecar.status()
+
+    def stt_stop(self, _msg: dict) -> dict:
+        sidecar = getattr(self, "_stt", None)
+        if sidecar is not None:
+            sidecar.stop()
+        return {"running": False}
+
+    def stt_select(self, msg: dict) -> dict:
+        model = str(msg.get("model") or "").strip()
+        if not model:
+            raise ValueError("model is required")
+        sidecar = getattr(self, "_stt", None)
+        if sidecar is None or not sidecar.running():
+            return self.stt_start(msg)
+        sent = sidecar.select_model(model)
+        self.cfg.stt_model = model
+        self.save(self.cfg)
+        return {"selected": model, "sent": sent}
+
     # -- the Magnitude panel in the LLM tab -------------------------------------
 
     def magnitude_status(self, _msg: dict) -> dict:
@@ -961,6 +1088,12 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "magnitude.pull": Engine.magnitude_pull,
     "magnitude.stop": Engine.magnitude_stop,
     "magnitude.start": Engine.magnitude_start,
+    "stt.status": Engine.stt_status,
+    "stt.catalog": Engine.stt_catalog,
+    "stt.download": Engine.stt_download,
+    "stt.start": Engine.stt_start,
+    "stt.stop": Engine.stt_stop,
+    "stt.select": Engine.stt_select,
     "decision.status": Engine.decision_status,
     "decision.chain.set": Engine.decision_chain_set,
     "decision.test": Engine.decision_test,

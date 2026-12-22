@@ -251,6 +251,43 @@ Engine commands: `kev.select {model, path?}`, `kev.stop`, `kev.status`; state
 changes are emitted as `{"type": "kev", ...status}`. Config: `kev_model`,
 `kev_models_dir` (default `<data>/models/kev`).
 
+## Speech to text: jevdive-stt and the Handy catalog
+
+`stt_catalog.py` reads `data/stt_catalog.json`, Handy's own bundled catalog
+(MIT, credited in NOTICE; schema 2, transcribe.cpp 0.6.0): 84 models with their
+repository, pinned revision, per-quant file name/size/sha256, languages,
+capabilities (streaming, language detection, timestamps), benchmark speed
+(`results[id].performance.accelerated` / `.cpu`) and accuracy error per language.
+`rows()` puts Handy's curated picks first (in Handy's editorial order), then
+rank, then speed; `file_for(model_id, quant)` picks the file to download.
+
+`stt_sidecar.py` is the Python side of the `jevdive-stt.exe --stream-jsonl`
+protocol:
+
+* stdout, one JSON object per line: `{"type": "partial"|"final", "text",
+  "model", "t"}`; stdin commands `stop` and `select-model <id>`;
+* `Sidecar(model).start()` spawns it, a reader thread turns each line into an
+  event; `select_model()`, `send()`, `stop()` (writes `stop`, closes stdin,
+  waits 5 s, kills only if it hangs), `running()`, `status()`;
+* `transcribe_file(wav, model)` is the batch path for models without streaming
+  support (`--transcribe-file <wav> --model <id> --jsonl`) and returns the
+  `final` text;
+* `binary()` finds jevdive-stt in the Setup folder (component `jevdive-stt`),
+  then `JEVDIVE_STT_BIN`, then PATH.
+
+Engine commands: `stt.status` (installed, running, model, exit code, downloaded
+models), `stt.catalog {query, limit}`, `stt.download {model_id, quant}` (resumable
+sha256-checked download into `<data>/models/stt`, progress as `stt_download`
+events), `stt.start {model}`, `stt.stop`, `stt.select {model}`. Sidecar events
+are re-emitted as `{"type": "stt", "event": "partial"|"final", ...}` so the
+sidecar's own `type` never collides with the engine event type. Config:
+`stt_model`, `stt_models_dir`.
+
+Desktop: `desktop/src/ui/voice.ts` renders the Voice & STT tab's model list
+(Handy picks, streaming/batch, size, quant, speed, languages, Downloaded /
+Running badges, Download / Use buttons), the sidecar status row (Start/Stop),
+the last partial/final text, and the microphone level bar fed by `level` events.
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;

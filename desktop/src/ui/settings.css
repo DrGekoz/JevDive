@@ -774,3 +774,53 @@ summary {
   justify-content: flex-start;
   margin: 6px 0 12px;
 }
+
+.stt__status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 4px;
+}
+
+.stt__status-row .dp__actions {
+  margin-left: auto;
+}
+
+.stt__heard {
+  min-height: 20px;
+  margin: 4px 0 14px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.stt__heard[data-kind='final'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.stt__level {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-3);
+  overflow: hidden;
+}
+
+.stt__level-bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 80ms linear;
+}
+
+#stt_query {
+  flex: 1;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--card);
+}

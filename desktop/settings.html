@@ -118,13 +118,33 @@
       <section class="panel panel--page" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
         <div class="page">
           <h2 class="detail__title">Voice &amp; STT</h2>
-          <p class="detail__lead">JevDive listens through the microphone you choose here. Streaming speech models that feed it partial sentences arrive with the Voice build.</p>
+          <p class="detail__lead">JevDive listens through jevdive-stt, Handy's speech engine with no Handy app installed. Streaming models feed partial sentences to the decision model; the rest answer in one batch at the pause.</p>
 
+          <div class="stt__status-row">
+            <span class="badge stt__badge">Stopped</span>
+            <span class="stt__model field__help"></span>
+            <span class="dp__actions">
+              <button type="button" class="btn btn--small" data-action="stt-start">Start</button>
+              <button type="button" class="btn btn--small" data-action="stt-stop">Stop</button>
+            </span>
+          </div>
+          <p class="field__help stt__note"></p>
+          <p class="stt__heard" aria-live="polite"></p>
+
+          <h3 class="behaviour">Speech models <span class="field__note">Handy's picks first</span></h3>
+          <div class="model-row">
+            <input id="stt_query" type="search" autocomplete="off" spellcheck="false" placeholder="parakeet, whisper, qwen, nemotron…" />
+            <button type="button" class="btn btn--small" data-action="stt-search">Search</button>
+          </div>
+          <ul class="dp__local stt__models" aria-label="Speech models"></ul>
+
+          <h3 class="behaviour">Microphone</h3>
           <label class="check"><input id="wake_word" type="checkbox" /> Only start a task when I say “Jev” first</label>
 
           <label class="field">
             <span class="field__label">Microphone</span>
             <select id="microphone"></select>
+            <span class="stt__level" aria-hidden="true"><span class="stt__level-bar"></span></span>
             <span class="field__help">Empty means your system default. If the chosen microphone is unplugged, JevDive falls back to the default.</span>
           </label>
 

@@ -33,6 +33,12 @@ export const ENGINE_REQUESTS = [
   'magnitude.pull',
   'magnitude.stop',
   'magnitude.start',
+  'stt.status',
+  'stt.catalog',
+  'stt.download',
+  'stt.start',
+  'stt.stop',
+  'stt.select',
 ] as const;
 export const ENGINE_COMMANDS = [
   'task.run',
@@ -222,6 +228,55 @@ export interface MagnitudeInstalled {
   size_bytes: number;
   tok_s: number | null;
   loaded: boolean;
+}
+
+export interface SttFile {
+  quant: string;
+  filename: string;
+  size: number;
+  sha256: string;
+}
+
+export interface SttModel {
+  id: string;
+  name: string;
+  description: string;
+  repository: string;
+  revision: string;
+  family: string;
+  parameters: string;
+  languages: string[];
+  quant: string;
+  curated: boolean;
+  role: string;
+  license: string;
+  streaming: boolean;
+  streaming_mode: string;
+  language_detection: boolean;
+  timestamps: boolean;
+  file: SttFile | Record<string, never>;
+  files: SttFile[];
+  speed: Record<string, number>;
+  accuracy: Record<string, number>;
+  rank: number;
+}
+
+export interface SttInstalled {
+  id: string;
+  name: string;
+  file: string;
+  size: number;
+  streaming: boolean;
+}
+
+export interface SttStatus {
+  installed: boolean;
+  running: boolean;
+  model: string;
+  exit_code: number | null;
+  error: string;
+  selected: string;
+  models: SttInstalled[];
 }
 
 export interface JevDiveApi {
