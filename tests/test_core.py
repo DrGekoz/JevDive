@@ -472,3 +472,10 @@ def test_a_config_from_the_pocket_era_still_loads(tmp_path):
 
 def test_captions_are_off_by_default():
     assert Config().speak_captions is False  # Kokoro only speaks when the box is ticked
+
+
+def test_the_driver_client_version_matches_the_package_version():
+    from jevdive import __version__
+    from jevdive.decision.driver import CLIENT
+
+    assert CLIENT["version"] == __version__  # it drifted: 0.5.1 while the package was 0.5.3
