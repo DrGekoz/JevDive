@@ -3,7 +3,7 @@ import './settings.css';
 import logo from '../logo.png';
 import { applyTheme } from './theme';
 import { initDecisionTab, loadDecision, onDecisionEvent } from './decision';
-import type { EngineEvent, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
+import type { EngineEvent, MagnitudeInstalled, MagnitudeRow, MagnitudeStatus, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
 
 const INSTALL: Record<string, string> = {
   chatgpt: 'https://github.com/openai/codex',
@@ -37,6 +37,7 @@ const stopKey = $<HTMLInputElement>('#stop_key');
 const microphone = $<HTMLSelectElement>('#microphone');
 const message = $('.message');
 const providerDetail = $<HTMLElement>('#panel-llm .detail');
+const magBox = $<HTMLElement>('.mag');
 const setupList = $<HTMLUListElement>('.setup__list');
 const setupTotal = $<HTMLElement>('.setup__total');
 const setupAll = $<HTMLButtonElement>('[data-action="setup-all"]');
@@ -200,8 +201,125 @@ function select(provider: Provider): void {
     providerDetail.querySelector<HTMLAnchorElement>('.detail__install')!.href = INSTALL[provider.id] ?? 'https://drgekoz.github.io/JevDive/';
     providerDetail.querySelector<HTMLElement>('.sign-in')!.textContent = provider.sign_in;
   }
+  magBox.hidden = provider.id !== 'magnitude';
+  if (provider.id === 'magnitude') void loadMagnitude();
   renderNav();
   say('');
+}
+
+// -- Magnitude (this PC) ------------------------------------------------------
+
+function magLine(text: string, tone: 'ok' | 'error' | '' = ''): void {
+  const line = magBox.querySelector<HTMLElement>('.mag__message')!;
+  line.textContent = text;
+  line.dataset.tone = tone;
+}
+
+function magInstalledRow(model: MagnitudeInstalled): HTMLLIElement {
+  const row = document.createElement('li');
+  row.className = 'dp__row';
+  row.dataset.id = model.id;
+  const head = document.createElement('div');
+  head.className = 'dp__head';
+  const name = document.createElement('span');
+  name.className = 'dp__name';
+  name.textContent = model.name;
+  head.append(name);
+  if (model.tok_s) {
+    const speed = document.createElement('span');
+    speed.className = model.tok_s < 150 ? 'badge badge--off' : 'badge';
+    speed.textContent = `${Math.round(model.tok_s)} tok/s`;
+    head.append(speed);
+  }
+  const badge = document.createElement('span');
+  badge.className = model.state === 'Ready' ? 'badge' : 'badge badge--off';
+  badge.textContent = model.state || 'Unknown';
+  head.append(badge);
+  if (model.size_bytes) {
+    const size = document.createElement('span');
+    size.className = 'dp__model';
+    size.textContent = bytes(model.size_bytes);
+    head.append(size);
+  }
+  row.append(head);
+  return row;
+}
+
+function magCatalogRow(entry: MagnitudeRow): HTMLLIElement {
+  const row = document.createElement('li');
+  row.className = 'dp__row';
+  row.dataset.id = entry.id;
+  const head = document.createElement('div');
+  head.className = 'dp__head';
+  const name = document.createElement('span');
+  name.className = 'dp__name';
+  name.textContent = entry.variant ? `${entry.name} · ${entry.variant}` : entry.name;
+  head.append(name);
+  if (entry.params_b) {
+    const params = document.createElement('span');
+    params.className = 'dp__model';
+    params.textContent = entry.active_params_b ? `${entry.active_params_b}B active / ${entry.params_b}B` : `${entry.params_b}B`;
+    head.append(params);
+  }
+  if (entry.quant) {
+    const quant = document.createElement('span');
+    quant.className = 'dp__tag';
+    quant.textContent = entry.quant;
+    head.append(quant);
+  }
+  if (entry.tok_s) {
+    const speed = document.createElement('span');
+    speed.className = entry.tok_s < 150 ? 'badge badge--off' : 'badge';
+    speed.textContent = `${Math.round(entry.tok_s)} tok/s`;
+    head.append(speed);
+  }
+  const size = document.createElement('span');
+  size.className = 'dp__model';
+  size.textContent = bytes(entry.download_bytes);
+  head.append(size);
+  const download = document.createElement('button');
+  download.type = 'button';
+  download.className = 'btn btn--small';
+  download.dataset.action = 'mag-pull';
+  download.dataset.id = entry.id;
+  download.textContent = 'Download';
+  head.append(download);
+  row.append(head);
+  if (entry.description) {
+    const note = document.createElement('p');
+    note.className = 'field__help';
+    note.textContent = entry.description;
+    row.append(note);
+  }
+  return row;
+}
+
+async function loadMagnitude(): Promise<void> {
+  try {
+    const state = (await api.request('magnitude.status')) as MagnitudeStatus;
+    const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
+    statusLine.textContent = state.running ? `engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}` : 'not running';
+    const note = magBox.querySelector<HTMLElement>('.mag__note')!;
+    if (state.vram_gb) {
+      const free = Math.max(0, state.vram_gb - state.decision_vram_gb);
+      note.textContent =
+        `${state.vram_gb.toFixed(1)} GB VRAM` +
+        (state.decision_vram_gb
+          ? `, about ${free.toFixed(1)} GB fits alongside the local decision model (${state.decision_vram_gb} GB).`
+          : '. No local decision model is running, so all of it is free.');
+    } else note.textContent = state.installed ? '' : 'The Magnitude engine is not installed: run Setup to add magnitude-inference.';
+    const installedList = magBox.querySelector<HTMLUListElement>('.mag__installed')!;
+    const installed = state.running ? ((await api.request('magnitude.installed')) as MagnitudeInstalled[]) : [];
+    installedList.replaceChildren(
+      ...installed.map(magInstalledRow),
+      ...(installed.length ? [] : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'No models installed yet.' : 'Start the Magnitude engine to see its models.' })]),
+    );
+    const catalogList = magBox.querySelector<HTMLUListElement>('.mag__catalog')!;
+    const catalog = state.running ? ((await api.request('magnitude.explore')) as MagnitudeRow[]) : [];
+    catalogList.replaceChildren(...catalog.slice(0, 12).map(magCatalogRow));
+  } catch (error) {
+    magLine((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+  }
 }
 
 // -- Setup (General > This PC) ------------------------------------------------
@@ -535,6 +653,11 @@ api.onEvent((event) => {
     applyTheme(event.theme);
     return;
   }
+  if (event.type === 'magnitude') {
+    magLine(String(event.text ?? event.state ?? ''), event.state === 'error' ? 'error' : '');
+    if (event.state === 'done') void loadMagnitude();
+    return;
+  }
   if (event.type !== 'preview') return;
   const voice = document.querySelector<HTMLElement>(`.voice[data-voice="${CSS.escape(String(event.voice))}"]`);
   if (voice) voice.dataset.state = String(event.state);
@@ -557,6 +680,13 @@ document.addEventListener('click', (event) => {
   }
   if (action === 'copy') void navigator.clipboard.writeText(selected.sign_in).then(() => say('Copied. Paste it in a terminal.', 'ok'));
   if (action === 'setup-all') installComponent('all');
+  if (action === 'mag-start') void api.request('magnitude.start').then(() => loadMagnitude());
+  if (action === 'mag-stop') void api.request('magnitude.stop').then(() => loadMagnitude());
+  if (action === 'mag-refresh') void loadMagnitude();
+  if (action === 'mag-pull') {
+    const id = (event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? '';
+    void api.request('magnitude.pull', { model_id: id }).then(() => magLine(`Downloading ${id}…`));
+  }
   if (action === 'setup-install') installComponent((event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? 'all');
 });
 

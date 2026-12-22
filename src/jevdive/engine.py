@@ -37,7 +37,7 @@ log = logging.getLogger("jevdive.engine")
 
 Emit = Callable[[dict], None]
 CONFIRM_TIMEOUT = 120
-LOCAL_PROVIDERS = ("ollama", "lmstudio")
+LOCAL_PROVIDERS = ("ollama", "lmstudio", "magnitude")
 
 KEY_HELP = {
     "openai": "platform.openai.com/api-keys",
@@ -596,6 +596,73 @@ class Engine:
         download.cancel.set()
         return download.to_wire()
 
+    # -- the Magnitude panel in the LLM tab -------------------------------------
+
+    def magnitude_status(self, _msg: dict) -> dict:
+        from jevdive import magnitude_tab
+
+        supervisor = self.kev_supervisor()
+        state = supervisor.status()
+        used = 0.0
+        if state.get("state") == "running" and state.get("model"):
+            for spec in supervisor.models:
+                if spec.id == state["model"]:
+                    used = spec.min_vram_gb
+        return magnitude_tab.status(used)
+
+    def magnitude_explore(self, _msg: dict) -> list:
+        from jevdive import magnitude_tab
+
+        return magnitude_tab.explore_rows()
+
+    def magnitude_installed(self, _msg: dict) -> list:
+        from jevdive import magnitude_tab
+
+        return magnitude_tab.installed_rows()
+
+    def magnitude_plan(self, msg: dict) -> dict:
+        from jevdive import magnitude_tab
+
+        return magnitude_tab.load_plan(str(msg.get("model_id") or ""))
+
+    def magnitude_pull(self, msg: dict) -> dict:
+        from jevdive import magnitude
+
+        model_id = str(msg.get("model_id") or "").strip()
+        if not model_id:
+            raise ValueError("model_id is required")
+        drafter = str(msg.get("drafter") or "auto")
+
+        def work() -> None:
+            try:
+                magnitude.pull(
+                    model_id,
+                    drafter=drafter,
+                    progress=lambda item: self.emit(
+                        {"type": "magnitude", "state": "downloading", "model": model_id, "text": magnitude.download_summary(item)}
+                    ),
+                )
+                self.emit({"type": "magnitude", "state": "done", "model": model_id})
+            except Exception as error:
+                self.emit({"type": "magnitude", "state": "error", "model": model_id, "text": str(error)[:300]})
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"started": True, "model": model_id}
+
+    def magnitude_stop(self, _msg: dict) -> dict:
+        from jevdive import magnitude_tab
+
+        return magnitude_tab.stop_instance()
+
+    def magnitude_start(self, _msg: dict) -> dict:
+        from jevdive import magnitude
+
+        try:
+            base, _proc = magnitude.ensure_engine()
+            return {"ok": True, "base_url": base}
+        except Exception as error:
+            return {"ok": False, "error": str(error)[:300]}
+
     def run_decision(self, msg: dict) -> dict:
         """Run one closed-candidate decision task on a window through cua-driver."""
         goal = str(msg.get("goal") or msg.get("text") or "").strip()
@@ -887,6 +954,13 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "kev.stop": Engine.kev_stop,
     "kev.status": Engine.kev_status,
     "kev.models": Engine.kev_models,
+    "magnitude.status": Engine.magnitude_status,
+    "magnitude.explore": Engine.magnitude_explore,
+    "magnitude.installed": Engine.magnitude_installed,
+    "magnitude.plan": Engine.magnitude_plan,
+    "magnitude.pull": Engine.magnitude_pull,
+    "magnitude.stop": Engine.magnitude_stop,
+    "magnitude.start": Engine.magnitude_start,
     "decision.status": Engine.decision_status,
     "decision.chain.set": Engine.decision_chain_set,
     "decision.test": Engine.decision_test,

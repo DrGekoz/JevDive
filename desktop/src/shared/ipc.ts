@@ -26,6 +26,13 @@ export const ENGINE_REQUESTS = [
   'models.download',
   'models.downloads',
   'models.download.cancel',
+  'magnitude.status',
+  'magnitude.explore',
+  'magnitude.installed',
+  'magnitude.plan',
+  'magnitude.pull',
+  'magnitude.stop',
+  'magnitude.start',
 ] as const;
 export const ENGINE_COMMANDS = [
   'task.run',
@@ -178,6 +185,43 @@ export interface DownloadState {
   state: string;
   error: string;
   path: string;
+}
+
+export interface MagnitudeStatus {
+  installed: boolean;
+  running: boolean;
+  version: string;
+  engine: string;
+  active_model: string;
+  models: number;
+  address: string;
+  vram_gb: number;
+  decision_vram_gb: number;
+}
+
+export interface MagnitudeRow {
+  id: string;
+  name: string;
+  variant: string;
+  description: string;
+  params_b: number | null;
+  active_params_b: number | null;
+  architecture: string;
+  quant: string;
+  download_bytes: number;
+  repository: string;
+  license: string;
+  tok_s: number | null;
+}
+
+export interface MagnitudeInstalled {
+  id: string;
+  name: string;
+  description: string;
+  state: string;
+  size_bytes: number;
+  tok_s: number | null;
+  loaded: boolean;
 }
 
 export interface JevDiveApi {

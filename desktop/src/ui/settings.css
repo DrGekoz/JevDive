@@ -765,3 +765,12 @@ summary {
   background: var(--warn-soft);
   color: var(--ink-2);
 }
+
+.mag__message[data-tone='error'] {
+  color: var(--error);
+}
+
+.mag__actions {
+  justify-content: flex-start;
+  margin: 6px 0 12px;
+}

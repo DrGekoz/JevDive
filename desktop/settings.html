@@ -96,6 +96,21 @@
               <input id="base_url" type="url" autocomplete="off" spellcheck="false" placeholder="https://" />
             </label>
           </details>
+
+          <!-- Magnitude (this PC): its own engine, its catalog, what is installed and what fits. -->
+          <div class="mag" hidden>
+            <h3 class="behaviour">Magnitude on this PC <span class="field__note mag__status"></span></h3>
+            <p class="field__help mag__note"></p>
+            <div class="dp__actions mag__actions">
+              <button type="button" class="btn btn--small" data-action="mag-start">Start engine</button>
+              <button type="button" class="btn btn--small" data-action="mag-stop">Unload model</button>
+              <button type="button" class="btn btn--small" data-action="mag-refresh">Refresh</button>
+            </div>
+            <ul class="dp__local mag__installed" aria-label="Magnitude models on this PC"></ul>
+            <h3 class="behaviour">Magnitude's catalog</h3>
+            <ul class="dp__hf mag__catalog" aria-label="Magnitude catalog"></ul>
+            <p class="field__help mag__message" role="status"></p>
+          </div>
         </div>
       </section>
 
