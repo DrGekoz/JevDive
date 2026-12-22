@@ -341,6 +341,31 @@ calls `on_call`, which runs `call.start` / `call.stop`.
   shows the current action.
 * Engine commands: `call.start`, `call.stop`, `call.status`.
 
+## Conversational context gate
+
+`gate.py` decides whether speech is meant for JevDive before the main loop runs,
+whenever the microphone is listening and `wake_word` is off (answers to JevDive's
+own prompts and wake-word mode bypass it):
+
+* `split_force(text)` - a leading "Jev" / "JevDive" (with an optional "hey")
+  forces `command` without asking the model, and the name is stripped.
+* `build_request(text, context)` - one v1 closed-choice request whose goal text
+  carries the state: the last 30 s of speech (`rolling()`), the focused window
+  title, the focused window's UI Automation control names (`Engine._window_text`,
+  best effort), the current goal and the last actions. Candidates: `command`,
+  `side-conversation`, `unclear`.
+* `decide(model, text, context)` - runs the same decision chain (`choose`), so
+  fallback applies; a provider error or any confidence below 0.6 is `unclear`.
+
+`Engine._stt_event` (on a final) runs the gate: `command` goes on to the decision
+loop; `side-conversation` stays in `rolling_speech` and is emitted as
+`{"type": "transcript", "text", "muted": true}` (the bar shows it dimmed, kind
+`ignored`); `unclear` speaks "Did you mean me?", stores `gate_pending` for 10 s
+and resolves on the next yes/no final (yes -> run the pending text, no or a
+timeout -> drop it). While the gate is in charge (no wake word, no call) a
+partial only shows in the bar; the run starts once the final passes the gate.
+Every verdict is emitted as a `gate` event.
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;

@@ -116,6 +116,10 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
   },
   transcript: (event) => {
     const text = String(event.text ?? '');
+    if (event.muted) {
+      note('ignored', text); // not meant for JevDive: kept in the context, dimmed here
+      return;
+    }
     if (mode === 'working' || mode === 'confirm') note('you', text && `“${text}”`); // a change, said mid-task
     else heard.textContent = text;
   },

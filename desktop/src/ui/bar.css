@@ -379,3 +379,7 @@ body.bar-page {
 .confirm__edit[hidden] {
   display: none;
 }
+
+.feed li[data-kind='ignored'] {
+  opacity: 0.5;
+}

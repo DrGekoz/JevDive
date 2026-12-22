@@ -260,6 +260,8 @@ class Engine:
     decision_running: bool = False
     decision_stop: threading.Event = field(default_factory=threading.Event)
     downloads: dict = field(default_factory=dict)  # repo/filename -> decision_tab.Download
+    rolling_speech: list = field(default_factory=list)  # (monotonic, text) for the context gate's last 30 s
+    gate_pending: dict | None = None  # {"text", "until"} while "Did you mean me?" waits for yes or no
     call_active: bool = False  # a call session is open: each utterance continues the same history
     call_history: list = field(default_factory=list)  # the CUA history carried across a call
     call_goal: str = ""  # the goal the call is on
@@ -769,6 +771,45 @@ class Engine:
                     self.emit({"type": "status", "text": f"Voice answered: {text}"})
                     self.confirm_answer({"ok": verdict})
                 return
+        gate_done = False
+        if kind == "final":
+            self._remember_speech(text)
+        # The conversational context gate: one closed choice before the main loop, whenever
+        # the mic is listening and wake-word mode is off. Answers to our own prompts bypass it.
+        if kind == "final" and not self.cfg.wake_word and not self.asking:
+            if self.gate_pending is not None:
+                pending = self.gate_pending
+                if time.monotonic() <= pending["until"]:
+                    verdict = voice_verdict(
+                        text,
+                        (*ALLOW_WORDS, *_gate_list(self.cfg.voice_allow_words)),
+                        (*DENY_WORDS, *_gate_list(self.cfg.voice_deny_words)),
+                    )
+                    if verdict is None:
+                        return  # still waiting for yes or no
+                    self.gate_pending = None
+                    if not verdict:
+                        self.emit({"type": "transcript", "text": text, "muted": True})
+                        return
+                    text = pending["text"]
+                    gate_done = True
+                    self.live_seq += 1
+                    self.live_transcript = {"text": text, "partial": False, "seq": self.live_seq}
+                    self.emit({"type": "transcript", "text": text})
+                else:
+                    self.gate_pending = None
+            if not gate_done and not (self.decision_running or self.running):
+                result = self._gate(text)
+                verdict_name = result.get("verdict")
+                if verdict_name == "side-conversation":
+                    self.emit({"type": "transcript", "text": text, "muted": True})
+                    return
+                if verdict_name == "unclear":
+                    self.gate_pending = {"text": text, "until": time.monotonic() + 10.0}
+                    self.speak("Did you mean me?")
+                    self.emit({"type": "status", "text": "Did you mean me?"})
+                    return
+                text = str(result.get("text") or text)
         if self.cfg.wake_word and not self.decision_running and time.monotonic() > self.awake_until:
             match = WAKE.match(text)
             if match is None:  # not said to JevDive
@@ -781,10 +822,51 @@ class Engine:
             self.live_transcript = {"text": text, "partial": kind == "partial", "seq": self.live_seq}
         if self.decision_running or self.running:
             return  # the running loop picks the new text up through live_update
+        if kind == "partial" and not self.cfg.wake_word and not self.call_active:
+            return  # the gate decides on the final; a partial only shows in the bar
         try:
             self.run_decision({"goal": text})
         except Exception as error:  # nothing to act on yet (no window, provider not set): the final will try again
             log.info("speech did not start a decision: %s", error)
+
+    def _remember_speech(self, text: str) -> None:
+        """Keep the last ~30 s of speech for the context gate."""
+        now = time.monotonic()
+        self.rolling_speech = [(at, said) for at, said in self.rolling_speech if now - at <= 30.0]
+        self.rolling_speech.append((now, text))
+
+    def _window_text(self, limit: int = 600) -> str:
+        """The focused window's control names through UI Automation, when it can be read."""
+        try:
+            from jevdive import context as ctx
+            from jevdive.elements import Reader, primary_screen
+
+            reader = Reader()
+            elements = reader.read(primary_screen(), hwnd=ctx.foreground_handle())
+            names = [element.name for element in elements if element.name]
+            return "; ".join(names)[:limit]
+        except Exception:
+            return ""
+
+    def _gate(self, text: str) -> dict:
+        """Ask the decision chain: command, side-conversation or unclear."""
+        from jevdive import context as ctx
+        from jevdive import gate as gate_mod
+
+        try:
+            model = self.decision_provider()
+            context = {
+                "transcript": gate_mod.rolling(self.rolling_speech, window=gate_mod.WINDOW_SECONDS),
+                "window": ctx.active_window_title(),
+                "window_text": self._window_text(),
+                "goal": self.call_goal or "",
+                "actions": ", ".join(f"{item.get('selected_id')}:{item.get('outcome')}" for item in self.call_history[-4:]),
+            }
+            result = gate_mod.decide(model, text, context)
+        except Exception as error:  # a gate provider failure resolves to unclear
+            result = {"verdict": "unclear", "confidence": None, "error": str(error)[:200]}
+        self.emit({"type": "gate", **{key: value for key, value in result.items() if key != "text"}})
+        return result
 
     def live_update(self) -> dict | None:
         """What the decision runner polls for live speech text."""
