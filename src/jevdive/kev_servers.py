@@ -8,6 +8,9 @@ One server runs at a time, on the port its model declares:
   ``-c 8192 -ub 4096 -b 4096`` on an 8 GB card and a wider context when the
   model asks for one.
 * ``kev-serve`` (Kev-0.8B) and ``cua-s1`` (Cua-S1-4B) run their own commands.
+  kev.serve is started with the interpreter that has ``kev`` installed (see
+  ``python=``) and ``--run`` naming its checkpoint or Hub id, and it is watched
+  through ``GET /v1/models`` because it has no ``/health``.
 
 Selecting a model stops the one that is running and waits for its VRAM to come
 back before starting the next. A server that exits on its own is restarted once;
@@ -45,6 +48,7 @@ class LocalDecisionModel:
     ubatch: int = 4096
     draft: str = ""  # optional drafter GGUF for speculative decoding
     spec_type: str = ""  # dflash | mtp | dspark | dflash2 | lilicorr
+    run: str = ""  # kev-serve: the checkpoint directory or Hub id passed as --run
     command: tuple[str, ...] = ()  # kev-serve / cua-s1: argv with {python}, {port}, {model}
     min_vram_gb: float = 0.0
 
@@ -58,7 +62,8 @@ DEFAULT_MODELS: tuple[LocalDecisionModel, ...] = (
         "Kev-0.8B (kev.serve)",
         "kev-serve",
         port=8010,
-        command=("{python}", "-m", "kev.serve", "--port", "{port}"),
+        run="jaredpalmer/kev-0.8b",
+        command=("{python}", "-m", "kev.serve", "--run", "{model}", "--port", "{port}"),
     ),
     LocalDecisionModel(
         "cua-s1",
@@ -81,9 +86,14 @@ class ServerState:
     port: int = 0
 
 
-def _http_health(port: int, timeout: float = 2.0) -> bool:
+def health_path(kind: str) -> str:
+    """The GET that says a server of this kind is up: kev.serve has no /health."""
+    return "/v1/models" if kind == "kev-serve" else "/health"
+
+
+def _http_health(port: int, path: str = "/health", timeout: float = 2.0) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as response:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as response:
             return response.status == 200
     except Exception:
         return False
@@ -116,6 +126,7 @@ class KevSupervisor:
         models: Iterable[LocalDecisionModel] = DEFAULT_MODELS,
         models_dir: str | Path | None = None,
         health: Callable[[int], bool] | None = None,
+        python: str | None = None,
         popen: Callable[..., subprocess.Popen] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -126,7 +137,8 @@ class KevSupervisor:
     ) -> None:
         self.models = tuple(models)
         self.models_dir = Path(models_dir) if models_dir else None
-        self._health = health or _http_health
+        self._health = health  # None: ask the model kind's own health path
+        self.python = python or sys.executable  # the interpreter kev.serve runs with
         self._popen = popen or subprocess.Popen
         self._sleep = sleep
         self._clock = clock
@@ -191,8 +203,13 @@ class KevSupervisor:
             ]
         if not spec.command:
             raise ValueError(f"{spec.label} has no command to run")
-        values = {"python": sys.executable, "port": str(spec.port), "model": str(path or "")}
+        values = {"python": self.python, "port": str(spec.port), "model": str(path) if path is not None else spec.run}
         return [part.format(**values) for part in spec.command]
+
+    def _is_up(self, spec: LocalDecisionModel, port: int) -> bool:
+        if self._health is not None:
+            return self._health(port)
+        return _http_health(port, health_path(spec.kind))
 
     def start(self, model_id: str, *, path: str | Path | None = None) -> dict:
         spec = self.spec(model_id)
@@ -223,7 +240,7 @@ class KevSupervisor:
                 message = f"the server exited with code {proc.returncode} before it was ready"
                 self._set(process=None, state="unhealthy", last_error=message)
                 raise RuntimeError(message)
-            if self._health(spec.port):
+            if self._is_up(spec, spec.port):
                 self._set(state="running")
                 return self.status()
             self._sleep(0.5)

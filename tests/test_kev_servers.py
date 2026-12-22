@@ -232,3 +232,41 @@ def test_a_llama_server_with_a_drafter_passes_the_speculation_flags(tmp_path, mo
 def test_an_unknown_model_is_refused():
     with pytest.raises(ValueError):
         KevSupervisor().select("kev-99b")
+
+
+def test_kev_0_8b_passes_its_hub_run_and_the_configured_python(tmp_path, monkeypatch):
+    supervisor, launched, _procs, _clock = make_supervisor(tmp_path, monkeypatch)
+    supervisor.python = "C:/kev/.venv/Scripts/python.exe"
+    status = supervisor.select("kev-0.8b")
+    assert status["state"] == "running" and status["model"] == "kev-0.8b"
+    assert launched[0] == [
+        "C:/kev/.venv/Scripts/python.exe",
+        "-m",
+        "kev.serve",
+        "--run",
+        "jaredpalmer/kev-0.8b",
+        "--port",
+        "8010",
+    ]
+
+
+def test_kev_serve_is_watched_on_v1_models_and_a_llama_server_on_health(tmp_path, monkeypatch):
+    from jevdive import kev_servers
+
+    assert kev_servers.health_path("kev-serve") == "/v1/models" and kev_servers.health_path("llama") == "/health"
+    seen = []
+    monkeypatch.setattr(kev_servers, "_http_health", lambda port, path="/health", timeout=2.0: (seen.append(path), True)[1])
+    monkeypatch.setattr(gpu, "require_llama_server", lambda exe=None: Path("C:/tools/llama-server.exe"))
+    monkeypatch.setattr(gpu, "llama_args", lambda model, **kwargs: ["-m", str(model)])
+    gguf(tmp_path)
+    clock = Clock()
+    supervisor = KevSupervisor(
+        models_dir=tmp_path,
+        popen=lambda argv, **kwargs: FakeProc(),
+        sleep=clock.sleep,
+        clock=clock,
+        vram_free_mb=lambda: 99999,
+    )
+    supervisor.start("kev-4b")
+    supervisor.select("kev-0.8b")
+    assert seen == ["/health", "/v1/models"]

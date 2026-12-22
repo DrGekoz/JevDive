@@ -78,6 +78,8 @@ class Config:
     stt_models_dir: str = ""  # where the speech models live; empty means <data>/models/stt
     kev_model: str = ""  # the local decision model to run (kev-4b, kev-9b, kev-27b, kev-0.8b, cua-s1)
     kev_models_dir: str = ""  # where the Kev GGUFs live; empty means <data>/models/kev
+    kev_python: str = ""  # interpreter with `kev` installed, for Kev-0.8B (kev.serve); empty = this app's python
+    kev_port: int = 0  # the port the managed local decision server last answered on (0 = none running)
     decision_min_score: float = 0.55
     decision_min_margin: float = 0.15
     decision_max_steps: int = 12

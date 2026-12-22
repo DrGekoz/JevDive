@@ -508,6 +508,14 @@ class Engine:
         self.emit({"type": "decision", "phase": "provider", "provider": getattr(model, "active_name", getattr(model, "name", "unknown"))})
         return model
 
+    def _on_kev_state(self, state: dict) -> None:
+        """Emit the server state and record the port it answers on in the config."""
+        self.emit({"type": "kev", **state})
+        port = int(state.get("port") or 0) if state.get("state") == "running" else 0
+        if port != int(getattr(self.cfg, "kev_port", 0) or 0):
+            self.cfg.kev_port = port
+            self.save(self.cfg)
+
     def kev_supervisor(self):
         """The local decision-model server supervisor, created on first use."""
         sup = getattr(self, "_kev", None)
@@ -517,7 +525,8 @@ class Engine:
             from jevdive.kev_servers import KevSupervisor
 
             models_dir = self.cfg.kev_models_dir or str(data_dir() / "models" / "kev")
-            sup = KevSupervisor(models_dir=models_dir, on_state=lambda state: self.emit({"type": "kev", **state}))
+            python = (self.cfg.kev_python or "").strip() or None
+            sup = KevSupervisor(models_dir=models_dir, python=python, on_state=self._on_kev_state)
             self._kev = sup
             atexit.register(sup.shutdown)
         return sup
@@ -537,6 +546,10 @@ class Engine:
                 supervisor.select(model, path=path)
             except Exception as error:
                 self.emit({"type": "kev", "state": "unhealthy", "model": model, "error": str(error)[:300]})
+                return
+            if self.cfg.kev_model != model:  # the model the user picked last is the one recorded
+                self.cfg.kev_model = model
+                self.save(self.cfg)
 
         threading.Thread(target=work, daemon=True).start()
         return {"started": True, "model": model}

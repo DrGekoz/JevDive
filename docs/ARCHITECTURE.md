@@ -229,14 +229,16 @@ model's VRAM from this PC's total. `magnitude` is a local provider (no key).
 
 * `LocalDecisionModel` specs: `kev-4b` (Kev-4B Artemis Q4_K_M, llama-server on
   port 8010, `-c 8192 -ub 4096 -b 4096`), `kev-9b`, `kev-27b` (llama-server,
-  smaller context, more VRAM), `kev-0.8b` (`python -m kev.serve --port 8011`) and
-  `cua-s1` (`cua_s1 serve --model <gguf> --port 8012`). Optional `draft` +
+  smaller context, more VRAM), `kev-0.8b` (`{python} -m kev.serve --run
+  jaredpalmer/kev-0.8b --port 8010`, where `{python}` is `kev_python` when set)
+  and `cua-s1` (`cua_s1 serve --model <gguf> --port 8012`). Optional `draft` +
   `spec_type` add speculative decoding through `gpu.llama_args`.
 * `llama` models launch only through `gpu.require_llama_server()` and
   `gpu.llama_args()` - the CUDA build with a visible CUDA device, or a `GpuError`.
 * `select(model_id)`: same model already running -> no-op; otherwise stop the
   running server, wait for its VRAM to free (`nvidia-smi memory.free`), then start
-  the new one and wait for `/health`. `status()` is
+  the new one and wait for its health: `/health` for llama-server and cua-s1,
+  `/v1/models` for kev.serve (it serves no `/health`). `status()` is
   `{state, model, label, port, restarts, error}` with `state` one of `stopped`,
   `starting`, `running`, `restarting`, `unhealthy`.
 * `check()` is the watchdog tick: a server that exited is restarted once
@@ -249,7 +251,12 @@ model's VRAM from this PC's total. `magnitude` is a local provider (no key).
 
 Engine commands: `kev.select {model, path?}`, `kev.stop`, `kev.status`; state
 changes are emitted as `{"type": "kev", ...status}`. Config: `kev_model`,
-`kev_models_dir` (default `<data>/models/kev`).
+`kev_models_dir` (default `<data>/models/kev`), `kev_python` (an interpreter
+with `kev` installed, for Kev-0.8B; empty means the app's own python) and
+`kev_port` (the port the managed server last answered on, written by the engine
+from the state events; 0 when none is running). The chain's `kev` provider uses
+`decision_base_url` when set, otherwise `http://127.0.0.1:<kev_port>` with 8010
+as the fallback port.
 
 ## Speech to text: jevdive-stt and the Handy catalog
 

@@ -435,3 +435,12 @@ def test_build_decision_model_returns_the_single_provider_or_a_chain():
 def test_build_provider_refuses_an_unknown_name():
     with pytest.raises(ValueError):
         build_provider("mystery", Config())
+
+
+def test_the_kev_provider_follows_the_port_recorded_in_the_config():
+    recorded = build_provider("kev", Config(decision_provider="kev", decision_model="kev", kev_port=8123))
+    assert recorded.config.base_url == "http://127.0.0.1:8123"
+    default = build_provider("kev", Config(decision_provider="kev", decision_model="kev"))
+    assert default.config.base_url == "http://127.0.0.1:8010"
+    explicit = build_provider("kev", Config(decision_provider="kev", decision_model="kev", kev_port=8123, decision_base_url="http://127.0.0.1:9000"))
+    assert explicit.config.base_url == "http://127.0.0.1:9000"  # an explicit URL still wins

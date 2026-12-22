@@ -34,7 +34,9 @@ def build_provider(name: str, cfg) -> DecisionModel:
     if model == "kev":  # the config default; only the Kev server is called that
         model = ""
     if key in ("kev", "openjev"):
-        base = (getattr(cfg, "decision_base_url", "") or "").strip() or ("http://127.0.0.1:8010" if key == "kev" else "")
+        base = (getattr(cfg, "decision_base_url", "") or "").strip()
+        if not base and key == "kev":  # the port the managed Kev server was last seen on
+            base = f"http://127.0.0.1:{int(getattr(cfg, 'kev_port', 0) or 0) or 8010}"
         if not base:
             raise ValueError("Set decision_base_url for the OpenJev-compatible endpoint")
         return OpenJevDecisionModel(OpenJevConfig(base_url=base, model=model or "kev", timeout_ms=DECISION_TIMEOUT_MS))

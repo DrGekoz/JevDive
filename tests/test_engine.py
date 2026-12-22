@@ -911,3 +911,16 @@ def test_stop_ends_a_running_decision_task():
     shell.engine.decision_running = True
     shell.send(type="task.stop")
     assert shell.engine.decision_stop.is_set()
+
+
+def test_the_kev_server_state_records_its_port_in_the_config():
+    shell = Shell()
+    shell.engine._on_kev_state({"state": "starting", "model": "kev-4b", "port": 8010, "restarts": 0, "error": ""})
+    assert shell.engine.cfg.kev_port == 0 and shell.saved == []  # nothing answers yet
+    shell.engine._on_kev_state({"state": "running", "model": "kev-4b", "port": 8010, "restarts": 0, "error": ""})
+    assert shell.engine.cfg.kev_port == 8010 and len(shell.saved) == 1
+    shell.engine._on_kev_state({"state": "running", "model": "kev-4b", "port": 8010, "restarts": 1, "error": ""})
+    assert len(shell.saved) == 1  # the same port is not saved again
+    shell.engine._on_kev_state({"state": "stopped", "model": "", "port": 0, "restarts": 0, "error": ""})
+    assert shell.engine.cfg.kev_port == 0 and len(shell.saved) == 2
+    assert shell.next("kev")["state"] == "starting"
