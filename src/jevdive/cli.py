@@ -147,6 +147,15 @@ def _cmd_doctor(args) -> int:
 
         return "available" if voice.available() else 'not installed (pip install "jevdive[voice]")'
 
+    def gpu_check():
+        from jevdive import gpu as gpu_mod
+
+        state = gpu_mod.status()
+        if not state.available:
+            raise gpu_mod.GpuError(state.reason or "the GPU is not usable")
+        return gpu_mod.describe(state)
+
+    check("GPU (local models run on CUDA only)", gpu_check)
     check("screen capture", screen)
     check("mouse and keyboard", gui)
     if backend:
@@ -174,6 +183,21 @@ def _cmd_doctor(args) -> int:
 
         check("model responds", ping)
     return 0 if ok else 1
+
+
+def _cmd_gpu(_args) -> int:
+    from jevdive import gpu as gpu_mod
+
+    state = gpu_mod.status()
+    print(gpu_mod.describe(state))
+    print(f"  requested device: {state.requested}   cpu fallback: {'on' if state.cpu_fallback else 'off'}")
+    print(f"  gpu:              {state.gpu.name + f', {state.gpu.vram_mb} MB, driver {state.gpu.driver}' if state.gpu else 'none'}")
+    print(f"  llama-server:     {state.llama_server or 'not installed'}")
+    print(f"  cuda build:       {'yes' if state.llama_cuda_build else 'no'}")
+    print(f"  devices:          {', '.join(state.llama_devices) or 'none'}")
+    if state.reason:
+        print(f"  problem:          {state.reason}")
+    return 0 if state.available else 1
 
 
 def _cmd_setup(args) -> int:
@@ -313,12 +337,14 @@ def main(argv: list[str] | None = None) -> int:
     p_decide.add_argument("--max-steps", type=int, default=0)
     p_decide.add_argument("-y", "--yes", action="store_true", help="approve risky actions without asking")
 
+    sub.add_parser("gpu", help="check that local models run on the GPU (never the CPU)")
+
     p_setup = sub.add_parser("setup", help="show or install JevDive's managed environment")
     p_setup.add_argument("action", nargs="?", choices=["status", "install"], default="status")
     p_setup.add_argument("ids", nargs="*", help="components to install (default: everything)")
 
     args = parser.parse_args(argv)
-    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup, "decide": _cmd_decide}
+    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup, "decide": _cmd_decide, "gpu": _cmd_gpu}
     if args.command is None:  # the desktop app lives in desktop/ and starts the engine itself
         parser.print_help()
         return 0

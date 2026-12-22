@@ -60,6 +60,8 @@ class Component:
     binary: str = ""  # the file that must exist once installed (relative to its folder)
     kind: str = "zip"  # "zip": download + unpack | "venv": uv venv + engine | "later": not yet offered
     needs: tuple[str, ...] = ()
+    # companion archives (url, sha256, size) unpacked into the same folder, e.g. the CUDA runtime DLLs
+    extra: tuple[tuple[str, str, int], ...] = ()
 
 
 # Pinned versions. Bump one here and the status check notices on the next start.
@@ -84,13 +86,20 @@ MANIFEST: tuple[Component, ...] = (
     ),
     Component(
         "llama-server",
-        "llama-server",
-        "b13599",
-        what="Runs local Kev decision models and local LLMs.",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b13599/llama-b13599-bin-win-cpu-x64.zip",
-        sha256="c896b0746d087fa1ba0f69546e205f07a852f8fc547cfb453a6ddb941fc928fb",
-        size=27749560,
+        "llama-server (CUDA)",
+        "b13599+cuda12.4",
+        what="Runs local Kev decision models and local LLMs on the GPU (never the CPU).",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13599/llama-b13599-bin-win-cuda-12.4-x64.zip",
+        sha256="a98b4dce92cdc2d72bef3e29b4199cc8c5ebfd469e36fc2c1c8e41081aeb21c9",
+        size=407689630,
         binary="llama-server.exe",
+        extra=(
+            (
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13599/cudart-llama-bin-win-cuda-12.4-x64.zip",
+                "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+                391443627,
+            ),
+        ),
     ),
     Component(
         "cua-driver",
@@ -360,6 +369,12 @@ class Setup:
         try:
             with zipfile.ZipFile(archive) as bundle:
                 self._extract(bundle, staging)
+            for index, (url, sha256, size) in enumerate(c.extra):
+                companion = self.root / "downloads" / f"{c.id}-{c.version}-extra{index}.zip"
+                self._download(url, companion, sha256, size, progress)
+                with zipfile.ZipFile(companion) as bundle:
+                    self._extract(bundle, staging)
+                companion.unlink(missing_ok=True)
             source = self._root_of(staging, c.binary)
             destination = tools / c.id
             if destination.exists():
