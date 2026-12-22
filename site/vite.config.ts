@@ -3,6 +3,6 @@ import { defineConfig } from 'vite'
 
 // Served from https://drgekoz.github.io/JevDive/
 export default defineConfig({
-  base: '/jevdive/',
+  base: '/JevDive/',
   plugins: [react()],
 })
