@@ -366,6 +366,32 @@ timeout -> drop it). While the gate is in charge (no wake word, no call) a
 partial only shows in the bar; the run starts once the final passes the gate.
 Every verdict is emitted as a `gate` event.
 
+## jevdive-stt: the headless STT sidecar (Handy fork)
+
+`stt/` is a fork of Handy's Rust crate (MIT, upstream cbde284, v0.10.3) with a
+second binary, `jevdive-stt` (`stt/src/bin/jevdive-stt.rs`). It handles
+`engine_supervisor::is_worker_invocation()` first (the `--transcribe-worker`
+child), then its own clap args:
+
+* `--stream-jsonl --model <id>`: loads the model through `EngineSupervisor`,
+  opens the mic through handy-recorder with Handy's VAD, feeds the stream and
+  prints `{"type":"partial"|"final","text","model","t"}` lines (flushed); stdin
+  takes `stop` and `select-model <id>`. Models without streaming support, and an
+  empty or failed stream, run the batch path over the recorded utterance so a
+  `final` still arrives.
+* `--transcribe-file <wav> [--jsonl]`: the batch path (one `final` line).
+* `--audio-file <wav>`: the WAV replay harness for `--stream-jsonl` (no mic).
+* `--list-models`, `--device`, `--models-dir`.
+
+Fork build changes: transcribe-cpp on Windows x86_64 is CPU-only (no Vulkan
+SDK, no DLLs), `build.rs` reads tray strings from `stt/locales/`, the Windows
+tauri config drops the `transcribe-libs` bundle resource, and `dist/` is a
+placeholder. `stt/build.ps1` is the Windows build (cmake from `.venv/Scripts`,
+`CMAKE_POLICY_VERSION_MINIMUM=3.5`, `cargo build --release --locked --bin
+jevdive-stt`, copies to `stt/bin/jevdive-stt.exe`). Built on this machine:
+jevdive-stt.exe 9,371,136 bytes, handy.exe 36,039,168 bytes.
+`stt/tests/stream_jsonl.md` has the WAV-through harness commands.
+
 ## Two speaking engines
 
 `config.tts_engine` is `pocket` (default: Pocket TTS on PyTorch, streaming) or

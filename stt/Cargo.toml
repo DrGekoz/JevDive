@@ -19,6 +19,17 @@ incremental = true # Compile your binary in smaller steps.
 name = "handy_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# JevDive fork: two binaries from the one crate. `handy` is upstream's Tauri
+# desktop app (kept so nothing upstream breaks); `jevdive-stt` is the headless
+# sidecar (see src/bin/jevdive-stt.rs) that the JevDive engine runs.
+[[bin]]
+name = "handy"
+path = "src/main.rs"
+
+[[bin]]
+name = "jevdive-stt"
+path = "src/bin/jevdive-stt.rs"
+
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
 serde_json = "1"
@@ -142,10 +153,9 @@ winreg = "0.55"
 # signtool verify entirely. CI pins -DGGML_NATIVE=OFF (see build.yml) so the
 # static build targets a portable ARM baseline, not the build runner's CPU.
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
-transcribe-cpp = { version = "0.6.0", default-features = false, features = [
-  "dynamic-backends",
-  "vulkan",
-] }
+# JevDive fork: the sidecar runs transcribe.cpp CPU-only (no Vulkan SDK needed to
+# build, one static binary, no DLLs beside it). Upstream ships Vulkan here.
+transcribe-cpp = { version = "0.6.0", default-features = false }
 
 [target.'cfg(all(windows, target_arch = "aarch64"))'.dependencies]
 transcribe-cpp = { version = "0.6.0", default-features = false }
