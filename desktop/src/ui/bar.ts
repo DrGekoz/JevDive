@@ -2,6 +2,7 @@ import './fonts';
 import './bar.css';
 import logo from '../logo.png';
 import type { BarMode, EngineEvent } from '../shared/ipc';
+import { applyTheme } from './theme';
 
 // JevDive is driven by voice: the microphone is always on, and the bar shows what it heard,
 // what it is doing and what it found. There is nothing to type.
@@ -117,6 +118,7 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
     answerText.toggleAttribute('hidden', !text);
     setMode('done');
   },
+  theme: (event) => applyTheme(event.theme),
 };
 
 api.onEvent((event) => handlers[event.type]?.(event));
@@ -149,4 +151,8 @@ new ResizeObserver(sendLayout).observe(card);
 setListening(false);
 setMode('idle');
 // The engine may have opened the microphone before this page loaded.
-void api.request('hello').then((hello) => setListening(Boolean((hello as { listening?: boolean }).listening)));
+void api.request('hello').then((hello) => {
+  const state = hello as { listening?: boolean; theme?: string };
+  setListening(Boolean(state.listening));
+  applyTheme(state.theme);
+});

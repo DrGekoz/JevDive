@@ -26,7 +26,7 @@ src/jevdive/
   safety.py     which actions need the user's review
   screen.py     capture, downscale, grid, image→screen coordinate mapping
   actions.py    Executor: mouse, keyboard, opening things
-  monitor.py    global hotkey, Esc-Esc, "user moved the mouse"
+  monitor.py    call toggle hotkey, stop key pressed twice, "user moved the mouse"
   context.py    active window, selected text, focus handling
   voice.py      microphone recording and speech-to-text
   speech.py     captions said out loud, with the optional speak extra
@@ -97,7 +97,8 @@ user allows or denies the step in the bar.
 
 ## Stopping
 
-All three stop paths (Stop button, Esc-Esc, hotkey) and the mouse interrupt
+All three stop paths (Stop button, the stop key pressed twice — Esc by default — and the
+call toggle pressed again while working) and the mouse interrupt
 call `Agent.stop()`, which sets an event checked before each model call and
 each action. Moving the mouse into a screen corner raises pyautogui's
 fail-safe, which also stops the run.

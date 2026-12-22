@@ -1,8 +1,8 @@
-"""Global input watching: the summon hotkey, Esc-Esc to stop, and "the user took over".
+"""Global input watching: the call toggle, the stop key pressed twice, and "the user took over".
 
 The user always comes first. When they move the mouse or type while a task
 runs, JevDive pauses and carries on once they have been quiet for a moment.
-Pressing Esc twice stops the task.
+Pressing the stop key twice (Esc by default) stops the task.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from typing import Callable, Iterator
 
-ESC_WINDOW = 1.0  # seconds between the two Esc presses
+STOP_WINDOW = 1.0  # seconds between the two presses of the stop key
 MOUSE_SLACK = 40  # pixels the cursor may drift before it counts as the user's
 RESUME_AFTER = 1.5  # seconds of quiet before the agent carries on
 
@@ -26,8 +26,10 @@ class InputMonitor:
         on_stop: Callable[[str], None],
         on_takeover: Callable[[float], None] = lambda seconds: None,
         mouse_interrupt: bool = True,
+        stop_key: str = "esc",
     ):
         self.hotkey = hotkey
+        self.stop_key = stop_key
         self.executor = executor
         self.on_hotkey = on_hotkey
         self.on_stop = on_stop
@@ -35,7 +37,7 @@ class InputMonitor:
         self.mouse_interrupt = mouse_interrupt
         self.armed = False
         self._baseline: tuple[int, int] | None = None
-        self._last_esc = 0.0
+        self._last_stop = 0.0
         self._hotkey = None
         self._kb = None
         self._mouse = None
@@ -83,7 +85,7 @@ class InputMonitor:
         try:
             yield
         finally:
-            self._last_esc = 0.0  # an Esc that answered the review is not the first of two
+            self._last_stop = 0.0  # a stop key that answered the review is not the first of two
             if was_armed:
                 self.arm()
 
@@ -91,14 +93,19 @@ class InputMonitor:
         """Input from a person while a task runs; JevDive's own clicks and keys are injected."""
         return self.armed and not injected and not self.executor.agent_is_busy()
 
+    @staticmethod
+    def _name(key) -> str:
+        """pynput names special keys (Key.esc -> "esc") and gives plain keys a character."""
+        return (getattr(key, "name", None) or getattr(key, "char", None) or "").lower()
+
     def _on_press(self, key, injected=False) -> None:
         if injected:
             return
-        if getattr(key, "name", None) == "esc":
+        if self._name(key) == self.stop_key:
             now = time.monotonic()
-            if self.armed and now - self._last_esc < ESC_WINDOW:
-                self.on_stop("Esc pressed twice")
-            self._last_esc = now
+            if self.armed and now - self._last_stop < STOP_WINDOW:
+                self.on_stop(f"{self.stop_key} pressed twice")
+            self._last_stop = now
         elif self.mouse_interrupt and self._is_user(injected):
             self.on_takeover(RESUME_AFTER)
         if self._hotkey is not None and self._kb is not None:

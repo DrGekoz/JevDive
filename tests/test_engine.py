@@ -822,3 +822,54 @@ def test_speaking_can_be_turned_off_in_settings():
     shell.send(type="settings.get", id=2)
     result = shell.reply_to(2)["result"]
     assert result["config"]["speak_captions"] is False and result["can_speak"] is True
+
+
+def test_default_keybinds_and_theme():
+    cfg = Config()
+    assert cfg.hotkey == "<ctrl>+<shift>+<space>"  # the call toggle
+    assert cfg.stop_key == "esc"
+    assert cfg.theme == "paper"
+
+
+def test_keybinds_and_theme_are_saved_and_announced():
+    shell = Shell()
+    shell.send(type="settings.save", id=1, provider="openai", stop_key="F12", theme="Night")
+    assert shell.next("theme")["theme"] == "night"  # every window re-themes before the reply lands
+    assert shell.reply_to(1)["ok"] is True
+    saved = shell.saved[-1]
+    assert saved.stop_key == "f12" and saved.theme == "night"
+    shell.send(type="settings.get", id=2)
+    config = shell.reply_to(2)["result"]["config"]
+    assert config["stop_key"] == "f12" and config["theme"] == "night"
+    shell.send(type="hello", id=3)
+    hello = shell.reply_to(3)["result"]
+    assert hello["theme"] == "night" and hello["stop_key"] == "f12"
+
+
+@pytest.mark.parametrize("bad", [
+    {"stop_key": "ctrl+o"},
+    {"stop_key": "esc esc"},
+    {"stop_key": ""},
+    {"theme": "blue"},
+    {"theme": ""},
+])
+def test_bad_stop_key_or_theme_is_refused(bad):
+    shell = Shell()
+    before = vars(shell.engine.cfg).copy()
+    shell.send(type="settings.save", id=1, provider="openai", **bad)
+    assert shell.reply_to(1)["ok"] is False
+    assert shell.saved == []
+    assert vars(shell.engine.cfg) == before
+
+
+def test_keybinds_and_theme_survive_a_restart(tmp_path):
+    from jevdive.config import load_config, save_config
+
+    path = tmp_path / "config.json"
+    shell = Shell()
+    shell.engine.save = lambda cfg: save_config(cfg, path)
+    shell.send(type="settings.save", id=1, provider="openai", hotkey="<ctrl>+<alt>+o", stop_key="F12", theme="night")
+    shell.next("theme")
+    assert shell.reply_to(1)["ok"] is True
+    reloaded = load_config(path)  # what the next engine start reads
+    assert (reloaded.hotkey, reloaded.stop_key, reloaded.theme) == ("<ctrl>+<alt>+o", "f12", "night")

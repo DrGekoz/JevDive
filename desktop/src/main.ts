@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
@@ -31,6 +31,15 @@ let settings: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let barMode: BarMode = 'idle';
 let quitting = false; // only Quit, or "Quit JevDive", ends the app; nothing else closes its windows
+let theme = 'paper'; // the engine owns config.theme; this is the last value it sent, for window backgrounds
+const PAPER_BG = '#fbf8f1';
+const NIGHT_BG = '#1a1614';
+
+/** The colour a window paints before its page loads, so a dark theme never flashes paper white. */
+function themeBg(): string {
+  const night = theme === 'night' || (theme === 'system' && nativeTheme.shouldUseDarkColors);
+  return night ? NIGHT_BG : PAPER_BG;
+}
 const engine = new Engine(engineCommand());
 const hideFromCapture = !process.env.JEVDIVE_SHOW_IN_CAPTURE; // set it to take screenshots of JevDive itself
 
@@ -232,7 +241,7 @@ function openSettings(): void {
     return;
   }
   settings = create(
-    { width: 880, height: 680, minWidth: 760, minHeight: 560, title: 'JevDive settings', autoHideMenuBar: true, backgroundColor: '#fbf8f1' },
+    { width: 880, height: 680, minWidth: 760, minHeight: 560, title: 'JevDive settings', autoHideMenuBar: true, backgroundColor: themeBg() },
     'settings',
   );
   settings.once('ready-to-show', () => settings?.show());
@@ -297,6 +306,12 @@ function route(event: EngineEvent): void {
     case 'recording':
       deliver(bar, event);
       deliver(beacon, event);
+      return;
+    case 'theme': // the engine's saved theme: every window that paints with the shared tokens follows it
+      theme = String(event.theme ?? 'paper');
+      settings?.setBackgroundColor(themeBg());
+      deliver(bar, event);
+      deliver(settings, event);
       return;
     case 'ready':
       if (!event.ready) openSettings();

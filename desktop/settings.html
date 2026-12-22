@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="paper">
   <head>
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:" />
@@ -14,93 +14,162 @@
       </div>
     </header>
 
+    <nav class="tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" role="tab" class="tab" id="tab-decision" data-tab="decision" aria-controls="panel-decision" aria-selected="true">Decision Model</button>
+      <button type="button" role="tab" class="tab" id="tab-llm" data-tab="llm" aria-controls="panel-llm" aria-selected="false" tabindex="-1">LLM</button>
+      <button type="button" role="tab" class="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="false" tabindex="-1">Voice &amp; STT</button>
+      <button type="button" role="tab" class="tab" id="tab-general" data-tab="general" aria-controls="panel-general" aria-selected="false" tabindex="-1">General</button>
+    </nav>
+
     <form class="layout" novalidate>
-      <nav class="providers" aria-label="Providers"></nav>
-
-      <section class="detail" aria-live="polite">
-        <h2 class="detail__title"></h2>
-        <p class="detail__lead"></p>
-
-        <div class="plan-only">
-          <div class="status-row">
-            <span class="badge"></span>
-            <a class="detail__install" target="_blank" rel="noreferrer">How to install</a>
+      <!-- Decision Model: the model that picks every action. Provider rows, local Kev models and
+           the fallback chain editor arrive with the local Kev servers build. -->
+      <section class="panel panel--page" id="panel-decision" role="tabpanel" aria-labelledby="tab-decision">
+        <div class="page">
+          <h2 class="detail__title">Decision model</h2>
+          <p class="detail__lead">The decision model picks each action JevDive takes: it looks at the screen, reads the candidate actions and chooses one. It never writes long text; the LLM does that.</p>
+          <div class="notice">
+            <span class="badge badge--off">Coming next</span>
+            <p>Provider keys (TypeSafe Jev, OpenJev, nace.ai Drex), local Kev models with a “fits your GPU” badge, the fallback chain editor and a Test button arrive with the local Kev servers build.</p>
           </div>
-          <p class="field__label">Sign in once in a terminal</p>
-          <div class="copy-row">
-            <code class="sign-in"></code>
-            <button type="button" class="btn btn--small" data-action="copy">Copy</button>
-          </div>
-        </div>
-
-        <label class="field key-only">
-          <span class="field__label">API key</span>
-          <input id="api_key" type="password" autocomplete="off" spellcheck="false" />
-          <span class="field__help key-help"></span>
-        </label>
-
-        <label class="field">
-          <span class="field__label">Model</span>
-          <div class="model-row">
-            <input id="model" list="models" autocomplete="off" spellcheck="false" />
-            <button type="button" class="btn btn--small no-plan" data-action="fetch">Fetch models</button>
-          </div>
-          <datalist id="models"></datalist>
-        </label>
-
-        <details class="no-plan">
-          <summary>Custom endpoint</summary>
-          <label class="field">
-            <span class="field__label">Base URL</span>
-            <input id="base_url" type="url" autocomplete="off" spellcheck="false" placeholder="https://" />
-          </label>
-        </details>
-
-        <h2 class="behaviour">While it works</h2>
-        <label class="field">
-          <span class="field__label">Cursor speed <output id="speed_out"></output></span>
-          <input id="mouse_speed" type="range" min="0" max="1" step="0.05" />
-        </label>
-        <label class="check"><input id="confirm_all_actions" type="checkbox" /> Ask before every click and keystroke</label>
-        <label class="check"><input id="grab_selection" type="checkbox" /> Send selected text along with the task</label>
-        <label class="check"><input id="wake_word" type="checkbox" /> Only start a task when I say “Jev” first</label>
-        <label class="field">
-          <span class="field__label">Microphone</span>
-          <select id="microphone"></select>
-          <span class="field__help">Empty means your system default. If the chosen microphone is unplugged, JevDive falls back to the default.</span>
-        </label>
-        <label class="field">
-          <span class="field__label">Shortcut that opens the bar</span>
-          <input id="hotkey" class="shortcut" readonly autocomplete="off" />
-          <span class="field__help">Click the box, then press the keys you want. Press it again, or <kbd>Esc</kbd> twice, to stop a task. Use your mouse or keyboard and JevDive pauses until you are done.</span>
-        </label>
-
-        <h2 class="behaviour">Voice</h2>
-        <label class="check"><input id="speak_captions" type="checkbox" /> Say captions out loud</label>
-        <p class="field__help" id="speak_missing" hidden>Install the voice first: <code>pip install "jevdive[speak]"</code>, then restart JevDive.</p>
-        <fieldset class="voices">
-          <legend class="field__label">Click a name to hear it</legend>
-          <div class="voices__list"></div>
-        </fieldset>
-
-        <h2 class="behaviour">Your instructions</h2>
-        <label class="field">
-          <span class="field__label">Rules JevDive follows on every task</span>
-          <textarea id="instructions" rows="4" maxlength="4000" spellcheck="true" placeholder="For example: answer in Hindi. Use Chrome for anything on the web."></textarea>
-        </label>
-        <div class="memory">
-          <span class="field__help">JevDive remembers the conversation until you start a new one.</span>
-          <button type="button" class="btn btn--small" data-action="forget">Forget the conversation</button>
         </div>
       </section>
 
-      <section class="detail setup" aria-live="polite" hidden>
-        <h2 class="detail__title">Setup</h2>
-        <p class="detail__lead">JevDive keeps its own Python environment, llama-server and cua-driver in one folder. Nothing is installed system-wide.</p>
-        <ul class="setup__list"></ul>
-        <div class="setup__foot">
-          <p class="setup__total"></p>
-          <button type="button" class="btn btn--small btn--primary" data-action="setup-all">Install everything</button>
+      <!-- LLM: the text composer. It writes the text to type; it never clicks. -->
+      <section class="panel panel--split" id="panel-llm" role="tabpanel" aria-labelledby="tab-llm" hidden>
+        <nav class="providers" aria-label="Providers"></nav>
+
+        <div class="detail" aria-live="polite">
+          <h2 class="detail__title"></h2>
+          <p class="detail__lead"></p>
+
+          <div class="plan-only">
+            <div class="status-row">
+              <span class="badge"></span>
+              <a class="detail__install" target="_blank" rel="noreferrer">How to install</a>
+            </div>
+            <p class="field__label">Sign in once in a terminal</p>
+            <div class="copy-row">
+              <code class="sign-in"></code>
+              <button type="button" class="btn btn--small" data-action="copy">Copy</button>
+            </div>
+          </div>
+
+          <label class="field key-only">
+            <span class="field__label">API key</span>
+            <input id="api_key" type="password" autocomplete="off" spellcheck="false" />
+            <span class="field__help key-help"></span>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Model</span>
+            <div class="model-row">
+              <input id="model" list="models" autocomplete="off" spellcheck="false" />
+              <button type="button" class="btn btn--small no-plan" data-action="fetch">Fetch models</button>
+            </div>
+            <datalist id="models"></datalist>
+          </label>
+
+          <details class="no-plan">
+            <summary>Custom endpoint</summary>
+            <label class="field">
+              <span class="field__label">Base URL</span>
+              <input id="base_url" type="url" autocomplete="off" spellcheck="false" placeholder="https://" />
+            </label>
+          </details>
+        </div>
+      </section>
+
+      <!-- Voice & STT: the microphone, the wake word and speaking captions back. -->
+      <section class="panel panel--page" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
+        <div class="page">
+          <h2 class="detail__title">Voice &amp; STT</h2>
+          <p class="detail__lead">JevDive listens through the microphone you choose here. Streaming speech models that feed it partial sentences arrive with the Voice build.</p>
+
+          <label class="check"><input id="wake_word" type="checkbox" /> Only start a task when I say “Jev” first</label>
+
+          <label class="field">
+            <span class="field__label">Microphone</span>
+            <select id="microphone"></select>
+            <span class="field__help">Empty means your system default. If the chosen microphone is unplugged, JevDive falls back to the default.</span>
+          </label>
+
+          <h3 class="behaviour">Speaking back</h3>
+          <label class="check"><input id="speak_captions" type="checkbox" /> Say captions out loud</label>
+          <p class="field__help" id="speak_missing" hidden>Install the voice first: <code>pip install "jevdive[speak]"</code>, then restart JevDive.</p>
+          <fieldset class="voices">
+            <legend class="field__label">Click a name to hear it</legend>
+            <div class="voices__list"></div>
+          </fieldset>
+        </div>
+      </section>
+
+      <!-- General: keybinds, behaviour, instructions, appearance and the tools kept on this PC. -->
+      <section class="panel panel--page" id="panel-general" role="tabpanel" aria-labelledby="tab-general" hidden>
+        <div class="page">
+          <h2 class="detail__title">General</h2>
+          <p class="detail__lead">Keys, behaviour, appearance and the tools JevDive keeps on this PC.</p>
+
+          <h3 class="section-title">Keys</h3>
+          <label class="field">
+            <span class="field__label">Call toggle</span>
+            <input id="hotkey" class="shortcut" readonly autocomplete="off" />
+            <span class="field__help">Click the box, then press the keys you want. Press it once to open JevDive, and again while it works to stop it.</span>
+          </label>
+          <label class="field">
+            <span class="field__label">Stop key <span class="field__note">pressed twice</span></span>
+            <input id="stop_key" class="shortcut shortcut--key" readonly autocomplete="off" />
+            <span class="field__help">Click the box, then press one key: Esc, an F-key, a letter or a digit. Press it twice quickly while a task runs to stop JevDive.</span>
+          </label>
+
+          <h3 class="behaviour">While it works</h3>
+          <label class="field">
+            <span class="field__label">Cursor speed <output id="speed_out"></output></span>
+            <input id="mouse_speed" type="range" min="0" max="1" step="0.05" />
+          </label>
+          <label class="check"><input id="confirm_all_actions" type="checkbox" /> Ask before every click and keystroke</label>
+          <label class="check"><input id="grab_selection" type="checkbox" /> Send selected text along with the task</label>
+
+          <h3 class="behaviour">Your instructions</h3>
+          <label class="field">
+            <span class="field__label">Rules JevDive follows on every task</span>
+            <textarea id="instructions" rows="4" maxlength="4000" spellcheck="true" placeholder="For example: answer in Hindi. Use Chrome for anything on the web."></textarea>
+          </label>
+          <div class="memory">
+            <span class="field__help">JevDive remembers the conversation until you start a new one.</span>
+            <button type="button" class="btn btn--small" data-action="forget">Forget the conversation</button>
+          </div>
+
+          <h3 class="behaviour">Appearance</h3>
+          <fieldset class="themes">
+            <legend class="field__label">Theme</legend>
+            <div class="themes__list">
+              <label class="theme" data-theme-choice="paper">
+                <input type="radio" name="theme" value="paper" />
+                <span class="theme__swatch" data-swatch="paper" aria-hidden="true"></span>
+                <span class="theme__name">Paper</span>
+              </label>
+              <label class="theme" data-theme-choice="night">
+                <input type="radio" name="theme" value="night" />
+                <span class="theme__swatch" data-swatch="night" aria-hidden="true"></span>
+                <span class="theme__name">Night</span>
+              </label>
+              <label class="theme" data-theme-choice="system">
+                <input type="radio" name="theme" value="system" />
+                <span class="theme__swatch" data-swatch="system" aria-hidden="true"></span>
+                <span class="theme__name">Follow Windows</span>
+              </label>
+            </div>
+            <span class="field__help">Picking one changes JevDive right away. Save to keep it.</span>
+          </fieldset>
+
+          <h3 class="behaviour">This PC</h3>
+          <p class="field__help setup__lead">JevDive keeps its own Python environment, llama-server and cua-driver in one folder. Nothing is installed system-wide.</p>
+          <ul class="setup__list"></ul>
+          <div class="setup__foot">
+            <p class="setup__total"></p>
+            <button type="button" class="btn btn--small btn--primary" data-action="setup-all">Install everything</button>
+          </div>
         </div>
       </section>
 

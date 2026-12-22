@@ -61,7 +61,9 @@ class Config:
     model: str | None = None
     api_key: str | None = None
 
-    hotkey: str = "<ctrl>+<alt>+<space>"
+    hotkey: str = "<ctrl>+<shift>+<space>"  # the call toggle: press it to summon, press it again to stop
+    stop_key: str = "esc"  # pressed twice in quick succession while a task runs
+    theme: str = "paper"  # "paper", "night", or "system" (follow Windows)
     max_steps: int = 30
     screenshot_max_width: int = 1280
     grid: bool = True

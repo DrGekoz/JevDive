@@ -14,6 +14,7 @@
   --focus: oklch(68% 0.21 38);
   --error: oklch(52% 0.19 27);
   --success: oklch(50% 0.12 150);
+  --success-soft: oklch(94% 0.04 150);
   --warn-soft: oklch(95.5% 0.045 85);
   --night: oklch(21% 0.007 67);
   --font-display: 'Funnel Display', ui-sans-serif, system-ui, sans-serif;
@@ -26,6 +27,31 @@
   --dur-short: 220ms;
   --shadow-card: 0 22px 48px -22px oklch(25% 0.03 70 / 0.40), 0 2px 6px -2px oklch(20% 0.02 70 / 0.18);
   --edge-light: inset 0 1px 0 oklch(100% 0 0 / 0.9), inset 0 0 0 1px oklch(100% 0 0 / 0.55);
+}
+
+/* Night: warm near-black paper, the same orange accent. Chosen in Settings > General > Appearance. */
+:root[data-theme='night'] {
+  --paper: oklch(19% 0.008 67);
+  --paper-2: oklch(22.5% 0.01 70);
+  --paper-3: oklch(26% 0.012 72);
+  --card: oklch(24% 0.011 70);
+  --ink: oklch(94% 0.008 85);
+  --ink-2: oklch(83% 0.012 82);
+  --muted: oklch(68% 0.014 80);
+  --rule: oklch(32% 0.014 75);
+  --accent: oklch(72% 0.19 40);
+  --accent-hi: oklch(66% 0.19 38);
+  --accent-ink: oklch(17.5% 0.005 67);
+  --accent-soft: oklch(30% 0.05 45);
+  --focus: oklch(72% 0.19 40);
+  --error: oklch(70% 0.16 27);
+  --success: oklch(70% 0.12 150);
+  --success-soft: oklch(30% 0.06 150);
+  --warn-soft: oklch(28% 0.04 80);
+  --night: oklch(14% 0.006 67);
+  --shadow-card: 0 22px 48px -22px oklch(0% 0 0 / 0.6), 0 2px 6px -2px oklch(0% 0 0 / 0.4);
+  --edge-light: inset 0 1px 0 oklch(100% 0 0 / 0.08), inset 0 0 0 1px oklch(100% 0 0 / 0.06);
+  color-scheme: dark;
 }
 
 *,

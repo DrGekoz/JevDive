@@ -1,6 +1,7 @@
 import './fonts';
 import './settings.css';
 import logo from '../logo.png';
+import { applyTheme } from './theme';
 import type { EngineEvent, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
 
 const INSTALL: Record<string, string> = {
@@ -18,6 +19,9 @@ const GROUPS: [Provider['kind'], string][] = [
   ['api', 'API key'],
   ['local', 'On this PC'],
 ];
+const TABS = ['decision', 'llm', 'voice', 'general'] as const;
+type Tab = (typeof TABS)[number];
+const TAB_KEY = 'jevdive.settings.tab';
 
 const api = window.jevdive;
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -28,18 +32,19 @@ const modelInput = $<HTMLInputElement>('#model');
 const baseInput = $<HTMLInputElement>('#base_url');
 const speed = $<HTMLInputElement>('#mouse_speed');
 const hotkey = $<HTMLInputElement>('#hotkey');
+const stopKey = $<HTMLInputElement>('#stop_key');
 const microphone = $<HTMLSelectElement>('#microphone');
 const message = $('.message');
-const providerDetail = $<HTMLElement>('.detail:not(.setup)');
-const setupDetail = $<HTMLElement>('.detail.setup');
+const providerDetail = $<HTMLElement>('#panel-llm .detail');
 const setupList = $<HTMLUListElement>('.setup__list');
 const setupTotal = $<HTMLElement>('.setup__total');
 const setupAll = $<HTMLButtonElement>('[data-action="setup-all"]');
+const tabButtons = [...document.querySelectorAll<HTMLButtonElement>('.tab')];
+const panels = [...document.querySelectorAll<HTMLElement>('.panel')];
 $<HTMLImageElement>('.top__logo').src = logo;
 
 let settings: Settings | null = null;
 let setup: SetupStatus | null = null;
-let view: 'provider' | 'setup' = 'provider';
 let selected: Provider;
 
 const STATE_LABEL: Record<SetupComponent['state'], string> = {
@@ -74,6 +79,45 @@ function speedLabel(value: number): string {
 
 /** bill_boerst -> Bill Boerst */
 const voiceLabel = (name: string) => name.replace(/(^|_)(\w)/g, (_, gap: string, letter: string) => (gap && ' ') + letter.toUpperCase());
+
+// -- tabs ---------------------------------------------------------------------
+
+function showTab(tab: Tab, focus = false): void {
+  for (const button of tabButtons) {
+    const on = button.dataset.tab === tab;
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+    if (on && focus) button.focus();
+  }
+  for (const panel of panels) panel.hidden = panel.id !== `panel-${tab}`;
+  try {
+    localStorage.setItem(TAB_KEY, tab);
+  } catch {
+    // A locked-down storage only costs us the remembered tab.
+  }
+}
+
+function storedTab(): Tab | null {
+  try {
+    const value = localStorage.getItem(TAB_KEY);
+    return TABS.includes(value as Tab) ? (value as Tab) : null;
+  } catch {
+    return null;
+  }
+}
+
+tabButtons.forEach((button, index) => {
+  button.addEventListener('click', () => showTab(button.dataset.tab as Tab));
+  button.addEventListener('keydown', (event) => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = tabButtons[(index + step + tabButtons.length) % tabButtons.length];
+    showTab(next.dataset.tab as Tab, true);
+  });
+});
+
+// -- LLM providers ------------------------------------------------------------
 
 function renderVoices(voices: string[], current: string): void {
   const names = voices.includes(current) ? voices : [current, ...voices];
@@ -120,35 +164,14 @@ function renderNav(): void {
       nav.append(button);
     }
   }
-  const heading = document.createElement('h3');
-  heading.textContent = 'This PC';
-  nav.append(heading);
-  const entry = document.createElement('button');
-  entry.type = 'button';
-  entry.className = 'provider';
-  entry.dataset.id = 'setup';
-  entry.setAttribute('aria-current', String(view === 'setup'));
-  const name = document.createElement('span');
-  name.className = 'provider__name';
-  name.textContent = 'Setup';
-  const mark = document.createElement('span');
-  const missing = setup ? setup.components.filter((c) => c.kind !== 'later' && c.state !== 'installed').length : 0;
-  mark.className = missing ? 'provider__mark provider__mark--off' : 'provider__mark';
-  mark.textContent = setup ? (missing ? `${missing} to install` : 'ready') : '';
-  entry.append(name, mark);
-  nav.append(entry);
 }
 
 function select(provider: Provider): void {
   selected = provider;
-  view = 'provider';
-  form.dataset.view = 'provider';
-  setupDetail.hidden = true;
-  providerDetail.hidden = false;
   const current = provider.id === settings?.config.provider;
   form.dataset.kind = provider.kind;
-  $('.detail__title').textContent = provider.label;
-  $('.detail__lead').textContent = LEAD[provider.kind];
+  providerDetail.querySelector<HTMLElement>('.detail__title')!.textContent = provider.label;
+  providerDetail.querySelector<HTMLElement>('.detail__lead')!.textContent = LEAD[provider.kind];
   modelInput.value = current ? (settings?.config.model ?? '') : '';
   modelInput.placeholder = provider.default_model || 'Default model';
   baseInput.value = current ? (settings?.config.base_url ?? '') : '';
@@ -157,7 +180,7 @@ function select(provider: Provider): void {
   keyInput.placeholder = provider.has_key ? 'Saved in your credential store. Paste a new key to replace it.' : 'Paste your key';
   $<HTMLDataListElement>('#models').replaceChildren();
 
-  const help = $('.key-help');
+  const help = providerDetail.querySelector<HTMLElement>('.key-help')!;
   help.replaceChildren();
   const site = provider.help.split(/\s+/)[0];
   if (site && site.includes('.')) {
@@ -170,15 +193,17 @@ function select(provider: Provider): void {
   } else help.textContent = provider.help;
 
   if (provider.kind === 'plan') {
-    const badge = $('.badge');
+    const badge = providerDetail.querySelector<HTMLElement>('.badge')!;
     badge.textContent = provider.installed ? 'Installed' : 'Not installed';
     badge.className = provider.installed ? 'badge' : 'badge badge--off';
-    $<HTMLAnchorElement>('.detail__install').href = INSTALL[provider.id] ?? 'https://drgekoz.github.io/JevDive/';
-    $('.sign-in').textContent = provider.sign_in;
+    providerDetail.querySelector<HTMLAnchorElement>('.detail__install')!.href = INSTALL[provider.id] ?? 'https://drgekoz.github.io/JevDive/';
+    providerDetail.querySelector<HTMLElement>('.sign-in')!.textContent = provider.sign_in;
   }
   renderNav();
   say('');
 }
+
+// -- Setup (General > This PC) ------------------------------------------------
 
 function setupRow(c: SetupComponent): HTMLLIElement {
   const row = document.createElement('li');
@@ -232,7 +257,7 @@ function setupRow(c: SetupComponent): HTMLLIElement {
 }
 
 function renderSetup(): void {
-  if (!setup || view !== 'setup') return;
+  if (!setup) return;
   setupList.replaceChildren(...setup.components.map(setupRow));
   setupTotal.textContent = `${bytes(setup.total_bytes)} in ${setup.root}`;
   setupAll.disabled = setup.busy !== null || setup.components.every((c) => c.kind === 'later' || c.state === 'installed');
@@ -242,20 +267,9 @@ async function loadSetup(): Promise<void> {
   try {
     setup = (await api.request('setup.status')) as SetupStatus;
     renderSetup();
-    if (settings) renderNav();
   } catch (error) {
     say(`Setup is not answering: ${(error as Error).message}`, 'error');
   }
-}
-
-async function showSetup(): Promise<void> {
-  view = 'setup';
-  form.dataset.view = 'setup';
-  providerDetail.hidden = true;
-  setupDetail.hidden = false;
-  renderNav();
-  say('');
-  await loadSetup();
 }
 
 function installComponent(id: string): void {
@@ -302,6 +316,8 @@ function onSetupEvent(event: EngineEvent): void {
   }
 }
 
+// -- fields -------------------------------------------------------------------
+
 async function loadMicrophones(chosen: string): Promise<void> {
   let names: string[] = [];
   try {
@@ -317,28 +333,6 @@ async function loadMicrophones(chosen: string): Promise<void> {
   }
   microphone.replaceChildren(...options);
   microphone.value = chosen;
-}
-
-async function load(): Promise<void> {
-  const loaded = (await api.request('settings.get')) as Settings;
-  settings = loaded;
-  const { config } = loaded;
-  speed.value = String(config.mouse_speed);
-  $('#speed_out').textContent = speedLabel(config.mouse_speed);
-  $<HTMLInputElement>('#confirm_all_actions').checked = config.confirm_all_actions;
-  $<HTMLInputElement>('#grab_selection').checked = config.grab_selection;
-  $<HTMLInputElement>('#wake_word').checked = config.wake_word;
-  $<HTMLInputElement>('#speak_captions').checked = config.speak_captions;
-  $<HTMLInputElement>('#speak_captions').disabled = !loaded.can_speak;
-  $('#speak_missing').hidden = loaded.can_speak;
-  $('.voices').hidden = !loaded.can_speak;
-  renderVoices(loaded.voices, config.speaker_voice);
-  $<HTMLTextAreaElement>('#instructions').value = config.instructions;
-  await loadMicrophones(config.microphone ?? '');
-  setHotkey(loaded.hotkey);
-  select(loaded.providers.find((p) => p.id === config.provider) ?? loaded.providers[0]);
-  if (!loaded.ready) say('Pick a provider and save to get started.');
-  void loadSetup();
 }
 
 const MODIFIER_KEYS = new Set(['Control', 'Alt', 'Shift', 'Meta']);
@@ -377,6 +371,65 @@ hotkey.addEventListener('keydown', (event) => {
   say('New shortcut. Save to use it.');
 });
 
+const STOP_NAMES: Record<string, string> = {
+  Escape: 'esc',
+  Tab: 'tab',
+  ' ': 'space',
+  Enter: 'enter',
+  Backspace: 'backspace',
+  Delete: 'delete',
+  Insert: 'insert',
+  Home: 'home',
+  End: 'end',
+  PageUp: 'page_up',
+  PageDown: 'page_down',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  Pause: 'pause',
+  PrintScreen: 'print_screen',
+  ScrollLock: 'scroll_lock',
+  CapsLock: 'caps_lock',
+  NumLock: 'num_lock',
+  ContextMenu: 'menu',
+};
+
+/** The stop key is one key, pressed twice: Esc, an F-key, a letter or a digit. */
+function stopKeyName(event: KeyboardEvent): string | null {
+  if (/^F\d{1,2}$/.test(event.key)) return event.key.toLowerCase();
+  if (STOP_NAMES[event.key]) return STOP_NAMES[event.key];
+  if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) return event.key.toLowerCase();
+  return null;
+}
+
+function prettyKey(key: string): string {
+  if (/^f\d{1,2}$/.test(key)) return key.toUpperCase();
+  if (key.length === 1) return key.toUpperCase();
+  return key
+    .split('_')
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function setStopKey(value: string): void {
+  stopKey.dataset.value = value;
+  stopKey.value = prettyKey(value);
+}
+
+stopKey.addEventListener('keydown', (event) => {
+  if (event.key === 'Tab') return;
+  event.preventDefault();
+  if (MODIFIER_KEYS.has(event.key)) return;
+  const key = stopKeyName(event);
+  if (!key) {
+    say('Press one key: Esc, an F-key, a letter or a digit.', 'error');
+    return;
+  }
+  setStopKey(key);
+  say('New stop key. Save to use it.');
+});
+
 async function fetchModels(): Promise<void> {
   say('Asking the provider for its models…');
   try {
@@ -391,6 +444,36 @@ async function fetchModels(): Promise<void> {
   } catch (error) {
     say(`Could not list models: ${(error as Error).message}`, 'error');
   }
+}
+
+function currentTheme(): string {
+  return document.querySelector<HTMLInputElement>('input[name="theme"]:checked')?.value ?? settings!.config.theme;
+}
+
+async function load(): Promise<void> {
+  const loaded = (await api.request('settings.get')) as Settings;
+  settings = loaded;
+  const { config } = loaded;
+  applyTheme(config.theme);
+  speed.value = String(config.mouse_speed);
+  $('#speed_out').textContent = speedLabel(config.mouse_speed);
+  $<HTMLInputElement>('#confirm_all_actions').checked = config.confirm_all_actions;
+  $<HTMLInputElement>('#grab_selection').checked = config.grab_selection;
+  $<HTMLInputElement>('#wake_word').checked = config.wake_word;
+  $<HTMLInputElement>('#speak_captions').checked = config.speak_captions;
+  $<HTMLInputElement>('#speak_captions').disabled = !loaded.can_speak;
+  $('#speak_missing').hidden = loaded.can_speak;
+  $('.voices').hidden = !loaded.can_speak;
+  renderVoices(loaded.voices, config.speaker_voice);
+  $<HTMLTextAreaElement>('#instructions').value = config.instructions;
+  await loadMicrophones(config.microphone ?? '');
+  setHotkey(loaded.hotkey);
+  setStopKey(config.stop_key);
+  const themeRadio = document.querySelector<HTMLInputElement>(`input[name="theme"][value="${CSS.escape(config.theme)}"]`);
+  if (themeRadio) themeRadio.checked = true;
+  select(loaded.providers.find((p) => p.id === config.provider) ?? loaded.providers[0]);
+  if (!loaded.ready) say('Pick a provider and save to get started.');
+  void loadSetup();
 }
 
 async function save(): Promise<void> {
@@ -412,6 +495,8 @@ async function save(): Promise<void> {
       instructions: $<HTMLTextAreaElement>('#instructions').value,
       microphone: microphone.value,
       hotkey: hotkey.dataset.value ?? '',
+      stop_key: stopKey.dataset.value ?? '',
+      theme: currentTheme(),
     })) as { ready: boolean };
     await load();
     say(
@@ -430,9 +515,21 @@ $('.voices__list').addEventListener('click', (event) => {
   if (event.target instanceof HTMLInputElement) api.command('voice.preview', { voice: event.target.value });
 });
 
+// The theme radio previews at once; Save keeps it.
+document.querySelector('.themes__list')!.addEventListener('change', (event) => {
+  const input = event.target as HTMLInputElement;
+  if (input.name !== 'theme') return;
+  applyTheme(input.value);
+  say('Theme applied. Save to keep it.');
+});
+
 api.onEvent((event) => {
   if (event.type === 'setup') {
     onSetupEvent(event);
+    return;
+  }
+  if (event.type === 'theme') {
+    applyTheme(event.theme);
     return;
   }
   if (event.type !== 'preview') return;
@@ -442,10 +539,6 @@ api.onEvent((event) => {
 
 nav.addEventListener('click', (event) => {
   const id = (event.target as HTMLElement).closest<HTMLElement>('.provider')?.dataset.id;
-  if (id === 'setup') {
-    void showSetup();
-    return;
-  }
   const provider = settings?.providers.find((p) => p.id === id);
   if (provider) select(provider);
 });
@@ -470,4 +563,5 @@ form.addEventListener('submit', (event) => {
   if (settings) void save();
 });
 
+showTab(storedTab() ?? 'llm');
 void load().catch((error) => say(`The engine is not answering: ${(error as Error).message}`, 'error'));

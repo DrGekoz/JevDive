@@ -46,6 +46,8 @@ export interface Settings {
     microphone: string;
     speak_captions: boolean;
     speaker_voice: string;
+    stop_key: string;
+    theme: string;
   };
   hotkey: string;
   can_speak: boolean;

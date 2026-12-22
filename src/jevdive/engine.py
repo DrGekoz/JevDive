@@ -89,6 +89,32 @@ def _hotkey(value) -> str:
     return hotkey
 
 
+STOP_KEY_NAMES = {
+    "esc", "tab", "space", "enter", "backspace", "delete", "insert", "home", "end", "page_up", "page_down",
+    "up", "down", "left", "right", "pause", "print_screen", "scroll_lock", "caps_lock", "num_lock", "menu",
+}
+THEMES = ("paper", "night", "system")
+
+
+def _stop_key(value) -> str:
+    """The key that stops a task when pressed twice: Esc, an F-key, a letter or a digit."""
+    key = str(value or "").strip().lower()
+    if key in STOP_KEY_NAMES:
+        return key
+    if re.fullmatch(r"f(?:[1-9]|1\d|2[0-4])", key):
+        return key
+    if len(key) == 1 and key.isprintable():
+        return key
+    raise ValueError("The stop key is one key, pressed twice: Esc, an F-key, a letter or a digit")
+
+
+def _theme(value) -> str:
+    theme = str(value or "").strip().lower()
+    if theme not in THEMES:
+        raise ValueError(f"theme must be one of {', '.join(THEMES)}")
+    return theme
+
+
 def _speed(value, default: float) -> float:
     try:
         return min(max(float(value), 0.0), 2.0)
@@ -124,7 +150,7 @@ def _instructions(value) -> str:
 
 
 SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
-            "instructions", "microphone", "speak_captions", "speaker_voice")
+            "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme")
 
 
 def providers(cfg: Config | None = None) -> list[dict]:
@@ -231,7 +257,8 @@ class Engine:
 
     def hello(self, _msg: dict) -> dict:
         return {"version": __version__, "ready": is_ready(self.cfg), "voice": self.recorder is not None,
-                "listening": self.recording, "setup_ready": self.setup.ready()}
+                "listening": self.recording, "setup_ready": self.setup.ready(), "theme": self.cfg.theme,
+                "stop_key": self.cfg.stop_key}
 
     def setup_status(self, _msg: dict) -> dict:
         return self.setup.status()
@@ -267,6 +294,8 @@ class Engine:
             "microphone": str(msg.get("microphone", cfg.microphone) or "").strip(),
             "speak_captions": bool(msg.get("speak_captions", cfg.speak_captions)),
             "speaker_voice": _voice(msg.get("speaker_voice", cfg.speaker_voice), cfg.speaker_voice),
+            "stop_key": _stop_key(msg.get("stop_key", cfg.stop_key)),
+            "theme": _theme(msg.get("theme", cfg.theme)),
         }
         key = (msg.get("api_key") or "").strip()
         if key and provider not in BACKENDS and not secrets.set_key(provider, key):
@@ -278,6 +307,7 @@ class Engine:
             if not cfg.speak_captions:
                 self.hush()
         self.save(self.cfg)
+        self.emit({"type": "theme", "theme": cfg.theme})
         self.on_saved(self.cfg)
         if cfg.microphone != old_microphone and self.recording and not self.muted:
             self._end_listening()  # reopen on the newly chosen microphone, no restart needed
@@ -803,9 +833,9 @@ def serve() -> int:
             engine.agent.hold(seconds)
 
     monitor = InputMonitor(cfg.hotkey, executor, on_hotkey=on_hotkey, on_stop=lambda why: engine.stop({"why": why}),
-                           on_takeover=on_takeover, mouse_interrupt=cfg.mouse_interrupt)
+                           on_takeover=on_takeover, mouse_interrupt=cfg.mouse_interrupt, stop_key=cfg.stop_key)
 
-    # Focus goes back to the user's app before the agent acts; Esc and mouse watch it.
+    # Focus goes back to the user's app before the agent acts; the stop key and mouse watch it.
     original_work = engine._work
 
     def work(text: str, context: dict) -> None:
@@ -819,6 +849,7 @@ def serve() -> int:
     engine._work = work  # type: ignore[method-assign]
 
     def on_saved(saved: Config) -> None:
+        monitor.stop_key = saved.stop_key  # read on every key press, so no restart needed
         if saved.hotkey != monitor.hotkey:
             monitor.stop()
             monitor.hotkey = saved.hotkey
@@ -827,6 +858,7 @@ def serve() -> int:
     engine.on_saved = on_saved
     monitor.start()
     emit({"type": "ready", **engine.hello({})})
+    emit({"type": "theme", "theme": cfg.theme})
     engine.listen()  # always on: JevDive is driven by voice
 
     def watch_microphone() -> None:
