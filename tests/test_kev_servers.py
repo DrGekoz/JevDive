@@ -221,6 +221,7 @@ def test_a_llama_server_with_a_drafter_passes_the_speculation_flags(tmp_path, mo
         return ["-m", str(model)]
 
     monkeypatch.setattr(gpu, "llama_args", llama_args)
+    monkeypatch.setattr(gpu, "require_llama_server", lambda exe=None: Path("C:/tools/llama-server.exe"))
     spec = LocalDecisionModel("kev-4b-draft", "Kev-4B with drafter", "llama", "kev-4b-artemis-q4_k_m.gguf", draft=str(drafter), spec_type="dflash")
     clock = Clock()
     supervisor = KevSupervisor(models=[spec], models_dir=tmp_path, health=lambda port: True, popen=lambda argv, **kw: FakeProc(), sleep=clock.sleep, clock=clock, vram_free_mb=lambda: 99999)
