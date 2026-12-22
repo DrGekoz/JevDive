@@ -586,6 +586,8 @@ async function load(): Promise<void> {
   $('.voices').hidden = !loaded.can_speak;
   renderVoices(loaded.voices, config.speaker_voice);
   $<HTMLTextAreaElement>('#instructions').value = config.instructions;
+  $<HTMLInputElement>('#voice_allow_words').value = config.voice_allow_words ?? '';
+  $<HTMLInputElement>('#voice_deny_words').value = config.voice_deny_words ?? '';
   await loadMicrophones(config.microphone ?? '');
   setHotkey(loaded.hotkey);
   setStopKey(config.stop_key);
@@ -619,6 +621,8 @@ async function save(): Promise<void> {
       hotkey: hotkey.dataset.value ?? '',
       stop_key: stopKey.dataset.value ?? '',
       theme: currentTheme(),
+      voice_allow_words: $<HTMLInputElement>('#voice_allow_words').value,
+      voice_deny_words: $<HTMLInputElement>('#voice_deny_words').value,
     })) as { ready: boolean };
     await load();
     say(

@@ -148,6 +148,17 @@
             <span class="field__help">Empty means your system default. If the chosen microphone is unplugged, JevDive falls back to the default.</span>
           </label>
 
+          <h3 class="behaviour">Voice Allow gate</h3>
+          <p class="field__help">While JevDive waits for Allow, say one of these instead of clicking. Speech that began before the prompt appeared never approves anything.</p>
+          <label class="field">
+            <span class="field__label">Words that approve</span>
+            <input id="voice_allow_words" type="text" autocomplete="off" spellcheck="false" placeholder="allow, granted, continue, go ahead, yes, do it, confirm, ok" />
+          </label>
+          <label class="field">
+            <span class="field__label">Words that refuse</span>
+            <input id="voice_deny_words" type="text" autocomplete="off" spellcheck="false" placeholder="no, deny, stop, cancel" />
+          </label>
+
           <h3 class="behaviour">Speaking back</h3>
           <label class="check"><input id="speak_captions" type="checkbox" /> Say captions out loud</label>
           <p class="field__help" id="speak_missing" hidden>Install the voice first: <code>pip install "jevdive[speak]"</code>, then restart JevDive.</p>

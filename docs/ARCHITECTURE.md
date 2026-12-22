@@ -306,6 +306,21 @@ overwrites a final). The request's history is validated to those two keys, so th
 marker travels with every later step. Non-streaming models still use the batch
 `transcribe_file` path and produce the same end state.
 
+### Voice Allow gate
+
+While an Allow prompt is open (`Engine.ask` / `Engine.ask_text`) the engine sets
+`_voice_gate_open` and clears `_voice_gate_heard`. A jevdive-stt **partial**
+while the gate is open marks `_voice_gate_heard` - so speech that began before
+the prompt appeared can never approve anything. A **final** then goes through
+`voice_verdict(text, allow, deny)`: the cleaned utterance's first words are
+matched against `DENY_WORDS` (`no`, `deny`, `stop`, `cancel`, `nope`, `don't`,
+`dont`) then `ALLOW_WORDS` (`allow`, `granted`, `continue`, `go ahead`, `yes`,
+`do it`, `confirm`, `ok`, `okay`, `yeah`, `yep`, `sure`), each extended by the
+comma-separated `voice_allow_words` / `voice_deny_words` from config (editable in
+the Voice & STT tab, saved through `settings.save`). A match calls
+`confirm_answer` with the verdict, so the pointer and the Allow/Deny buttons keep
+working exactly as before; no match leaves the prompt open.
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;

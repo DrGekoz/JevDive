@@ -90,6 +90,8 @@ export interface Settings {
     speaker_voice: string;
     stop_key: string;
     theme: string;
+    voice_allow_words: string;
+    voice_deny_words: string;
   };
   hotkey: string;
   can_speak: boolean;

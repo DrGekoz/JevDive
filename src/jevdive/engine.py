@@ -151,7 +151,41 @@ def _instructions(value) -> str:
 
 
 SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
-            "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme")
+            "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme",
+            "voice_allow_words", "voice_deny_words")
+
+# The Voice Allow gate: what a spoken answer may be to approve or refuse a pending prompt.
+ALLOW_WORDS = ("allow", "granted", "continue", "go ahead", "yes", "do it", "confirm", "ok", "okay", "yeah", "yep", "sure")
+DENY_WORDS = ("no", "deny", "stop", "cancel", "nope", "don't", "dont")
+MAX_GATE_WORDS = 30
+
+
+def _gate_list(value: str) -> list[str]:
+    return [word.strip() for word in str(value or "").split(",") if word.strip()]
+
+
+def _gate_words(value) -> str:
+    """Comma-separated gate words, lowercased and deduplicated."""
+    words: list[str] = []
+    for part in str(value or "").replace("\n", ",").split(","):
+        word = " ".join(part.lower().split())
+        if word and word not in words:
+            words.append(word[:40])
+    return ", ".join(words[:MAX_GATE_WORDS])
+
+
+def voice_verdict(text: str, allow: tuple[str, ...] | list[str], deny: tuple[str, ...] | list[str]) -> bool | None:
+    """True to approve, False to refuse, None when the utterance is not an answer."""
+    cleaned = " ".join(re.sub(r"[^\w\s']", " ", str(text or "").lower()).split())
+    if not cleaned:
+        return None
+    for phrase in deny:
+        if cleaned == phrase or cleaned.startswith(phrase + " "):
+            return False
+    for phrase in allow:
+        if cleaned == phrase or cleaned.startswith(phrase + " "):
+            return True
+    return None
 
 
 def providers(cfg: Config | None = None) -> list[dict]:
@@ -221,6 +255,8 @@ class Engine:
     _confirm: threading.Event = field(default_factory=threading.Event)
     _confirm_ok: bool = False
     _confirm_text: str | None = None  # the edited text from an editable Allow gate
+    _voice_gate_open: bool = False  # an Allow prompt is waiting for an answer
+    _voice_gate_heard: bool = False  # a partial arrived while the prompt was open
     decision_running: bool = False
     decision_stop: threading.Event = field(default_factory=threading.Event)
     downloads: dict = field(default_factory=dict)  # repo/filename -> decision_tab.Download
@@ -303,6 +339,8 @@ class Engine:
             "speaker_voice": _voice(msg.get("speaker_voice", cfg.speaker_voice), cfg.speaker_voice),
             "stop_key": _stop_key(msg.get("stop_key", cfg.stop_key)),
             "theme": _theme(msg.get("theme", cfg.theme)),
+            "voice_allow_words": _gate_words(msg.get("voice_allow_words", cfg.voice_allow_words)),
+            "voice_deny_words": _gate_words(msg.get("voice_deny_words", cfg.voice_deny_words)),
         }
         key = (msg.get("api_key") or "").strip()
         if key and provider not in BACKENDS and not secrets.set_key(provider, key):
@@ -715,6 +753,19 @@ class Engine:
             return
         self.live_seq += 1
         self.live_transcript = {"text": text, "partial": kind == "partial", "seq": self.live_seq}
+        if self._voice_gate_open:
+            if kind == "partial":
+                self._voice_gate_heard = True  # speech that began while the prompt is open
+            elif self._voice_gate_heard:  # a final whose partial began before the prompt never approves
+                allow = (*ALLOW_WORDS, *_gate_list(self.cfg.voice_allow_words))
+                deny = (*DENY_WORDS, *_gate_list(self.cfg.voice_deny_words))
+                verdict = voice_verdict(text, allow, deny)
+                if verdict is not None:
+                    self._voice_gate_open = False
+                    self._voice_gate_heard = False
+                    self.emit({"type": "status", "text": f"Voice answered: {text}"})
+                    self.confirm_answer({"ok": verdict})
+                return
         if self.cfg.wake_word and not self.decision_running and time.monotonic() > self.awake_until:
             match = WAKE.match(text)
             if match is None:  # not said to JevDive
@@ -893,11 +944,14 @@ class Engine:
         self._confirm_ok = False
         self._confirm_text = None
         self.asking = True
+        self._voice_gate_open = True
+        self._voice_gate_heard = False
         self.emit({"type": "confirm", "text": "Type this text into the focused field?", "editable": True, "draft": text})
         try:
             self._confirm.wait(CONFIRM_TIMEOUT)
         finally:
             self.asking = False
+            self._voice_gate_open = False
         if not (self._confirm_ok and not (self.agent and self.agent.stop_event.is_set())):
             return None
         return self._confirm_text if self._confirm_text is not None else text
@@ -1076,11 +1130,14 @@ class Engine:
         self._confirm.clear()
         self._confirm_ok = False
         self.asking = True
+        self._voice_gate_open = True
+        self._voice_gate_heard = False
         self.emit({"type": "confirm", "text": description})
         try:
             self._confirm.wait(CONFIRM_TIMEOUT)
         finally:
             self.asking = False
+            self._voice_gate_open = False
         return self._confirm_ok and not (self.agent and self.agent.stop_event.is_set())
 
 
