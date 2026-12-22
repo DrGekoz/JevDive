@@ -366,6 +366,26 @@ timeout -> drop it). While the gate is in charge (no wake word, no call) a
 partial only shows in the bar; the run starts once the final passes the gate.
 Every verdict is emitted as a `gate` event.
 
+## Two speaking engines
+
+`config.tts_engine` is `pocket` (default: Pocket TTS on PyTorch, streaming) or
+`kokoro` (Kokoro v1.0 through `kokoro-onnx` on onnxruntime, no PyTorch). Both
+classes expose the same shape `Speaker` needs: `prepare(voice)`, `stream(text,
+stop, voice)` yielding float32 chunks, and `.rate`.
+
+* `speech.voices_for(engine)` gives the voice list (`VOICES` for Pocket,
+  `KOKORO_VOICES` for Kokoro); `_voice(value, current, engine)` validates
+  against the chosen engine.
+* `available_for(engine)` checks the install (`pocket_tts` + sounddevice, or
+  `kokoro_onnx`); `make_speaker(cfg)` picks `KokoroVoice` or `PocketVoice`.
+* `KokoroVoice` downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` (about 310 MB)
+  from the kokoro-onnx model-files-v1.0 release into `<config dir>/models/kokoro`
+  on first use (`.part` file then rename). Kokoro synthesises a caption whole;
+  `stream()` hands it over a quarter second at a time so a stop is heard at once.
+* Settings: the Voice & STT tab has a Voice engine select; the engine payload
+  carries `voices_by_engine`, so changing the engine re-renders the voice list,
+  and `save_settings` rebuilds the speaker when the engine changes.
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;

@@ -70,6 +70,7 @@ class Config:
     decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
     decision_model: str = "kev"
     llm_chain: str = ""  # comma-separated LLM providers tried in order when composing text (empty: the active one)
+    tts_engine: str = "pocket"  # "pocket" or "kokoro"
     call_key: str = "<ctrl>+<shift>+<space>"  # starts and ends a call (an open session)
     voice_allow_words: str = ""  # extra words that approve a pending Allow prompt (comma-separated)
     voice_deny_words: str = ""  # extra words that refuse a pending Allow prompt (comma-separated)

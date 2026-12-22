@@ -1,8 +1,11 @@
-"""Spoken captions: text to speech on this PC, with Pocket TTS.
+"""Spoken captions: text to speech on this PC, with Pocket TTS or Kokoro.
 
 Pocket TTS (Kyutai, MIT) runs on the CPU and streams, so the first sound comes about 0.1 s
 after the caption, measured on a desktop CPU. It needs PyTorch, hence an optional extra:
 pip install "jevdive[speak]". The first use downloads about 220 MB.
+
+Kokoro (Apache-2.0) runs through onnxruntime (pip install kokoro-onnx) and needs no PyTorch;
+its models (about 310 MB) download on first use into <config dir>/models/kokoro.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import logging
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from jevdive.voice import PLAYING
@@ -181,11 +185,92 @@ class Speaker:
             self._audible = False
 
 
+# -- Kokoro: the second speaking engine, on onnxruntime --------------------------------
+
+ENGINES = ("pocket", "kokoro")
+# Kokoro v1.0 voices (American and British English).
+KOKORO_VOICES = ("af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore", "af_nicole", "af_nova",
+                 "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam",
+                 "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily",
+                 "bm_daniel", "bm_fable", "bm_george", "bm_lewis")
+KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+KOKORO_FILES = ("kokoro-v1.0.onnx", "voices-v1.0.bin")
+
+
+def voices_for(engine: str) -> tuple[str, ...]:
+    """The voices the engine knows."""
+    return KOKORO_VOICES if engine == "kokoro" else VOICES
+
+
+def kokoro_available() -> bool:
+    return importlib.util.find_spec("kokoro_onnx") is not None
+
+
+def available_for(engine: str) -> bool:
+    """True when the chosen engine is installed."""
+    return kokoro_available() if engine == "kokoro" else available()
+
+
+def _kokoro_dir() -> Path:
+    from jevdive.config import config_dir
+
+    folder = config_dir() / "models" / "kokoro"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _fetch(url: str, path: Path) -> None:
+    """Download one model file to <name>.part, then move it into place."""
+    import urllib.request
+
+    part = path.with_suffix(path.suffix + ".part")
+    log.info("downloading %s", url)
+    with urllib.request.urlopen(url, timeout=120) as response, open(part, "wb") as handle:
+        while True:
+            block = response.read(1 << 20)
+            if not block:
+                break
+            handle.write(block)
+    part.replace(path)
+
+
+class KokoroVoice:
+    """Kokoro through kokoro-onnx, on the CPU. The models download on first use."""
+
+    def __init__(self) -> None:
+        from kokoro_onnx import Kokoro
+
+        folder = _kokoro_dir()
+        paths: list[str] = []
+        for name in KOKORO_FILES:
+            path = folder / name
+            if not path.exists() or path.stat().st_size == 0:
+                _fetch(KOKORO_RELEASE + name, path)
+            paths.append(str(path))
+        self._model = Kokoro(paths[0], paths[1])
+        self.rate = 24000
+
+    def prepare(self, name: str) -> str:
+        """Kokoro's voices are all loaded with the model; an unknown name falls back to af_heart."""
+        return name if name in KOKORO_VOICES else "af_heart"
+
+    def stream(self, text: str, stop: threading.Event, name: str):
+        """Kokoro synthesises a caption whole; it is handed over a quarter second at a time so a stop is heard."""
+        samples, rate = self._model.create(text, voice=self.prepare(name), speed=1.0, lang="en-us")
+        self.rate = rate
+        step = max(1, int(rate * 0.25))
+        for start in range(0, len(samples), step):
+            if stop.is_set():
+                return
+            yield samples[start:start + step]
+
+
 def make_speaker(cfg) -> Speaker | None:
-    """A speaker when the speak extra is installed; its voice loads in the background."""
-    if not available():
+    """A speaker when the chosen engine is installed; its voice loads in the background."""
+    engine = getattr(cfg, "tts_engine", "pocket")
+    if not available_for(engine):
         return None
-    speaker = Speaker(cfg.speaker_voice)
+    speaker = Speaker(cfg.speaker_voice, load=KokoroVoice if engine == "kokoro" else PocketVoice)
     if cfg.speak_captions:
         threading.Thread(target=speaker.warm, daemon=True).start()
     return speaker

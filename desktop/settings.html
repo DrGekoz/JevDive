@@ -162,6 +162,13 @@
           <h3 class="behaviour">Speaking back</h3>
           <label class="check"><input id="speak_captions" type="checkbox" /> Say captions out loud</label>
           <p class="field__help" id="speak_missing" hidden>Install the voice first: <code>pip install "jevdive[speak]"</code>, then restart JevDive.</p>
+          <label class="field">
+            <span class="field__label">Voice engine</span>
+            <select id="tts_engine">
+              <option value="pocket">Pocket TTS (CPU, streams)</option>
+              <option value="kokoro">Kokoro (onnxruntime)</option>
+            </select>
+          </label>
           <fieldset class="voices">
             <legend class="field__label">Click a name to hear it</legend>
             <div class="voices__list"></div>

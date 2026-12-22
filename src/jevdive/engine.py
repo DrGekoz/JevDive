@@ -31,7 +31,7 @@ from jevdive.bridges import BACKENDS
 from jevdive.config import FREE_TIER_HINT, PRESETS, Config, load_config, save_config
 from jevdive.logs import private
 from jevdive.setup import Setup, data_dir
-from jevdive.speech import VOICES, closing_caption
+from jevdive.speech import ENGINES, closing_caption, make_speaker, voices_for
 
 log = logging.getLogger("jevdive.engine")
 
@@ -137,8 +137,15 @@ QUIT = re.compile(r"^\s*(?:(?:hey|hi|ok|okay)[\s,]+)?(?:"
                   r")[\s.!]*$", re.I)
 
 
-def _voice(value, current: str) -> str:
-    if value not in (*VOICES, current):  # current: one set by hand in the config file
+def _tts_engine(value) -> str:
+    engine = str(value or "pocket").strip().lower()
+    if engine not in ENGINES:
+        raise ValueError(f"tts_engine must be one of {', '.join(ENGINES)}")
+    return engine
+
+
+def _voice(value, current: str, engine: str = "pocket") -> str:
+    if value not in (*voices_for(engine), current):  # current: one set by hand in the config file
         raise ValueError(f"unknown voice {value!r}")
     return value
 
@@ -152,7 +159,7 @@ def _instructions(value) -> str:
 
 SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
             "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme",
-            "voice_allow_words", "voice_deny_words")
+            "voice_allow_words", "voice_deny_words", "tts_engine")
 
 # The Voice Allow gate: what a spoken answer may be to approve or refuse a pending prompt.
 ALLOW_WORDS = ("allow", "granted", "continue", "go ahead", "yes", "do it", "confirm", "ok", "okay", "yeah", "yep", "sure")
@@ -318,7 +325,8 @@ class Engine:
 
     def get_settings(self, _msg: dict) -> dict:
         return {"config": {k: getattr(self.cfg, k) for k in SETTABLE}, "hotkey": self.cfg.hotkey,
-                "providers": providers(self.cfg), "can_speak": self.speaker is not None, "voices": list(VOICES),
+                "providers": providers(self.cfg), "can_speak": self.speaker is not None,
+                "voices": list(voices_for(self.cfg.tts_engine)), "voices_by_engine": {name: list(voices_for(name)) for name in ENGINES},
                 "ready": is_ready(self.cfg)}
 
     def save_settings(self, msg: dict) -> dict:
@@ -329,6 +337,8 @@ class Engine:
             raise ValueError('"stt" is reserved for speech-to-text credentials')
         cfg = self.cfg
         old_microphone = cfg.microphone
+        old_engine = cfg.tts_engine
+        engine = _tts_engine(msg.get("tts_engine", cfg.tts_engine))
         changes = {  # every field is checked before any of them changes
             "provider": provider,
             "hotkey": _hotkey(msg["hotkey"]) if msg.get("hotkey") else cfg.hotkey,
@@ -341,7 +351,8 @@ class Engine:
             "instructions": _instructions(msg.get("instructions", cfg.instructions)),
             "microphone": str(msg.get("microphone", cfg.microphone) or "").strip(),
             "speak_captions": bool(msg.get("speak_captions", cfg.speak_captions)),
-            "speaker_voice": _voice(msg.get("speaker_voice", cfg.speaker_voice), cfg.speaker_voice),
+            "tts_engine": engine,
+            "speaker_voice": _voice(msg.get("speaker_voice", cfg.speaker_voice), cfg.speaker_voice, engine),
             "stop_key": _stop_key(msg.get("stop_key", cfg.stop_key)),
             "theme": _theme(msg.get("theme", cfg.theme)),
             "voice_allow_words": _gate_words(msg.get("voice_allow_words", cfg.voice_allow_words)),
@@ -352,7 +363,9 @@ class Engine:
             raise RuntimeError(f"Could not save the key for {provider!r} to your credential store")
         for name, value in changes.items():
             setattr(cfg, name, value)
-        if self.speaker is not None:
+        if cfg.tts_engine != old_engine:  # a new engine means a new voice loader
+            self.speaker = make_speaker(cfg)
+        elif self.speaker is not None:
             self.speaker.voice = cfg.speaker_voice
             if not cfg.speak_captions:
                 self.hush()
@@ -473,7 +486,7 @@ class Engine:
 
     def preview_voice(self, msg: dict) -> None:
         """The user picks a voice in Settings: let them hear it, saved or not."""
-        voice = _voice(msg.get("voice"), self.cfg.speaker_voice)
+        voice = _voice(msg.get("voice"), self.cfg.speaker_voice, self.cfg.tts_engine)
         if self.speaker is not None:
             self.speaker.preview(voice, lambda state: self.emit({"type": "preview", "voice": voice, "state": state}))
 
