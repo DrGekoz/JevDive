@@ -13,7 +13,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
-  <img alt="status v0.5.0" src="https://img.shields.io/badge/status-v0.5.0-12100e">
+  <img alt="status v0.5.1" src="https://img.shields.io/badge/status-v0.5.1-12100e">
 </p>
 
 ---
@@ -42,9 +42,10 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | **v0.2.0** | LLM tab + text composer, Magnitude local LLM integration (hardware recommendations, drafters, tok/s ranking) |
 | **v0.3.0** | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
 | **v0.4.0** | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
-| **v0.5.0** (this release) | Conversational context gate: ignores side conversations, asks when unsure, name override |
+| **v0.5.0** | Conversational context gate: ignores side conversations, asks when unsure, name override |
+| **v0.5.1** (this release) | Context gate confidence threshold in Settings (default 0.6) |
 
-v0.5.0 completes the first design pass: every feature in the design spec now ships.
+v0.5.0 completed the first design pass: every feature in the design spec now ships.
 
 The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs/ultrapowers/specs/2026-12-22-jevdive-design.md).
 

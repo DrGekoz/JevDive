@@ -159,7 +159,7 @@ def _instructions(value) -> str:
 
 SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
             "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme",
-            "voice_allow_words", "voice_deny_words", "tts_engine")
+            "voice_allow_words", "voice_deny_words", "tts_engine", "gate_threshold")
 
 # The Voice Allow gate: what a spoken answer may be to approve or refuse a pending prompt.
 ALLOW_WORDS = ("allow", "granted", "continue", "go ahead", "yes", "do it", "confirm", "ok", "okay", "yeah", "yep", "sure")
@@ -169,6 +169,17 @@ MAX_GATE_WORDS = 30
 
 def _gate_list(value: str) -> list[str]:
     return [word.strip() for word in str(value or "").split(",") if word.strip()]
+
+
+def _gate_threshold(value) -> float:
+    """The context gate confidence threshold, clamped to 0..1."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("the context gate threshold must be a number between 0 and 1")
+    if not 0.0 <= number <= 1.0:
+        raise ValueError("the context gate threshold must be between 0 and 1")
+    return round(number, 2)
 
 
 def _gate_words(value) -> str:
@@ -357,6 +368,7 @@ class Engine:
             "theme": _theme(msg.get("theme", cfg.theme)),
             "voice_allow_words": _gate_words(msg.get("voice_allow_words", cfg.voice_allow_words)),
             "voice_deny_words": _gate_words(msg.get("voice_deny_words", cfg.voice_deny_words)),
+            "gate_threshold": _gate_threshold(msg.get("gate_threshold", cfg.gate_threshold)),
         }
         key = (msg.get("api_key") or "").strip()
         if key and provider not in BACKENDS and not secrets.set_key(provider, key):
@@ -875,7 +887,7 @@ class Engine:
                 "goal": self.call_goal or "",
                 "actions": ", ".join(f"{item.get('selected_id')}:{item.get('outcome')}" for item in self.call_history[-4:]),
             }
-            result = gate_mod.decide(model, text, context)
+            result = gate_mod.decide(model, text, context, min_confidence=self.cfg.gate_threshold)
         except Exception as error:  # a gate provider failure resolves to unclear
             result = {"verdict": "unclear", "confidence": None, "error": str(error)[:200]}
         self.emit({"type": "gate", **{key: value for key, value in result.items() if key != "text"}})

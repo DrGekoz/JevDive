@@ -121,3 +121,10 @@ def test_malformed_scores_resolve_to_unclear():
     result = gate.decide(model, "open notepad", CONTEXT)
     assert result["verdict"] == "unclear"
     assert result["error"] == "model_error"
+
+
+def test_the_threshold_can_be_raised_or_lowered():
+    raised = Scripted(scores(command=0.7, side=0.2, unclear=0.1, confidence=0.7))
+    assert gate.decide(raised, "open notepad", CONTEXT, min_confidence=0.8)["verdict"] == "unclear"
+    lowered = Scripted(scores(command=0.5, side=0.4, unclear=0.1, confidence=0.5))
+    assert gate.decide(lowered, "open notepad", CONTEXT, min_confidence=0.4)["verdict"] == "command"

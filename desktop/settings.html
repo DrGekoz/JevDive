@@ -159,6 +159,14 @@
             <input id="voice_deny_words" type="text" autocomplete="off" spellcheck="false" placeholder="no, deny, stop, cancel" />
           </label>
 
+          <h3 class="behaviour">Context gate</h3>
+          <p class="field__help">Before acting, JevDive decides whether speech is meant for it. Below this confidence it asks “Did you mean me?”. Saying “Jev” always counts as a command.</p>
+          <label class="field">
+            <span class="field__label">Confidence threshold</span>
+            <input id="gate_threshold" type="number" min="0" max="1" step="0.05" inputmode="decimal" />
+            <span class="field__help">0 to 1, default 0.6. Higher asks more often.</span>
+          </label>
+
           <h3 class="behaviour">Speaking back</h3>
           <label class="check"><input id="speak_captions" type="checkbox" /> Say captions out loud</label>
           <p class="field__help" id="speak_missing" hidden>Install the voice first: <code>pip install "jevdive[speak]"</code>, then restart JevDive.</p>

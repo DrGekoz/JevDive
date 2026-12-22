@@ -589,6 +589,7 @@ async function load(): Promise<void> {
   $<HTMLTextAreaElement>('#instructions').value = config.instructions;
   $<HTMLInputElement>('#voice_allow_words').value = config.voice_allow_words ?? '';
   $<HTMLInputElement>('#voice_deny_words').value = config.voice_deny_words ?? '';
+  $<HTMLInputElement>('#gate_threshold').value = String(config.gate_threshold ?? 0.6);
   await loadMicrophones(config.microphone ?? '');
   setHotkey(loaded.hotkey);
   setStopKey(config.stop_key);
@@ -625,6 +626,7 @@ async function save(): Promise<void> {
       tts_engine: $<HTMLSelectElement>('#tts_engine').value,
       voice_allow_words: $<HTMLInputElement>('#voice_allow_words').value,
       voice_deny_words: $<HTMLInputElement>('#voice_deny_words').value,
+      gate_threshold: Number($<HTMLInputElement>('#gate_threshold').value),
     })) as { ready: boolean };
     await load();
     say(

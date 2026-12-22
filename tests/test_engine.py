@@ -114,6 +114,21 @@ def test_saving_settings_puts_the_key_in_the_keychain_not_the_config(no_keychain
     assert saved.mouse_speed == 0.15  # unreadable value keeps the old one
 
 
+def test_the_context_gate_threshold_is_saved_shown_and_checked():
+    shell = Shell()
+    shell.send(type="settings.save", id=1, provider="openai", gate_threshold=0.75)
+    assert shell.reply_to(1)["ok"] is True
+    assert shell.saved[-1].gate_threshold == 0.75
+    shell.send(type="settings.get", id=2)
+    result = shell.reply_to(2)
+    assert result["result"]["config"]["gate_threshold"] == 0.75
+    shell.send(type="settings.save", id=3, provider="openai", gate_threshold=2)
+    assert shell.reply_to(3)["ok"] is False
+    shell.send(type="settings.save", id=4, provider="openai", gate_threshold="loud")
+    assert shell.reply_to(4)["ok"] is False
+    assert shell.engine.cfg.gate_threshold == 0.75
+
+
 def test_new_shortcut_is_saved_and_reregistered():
     shell = Shell()
     registered = []

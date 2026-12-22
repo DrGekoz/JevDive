@@ -74,6 +74,7 @@ class Config:
     call_key: str = "<ctrl>+<shift>+<space>"  # starts and ends a call (an open session)
     voice_allow_words: str = ""  # extra words that approve a pending Allow prompt (comma-separated)
     voice_deny_words: str = ""  # extra words that refuse a pending Allow prompt (comma-separated)
+    gate_threshold: float = 0.6  # below this the context gate verdict is unclear ("Did you mean me?")
     stt_model: str = ""  # the speech-to-text model the jevdive-stt sidecar runs
     stt_models_dir: str = ""  # where the speech models live; empty means <data>/models/stt
     kev_model: str = ""  # the local decision model to run (kev-4b, kev-9b, kev-27b, kev-0.8b, cua-s1)

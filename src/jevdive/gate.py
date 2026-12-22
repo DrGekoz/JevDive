@@ -66,7 +66,7 @@ def build_request(text: str, context: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def decide(model, text: str, context: Mapping[str, Any]) -> dict[str, Any]:
+def decide(model, text: str, context: Mapping[str, Any], min_confidence: float = MIN_CONFIDENCE) -> dict[str, Any]:
     """command, side-conversation or unclear - with the text when the name forced it."""
     forced, rest = split_force(text)
     if forced:
@@ -80,6 +80,6 @@ def decide(model, text: str, context: Mapping[str, Any]) -> dict[str, Any]:
         return {"verdict": "unclear", "confidence": None, "error": result.reason or "model_error"}
     verdict = result.selected_id if result.selected_id in VERDICTS else "unclear"
     confidence = float(result.confidence or 0.0)
-    if confidence < MIN_CONFIDENCE:
+    if confidence < min_confidence:
         verdict = "unclear"
     return {"verdict": verdict, "confidence": confidence, "model": result.model}

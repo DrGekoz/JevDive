@@ -95,6 +95,7 @@ export interface Settings {
     theme: string;
     voice_allow_words: string;
     voice_deny_words: string;
+    gate_threshold: number;
     tts_engine: string;
   };
   hotkey: string;
