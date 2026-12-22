@@ -321,6 +321,26 @@ the Voice & STT tab, saved through `settings.save`). A match calls
 `confirm_answer` with the verdict, so the pointer and the Allow/Deny buttons keep
 working exactly as before; no match leaves the prompt open.
 
+## Call mode
+
+`call_key` (config, default `<ctrl>+<shift>+<space>`) toggles a call: the engine's
+`InputMonitor` holds a second pynput `HotKey` next to the summon shortcut and
+calls `on_call`, which runs `call.start` / `call.stop`.
+
+* `call_start` sets `call_active`, clears `call_history` / `call_goal`, un-mutes
+  and starts listening, and emits `{"type": "call", "on": true}`.
+* Each utterance goes through the same `_stt_event` path; the decision run is
+  seeded with `call_history` (`DecisionRunner.run(..., history=...)`), and when
+  the run ends its `result.history` becomes the call's history again, so the next
+  utterance continues the same goal and CUA history. Silence never ends the call.
+* `call_stop` ends it (also called from `Engine.stop`, so the keybind again,
+  Esc-Esc and the bar's mic button all end a call): the loop is stopped, the
+  history cleared and `{"type": "call", "on": false}` emitted.
+* Bar: a `call` event flips the mic button into "End the call" (clicking it sends
+  `call.stop`); the heard line shows the sidecar's live partials and the feed
+  shows the current action.
+* Engine commands: `call.start`, `call.stop`, `call.status`.
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;

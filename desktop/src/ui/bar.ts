@@ -30,6 +30,7 @@ const HINTS = { listening: 'Say “Jev” and what you want', muted: 'The microp
 
 let mode: BarMode = 'idle';
 let listening = false;
+let callActive = false;
 
 function setListening(on: boolean): void {
   listening = on;
@@ -128,6 +129,11 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
     answerText.toggleAttribute('hidden', !text);
     setMode('done');
   },
+  call: (event) => {
+    callActive = Boolean(event.on);
+    root.dataset.call = String(callActive);
+    for (const mic of mics) mic.setAttribute('aria-label', callActive ? 'End the call' : listening ? 'Turn the microphone off' : 'Turn the microphone on');
+  },
   stt: (event) => {
     const kind = String(event.event ?? '');
     if (kind === 'partial' || kind === 'final') heard.textContent = String(event.text ?? '');
@@ -167,7 +173,8 @@ document.addEventListener('click', (event) => {
   const action = (event.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
   if (action === 'settings') api.ui('settings:open');
   if (action === 'mic') {
-    if (listening) api.command('voice.stop', { cancel: true }); // mute
+    if (callActive) api.command('call.stop'); // the mic button ends a call
+    else if (listening) api.command('voice.stop', { cancel: true }); // mute
     else api.command('voice.start');
   }
   if (action === 'stop') api.command('task.stop');

@@ -39,6 +39,7 @@ export const ENGINE_REQUESTS = [
   'stt.start',
   'stt.stop',
   'stt.select',
+  'call.status',
 ] as const;
 export const ENGINE_COMMANDS = [
   'task.run',
@@ -51,6 +52,8 @@ export const ENGINE_COMMANDS = [
   'setup.install',
   'kev.select',
   'kev.stop',
+  'call.start',
+  'call.stop',
 ] as const;
 export const UI_ACTIONS = ['bar:show', 'bar:hide', 'settings:open', 'settings:close'] as const;
 export const BAR_MODES = ['idle', 'working', 'confirm', 'done'] as const;

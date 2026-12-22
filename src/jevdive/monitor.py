@@ -27,9 +27,13 @@ class InputMonitor:
         on_takeover: Callable[[float], None] = lambda seconds: None,
         mouse_interrupt: bool = True,
         stop_key: str = "esc",
+        call_key: str = "",
+        on_call: Callable[[], None] | None = None,
     ):
         self.hotkey = hotkey
         self.stop_key = stop_key
+        self.call_key = call_key
+        self.on_call = on_call
         self.executor = executor
         self.on_hotkey = on_hotkey
         self.on_stop = on_stop
@@ -39,6 +43,7 @@ class InputMonitor:
         self._baseline: tuple[int, int] | None = None
         self._last_stop = 0.0
         self._hotkey = None
+        self._call = None
         self._kb = None
         self._mouse = None
 
@@ -46,10 +51,19 @@ class InputMonitor:
         from pynput import keyboard, mouse
 
         self._hotkey = keyboard.HotKey(keyboard.HotKey.parse(self.hotkey), self.on_hotkey)
+        self._call = (
+            keyboard.HotKey(keyboard.HotKey.parse(self.call_key), self.on_call)
+            if self.call_key and self.on_call is not None
+            else None
+        )
 
         def on_release(key, injected=False):
-            if not injected:
-                self._hotkey.release(self._kb.canonical(key))
+            if injected:
+                return
+            canonical = self._kb.canonical(key)
+            self._hotkey.release(canonical)
+            if self._call is not None:
+                self._call.release(canonical)
 
         self._kb = keyboard.Listener(on_press=self._on_press, on_release=on_release)
         self._kb.daemon = True
@@ -109,7 +123,10 @@ class InputMonitor:
         elif self.mouse_interrupt and self._is_user(injected):
             self.on_takeover(RESUME_AFTER)
         if self._hotkey is not None and self._kb is not None:
-            self._hotkey.press(self._kb.canonical(key))
+            canonical = self._kb.canonical(key)
+            self._hotkey.press(canonical)
+            if self._call is not None:
+                self._call.press(canonical)
 
     def _on_move(self, x: int, y: int, injected=False) -> None:
         if not self._is_user(injected):

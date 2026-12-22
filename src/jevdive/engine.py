@@ -260,6 +260,9 @@ class Engine:
     decision_running: bool = False
     decision_stop: threading.Event = field(default_factory=threading.Event)
     downloads: dict = field(default_factory=dict)  # repo/filename -> decision_tab.Download
+    call_active: bool = False  # a call session is open: each utterance continues the same history
+    call_history: list = field(default_factory=list)  # the CUA history carried across a call
+    call_goal: str = ""  # the goal the call is on
     live_transcript: dict | None = None  # the newest speech text: {"text", "partial", "seq"}
     live_seq: int = 0
 
@@ -787,6 +790,36 @@ class Engine:
         """What the decision runner polls for live speech text."""
         return self.live_transcript
 
+    def call_start(self, _msg: dict) -> dict:
+        """Open a call: it stays open until the keybind, Esc-Esc or Stop ends it."""
+        if self.call_active:
+            return {"on": True}
+        self.call_active = True
+        self.call_history = []
+        self.call_goal = ""
+        self.muted = False
+        self.emit({"type": "call", "on": True})
+        if not self.recording:
+            self.listen()
+        return {"on": True}
+
+    def call_stop(self, _msg: dict) -> dict:
+        """End the call: the loop stops, the history is cleared, the bar goes back to idle."""
+        was = self.call_active
+        self.call_active = False
+        self.call_history = []
+        self.call_goal = ""
+        if self.decision_running:
+            self.decision_stop.set()
+            self._confirm_ok = False
+            self._confirm.set()
+        if was:
+            self.emit({"type": "call", "on": False})
+        return {"on": False}
+
+    def call_status(self, _msg: dict) -> dict:
+        return {"on": self.call_active, "goal": self.call_goal, "history": len(self.call_history)}
+
     def stt_stop(self, _msg: dict) -> dict:
         sidecar = getattr(self, "_stt", None)
         if sidecar is not None:
@@ -912,7 +945,10 @@ class Engine:
                     review=self.ask_text,
                     live=self.live_update,
                 )
-                result = runner.run(goal, pid, window)
+                result = runner.run(goal, pid, window, history=self.call_history if self.call_active else None)
+            if self.call_active:  # a call keeps the goal and the CUA history for the next utterance
+                self.call_history = list(result.history)
+                self.call_goal = goal
             self.emit({"type": "decision", "phase": "done", **result.to_wire()})
             answer = _decision_answer(result)
             self.emit({"type": "status", "text": answer})
@@ -957,6 +993,8 @@ class Engine:
         return self._confirm_text if self._confirm_text is not None else text
 
     def stop(self, msg: dict) -> None:
+        if self.call_active:
+            self.call_stop({})
         if self.decision_running:
             self.decision_stop.set()
             self._confirm_ok = False
@@ -1183,6 +1221,9 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "stt.start": Engine.stt_start,
     "stt.stop": Engine.stt_stop,
     "stt.select": Engine.stt_select,
+    "call.start": Engine.call_start,
+    "call.stop": Engine.call_stop,
+    "call.status": Engine.call_status,
     "decision.status": Engine.decision_status,
     "decision.chain.set": Engine.decision_chain_set,
     "decision.test": Engine.decision_test,
@@ -1410,8 +1451,15 @@ def serve() -> int:
         if engine.running and engine.agent is not None:
             engine.agent.hold(seconds)
 
+    def on_call() -> None:
+        if engine.call_active:
+            engine.call_stop({})
+        else:
+            engine.call_start({})
+
     monitor = InputMonitor(cfg.hotkey, executor, on_hotkey=on_hotkey, on_stop=lambda why: engine.stop({"why": why}),
-                           on_takeover=on_takeover, mouse_interrupt=cfg.mouse_interrupt, stop_key=cfg.stop_key)
+                           on_takeover=on_takeover, mouse_interrupt=cfg.mouse_interrupt, stop_key=cfg.stop_key,
+                           call_key=cfg.call_key, on_call=on_call)
 
     # Focus goes back to the user's app before the agent acts; the stop key and mouse watch it.
     original_work = engine._work
@@ -1428,6 +1476,7 @@ def serve() -> int:
 
     def on_saved(saved: Config) -> None:
         monitor.stop_key = saved.stop_key  # read on every key press, so no restart needed
+        monitor.call_key = saved.call_key
         if saved.hotkey != monitor.hotkey:
             monitor.stop()
             monitor.hotkey = saved.hotkey

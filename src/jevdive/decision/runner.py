@@ -333,8 +333,8 @@ class DecisionRunner:
 
     # -- the loop ----------------------------------------------------------------
 
-    def run(self, goal: str, pid: int, window_id: int) -> RunResult:
-        history: list[dict[str, str]] = []
+    def run(self, goal: str, pid: int, window_id: int, history: list[dict[str, str]] | None = None) -> RunResult:
+        history = list(history) if history else []  # a call seeds the history of the last utterance
         last_model = ""
         for step in range(1, self.max_steps + 1):
             if self.should_stop():
