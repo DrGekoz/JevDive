@@ -1,0 +1,44 @@
+{
+  "bar-ask": {
+    "width": 692,
+    "height": 66
+  },
+  "bar-running": {
+    "width": 496,
+    "height": 48
+  },
+  "bar-review": {
+    "width": 692,
+    "height": 254
+  },
+  "bar-done": {
+    "width": 692,
+    "height": 201
+  },
+  "bar-sorted": {
+    "width": 692,
+    "height": 201
+  },
+  "settings": {
+    "width": 760,
+    "height": 560,
+    "key": {
+      "x": 292,
+      "y": 240,
+      "w": 421,
+      "h": 42
+    },
+    "save": {
+      "x": 659,
+      "y": 506,
+      "w": 73,
+      "h": 40
+    },
+    "fetch": {
+      "x": 598,
+      "y": 348,
+      "w": 115,
+      "h": 38
+    }
+  }
+}

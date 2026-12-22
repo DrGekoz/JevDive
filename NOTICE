@@ -1,0 +1,23 @@
+JevDive
+Copyright (c) 2026 Joseph Williams (DrGekoz) and JevDive contributors
+
+JevDive is built on top of, and would not exist without, these open-source projects:
+
+  Handy              https://github.com/cjpais/handy               MIT License
+                     Speech-to-text engine (forked as jevdive-stt).
+  cua-driver / cua   https://github.com/trycua/cua                 MIT License
+                     Computer-use driver, MCP tool surface, cursor emulation, jev-use decision loop example.
+  Kev                https://github.com/jaredpalmer/kev            MIT License
+                     System One decision models (kev-0.5b/0.6b/0.8b/4b/8b/9b/27b) and the kev.serve API.
+  llama.cpp          https://github.com/ggml-org/llama.cpp         MIT License
+                     llama-server, hosts local Kev GGUFs over /v1/systemone.
+  Magnitude          https://github.com/magnitudedev/magnitude     Apache License 2.0
+                     Local LLM inference engine, hardware-based model recommendations and drafters.
+  Hugging Face       https://github.com/huggingface/huggingface_hub  Apache License 2.0
+                     Model search, download and cache (with hf_transfer).
+  HuggingFaceModelDownloader  https://github.com/bodaay/HuggingFaceModelDownloader  Apache License 2.0
+                     Reference design for parallel/resumable GGUF downloads.
+  Kokoro TTS         https://github.com/thewh1teagle/kokoro-onnx   Apache License 2.0
+                     Local speech output (ONNX runtime, streaming).
+  Kev-4B Artemis GGUF  https://huggingface.co/turintech/Kev-4B-Artemis-GGUF
+                     Community GGUF quantisation of Kev-4B used as the default local decision model.

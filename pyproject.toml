@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jevdive"
+version = "0.1.0"
+description = "Open-source desktop agent: tell it what to do by text or voice, watch it see your screen, click, type and annotate."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["computer-use", "agent", "desktop", "automation", "llm"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Topic :: Desktop Environment",
+]
+dependencies = [
+  "openai>=1.40",
+  "mss>=9.0",
+  "Pillow>=10.0",
+  "pyautogui>=0.9.54",
+  "pyperclip>=1.8",
+  "pynput>=1.7.6",
+  "keyring>=24",
+  "comtypes>=1.4; sys_platform == 'win32'",  # UI Automation: the controls on screen
+]
+
+[project.optional-dependencies]
+voice = ["sounddevice>=0.4.6", "numpy>=1.24", "faster-whisper>=1.0", "onnx-asr==0.13.0"]
+speak = ["pocket-tts>=4", "sounddevice>=0.4.6", "numpy>=1.24"]  # says captions out loud; brings PyTorch
+dev = ["pytest>=8", "numpy>=1.24"]  # the voice tests build audio with numpy
+
+[project.scripts]
+jevdive = "jevdive.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jevdive"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

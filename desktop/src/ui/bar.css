@@ -1,0 +1,349 @@
+html,
+body.bar-page {
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.bar {
+  padding: 14px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card), var(--edge-light);
+  border: 1px solid oklch(88% 0.012 230 / 0.8);
+  overflow: hidden;
+  animation: rise var(--dur-short) var(--ease-out);
+}
+
+.ask {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 64px;
+  padding: 0 14px 0 18px;
+}
+
+.ask__logo {
+  border-radius: 8px;
+  flex: none;
+}
+
+/* what JevDive heard; before anything is said, a hint */
+.heard {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-display);
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+
+.heard:empty::before {
+  content: attr(data-hint);
+  color: var(--muted);
+}
+
+.bar[data-listening='true'] .heard:empty::before {
+  color: var(--accent);
+}
+
+.mic {
+  --level: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.mic:hover {
+  background: oklch(90% 0.045 225);
+}
+
+.mic:active {
+  transform: scale(0.94);
+}
+
+.mic::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  transform: scale(calc(1 + var(--level) * 6));
+  transition:
+    transform 80ms linear,
+    opacity var(--dur-short) var(--ease-out);
+}
+
+.bar[data-listening='true'] .mic {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.bar[data-listening='true'] .mic::before {
+  opacity: 0.45;
+}
+
+
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.icon-btn:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.icon-btn:active {
+  transform: scale(0.94);
+}
+
+.context {
+  margin: -6px 18px 10px 58px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feed {
+  list-style: none;
+  margin: 0;
+  padding: 0 18px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.feed:not(:empty) {
+  border-top: 1px solid var(--rule);
+  padding: 12px 18px;
+}
+
+.feed li {
+  padding: 3px 0 3px 22px;
+  position: relative;
+  line-height: 1.45;
+}
+
+.feed li::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 11px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rule);
+}
+
+.feed li[data-kind='tool']::before {
+  background: var(--accent);
+}
+
+.feed li[data-kind='say'] {
+  color: var(--ink);
+}
+
+.feed li[data-kind='error'] {
+  color: var(--error);
+}
+
+.feed li[data-kind='error']::before {
+  background: var(--error);
+}
+
+.confirm {
+  margin: 0 12px 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-inner);
+  background: var(--warn-soft);
+}
+
+.confirm__text {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.confirm__text::before {
+  content: 'Allow this? ';
+  font-weight: 600;
+}
+
+.confirm__hint {
+  margin: -6px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.answer {
+  border-top: 1px solid var(--rule);
+  padding: 14px 18px 12px;
+}
+
+.answer__text {
+  margin: 0 0 8px;
+  font-size: 16px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  user-select: text;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.link-btn {
+  border: 0;
+  padding: 4px 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* the working pill: dark so it reads on any screen; type, talk or stop from it */
+.pill {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 6px 0 12px;
+  border-radius: var(--radius-pill);
+  background: oklch(21% 0.04 250 / 0.94);
+  color: var(--accent-ink);
+  box-shadow: 0 12px 28px -10px oklch(15% 0.04 250 / 0.55);
+  font-size: 14px;
+  animation: rise var(--dur-short) var(--ease-out);
+}
+
+.pill__orb {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, oklch(80% 0.1 220), oklch(62% 0.15 240), oklch(92% 0.05 200), oklch(80% 0.1 220));
+  animation: spin 1.6s linear infinite;
+}
+
+.pill__status {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mic--small {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  background: oklch(30% 0.04 250);
+  color: var(--accent-ink);
+}
+
+.mic--small:hover {
+  background: oklch(36% 0.05 250);
+}
+
+.pill__stop {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: oklch(96% 0.01 240);
+  color: oklch(25% 0.04 250);
+  font: inherit;
+  font-weight: 600;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.pill__stop:hover {
+  background: oklch(100% 0 0);
+}
+
+.pill__stop:active {
+  transform: scale(0.96);
+}
+
+.pill button:focus-visible {
+  outline: 2px solid oklch(80% 0.1 220);
+  outline-offset: 2px;
+}
+
+.bar[data-mode='working'] {
+  padding: 12px;
+}
+
+.bar[data-mode='working'] .card {
+  display: none;
+}
+
+.bar[data-mode='working'] .pill {
+  display: flex;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}

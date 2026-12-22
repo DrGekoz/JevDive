@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:" />
+    <title>JevDive</title>
+  </head>
+  <body class="bar-page">
+    <main class="bar" data-mode="idle">
+      <section class="card" aria-label="JevDive">
+        <div class="ask">
+          <img class="ask__logo" alt="" width="28" height="28" />
+          <p class="heard" aria-live="polite" data-hint="The microphone is off"></p>
+          <button type="button" class="mic" data-action="mic" aria-label="Turn the microphone on" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14.5a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5a3.5 3.5 0 0 0 3.5 3.5Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.9V19H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.1a6 6 0 0 0 5-5.9Z"/></svg>
+          </button>
+          <button type="button" class="icon-btn" data-action="settings" aria-label="Settings">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1l-.4-2.6h-4l-.4 2.6c-.6.3-1.2.6-1.7 1l-2.5-1-2 3.5L4.6 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.1-1.6Z"/></svg>
+          </button>
+        </div>
+        <p class="context" hidden></p>
+        <ol class="feed" aria-live="polite"></ol>
+        <div class="confirm" hidden>
+          <p class="confirm__text"></p>
+          <p class="confirm__hint">Say “yes” or “no”</p>
+          <div class="confirm__actions">
+            <button type="button" class="btn" data-action="deny">Deny</button>
+            <button type="button" class="btn btn--primary" data-action="allow">Allow</button>
+          </div>
+        </div>
+        <div class="answer" hidden>
+          <p class="answer__text"></p>
+          <button type="button" class="link-btn" data-action="new-chat">Start a new chat</button>
+        </div>
+      </section>
+      <section class="pill" aria-label="JevDive is working">
+        <span class="pill__orb" aria-hidden="true"></span>
+        <span class="pill__status" aria-live="polite">Looking at the screen</span>
+        <button type="button" class="mic mic--small" data-action="mic" aria-label="Turn the microphone on" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 14.5a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5a3.5 3.5 0 0 0 3.5 3.5Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.9V19H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.1a6 6 0 0 0 5-5.9Z"/></svg>
+        </button>
+        <button type="button" class="pill__stop" data-action="stop" title="Stop (Esc twice)">
+          <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/></svg>
+          Stop
+        </button>
+      </section>
+    </main>
+    <script type="module" src="/src/ui/bar.ts"></script>
+  </body>
+</html>

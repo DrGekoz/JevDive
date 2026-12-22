@@ -1,0 +1,90 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" width="112" alt="JevDive logo">
+</p>
+
+<h1 align="center">JevDive</h1>
+
+<p align="center">
+  <b>Tell your computer what to do. Watch it happen.</b><br>
+  A desktop agent driven by a <i>System One decision model</i> through CUA Driver: it sees your screen, clicks, types and draws on top of your apps.<br>
+  Windows · Jev, Kev, Drex, Cua-S1 decision models · voice call mode
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2346c9"></a>
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-2346c9">
+  <img alt="status v0.1.0 in progress" src="https://img.shields.io/badge/status-v0.1.0%20in%20progress-ff3b6b">
+</p>
+
+---
+
+**Built on top of** [Handy](https://github.com/cjpais/handy) (MIT) · [cua / cua-driver](https://github.com/trycua/cua) (MIT) · [Kev](https://github.com/jaredpalmer/kev) (MIT) · [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) · [Magnitude](https://github.com/magnitudedev/magnitude) (Apache 2.0) · [Hugging Face hub](https://github.com/huggingface/huggingface_hub) (Apache 2.0) · [HuggingFaceModelDownloader](https://github.com/bodaay/HuggingFaceModelDownloader) (Apache 2.0) · [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) (Apache 2.0) · [Kev-4B Artemis GGUF](https://huggingface.co/turintech/Kev-4B-Artemis-GGUF). Full attributions in [NOTICE](NOTICE).
+
+## What JevDive is
+
+The desktop shell (Electron UI, overlays, hotkeys, safety gate, Python engine) runs on a decision model: instead of a vision LLM guessing clicks, a **System One decision model** answers a closed-choice question each step, and **cua-driver** performs the action and shows its cursor on screen.
+
+Three models, three jobs:
+
+| Role | Who does it | What it does |
+| --- | --- | --- |
+| Decision model | Jev (TypeSafe), OpenJev-compatible, nace.ai Drex, local Kev (0.5B-27B), Cua-S1-4B | Picks the next action from a closed candidate table. Drives the computer. |
+| LLM | Any OpenAI-compatible provider, or local models through Magnitude | Only composes text to type ("write a good prompt about X"). Never clicks. |
+| STT | Handy's models (Whisper, Parakeet, streaming models) | Turns speech into text. Streaming models feed partials to the decision model immediately. |
+
+Both the decision model and the LLM have **ordered fallback chains** (default: Jev -> local Kev-4B -> Kev-0.8B): a quota, timeout or transport error moves to the next provider mid-task and the task carries on.
+
+## Roadmap
+
+| Version | Ships |
+| --- | --- |
+| **v0.1.0** (in progress) | Rebrand, Decision Model tab, cua-driver decision loop, local Kev servers, fallback chain, Decision Model downloader |
+| v0.2.0 | LLM tab + text composer, Magnitude local LLM integration (hardware recommendations, drafters, tok/s ranking) |
+| v0.3.0 | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
+| v0.4.0 | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
+
+The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs/ultrapowers/specs/2026-12-22-jevdive-design.md).
+
+## What works today
+
+- Clicks, double-clicks, drags, scrolls, types and presses shortcuts in whatever app is in front
+- Reads the controls of the app in front through Windows UI Automation (password fields excluded)
+- Draws on a transparent overlay: circles, boxes, arrows, labels, captions
+- Picks up the active window and selected text when summoned
+- Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**
+- Stop any time: the shortcut again, Esc twice, or **Stop**
+- Keys in Windows Credential Manager, never in `config.json`
+
+## Quick start (from source)
+
+Python 3.10+ and Node 22.
+
+```bash
+git clone https://github.com/DrGekoz/JevDive.git
+cd JevDive
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -e ".[dev]"
+
+jevdive init --provider openai        # provider setup (LLM tab lands in v0.2)
+jevdive doctor --ping                 # checks screen capture, input, key, model
+```
+
+Desktop shell:
+
+```bash
+cd desktop
+npm install
+npm start
+```
+
+The engine lives in `.venv`; set `JEVDIVE_PYTHON` to use another interpreter.
+`JEVDIVE_*` environment variables override the config file, which lives in `~/.jevdive/config.json`.
+
+## How it fits together
+
+`desktop/` is the Electron shell (bar, overlay, settings, tray) and speaks JSON lines to `jevdive engine` over stdin/stdout. The engine holds the decision loop, provider chain, local model servers and (from v0.3) the STT sidecar. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE) and upstream credits in [NOTICE](NOTICE).

@@ -1,0 +1,39 @@
+name: Bug report
+description: Something didn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you ask JevDive to do, what did it do, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 23H2 / Ubuntu 24.04 X11 / macOS 15
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Provider and model
+      placeholder: openai / gpt-4.1
+  - type: input
+    id: version
+    attributes:
+      label: JevDive version
+      placeholder: 0.1.0 (from `jevdive --version` or the installer)
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `jevdive doctor`
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log excerpt
+      description: From ~/.jevdive/logs/jevdive.log. What you said is left out; set JEVDIVE_LOG_WORDS=1 and try again if it matters. Remove anything private.
+      render: text

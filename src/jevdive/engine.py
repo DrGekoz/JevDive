@@ -1,0 +1,831 @@
+"""JevDive's engine: the agent, screen, input and settings, driven over stdin/stdout.
+
+The desktop shell (Electron) starts `jevdive engine` and talks to it in JSON lines.
+
+Shell -> engine, one object per line: {"type": "<command>", "id"?: n, ...fields}
+A command with an "id" gets {"type": "reply", "id": n, "ok": true, "result": ...}
+or {"type": "reply", "id": n, "ok": false, "error": "..."}.
+
+Engine -> shell events: ready, summon, toggle, status, tool, say, error, overlay,
+working, confirm, finished, recording, transcript. Overlay coordinates are physical
+screen pixels of the primary display.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sys
+import threading
+import time
+from concurrent.futures import Future
+from dataclasses import dataclass, field
+from urllib.parse import urlparse
+from typing import Any, Callable
+
+from jevdive import __version__, secrets
+from jevdive.bridges import BACKENDS
+from jevdive.config import FREE_TIER_HINT, PRESETS, Config, load_config, save_config
+from jevdive.logs import private
+from jevdive.speech import VOICES, closing_caption
+
+log = logging.getLogger("jevdive.engine")
+
+Emit = Callable[[dict], None]
+CONFIRM_TIMEOUT = 120
+LOCAL_PROVIDERS = ("ollama", "lmstudio")
+
+KEY_HELP = {
+    "openai": "platform.openai.com/api-keys",
+    "anthropic": "console.anthropic.com/settings/keys",
+    "gemini": "aistudio.google.com/apikey  (free tier)",
+    "openrouter": "openrouter.ai/keys",
+    "xai": "console.x.ai",
+    "groq": "console.groq.com/keys",
+    "mistral": "console.mistral.ai/api-keys",
+    "together": "api.together.ai/settings/api-keys",
+    "fireworks": "fireworks.ai/api-keys",
+    "deepinfra": "deepinfra.com/dashboard?tab=api-keys",
+    "github": "github.com/settings/personal-access-tokens",
+    "nvidia": "build.nvidia.com  (free credits)",
+    "ollama": "No key: run `ollama serve`",
+    "lmstudio": "No key: start the local server in LM Studio",
+}
+LABELS = {
+    "openai": "OpenAI", "anthropic": "Anthropic (Claude)", "gemini": "Google Gemini", "xai": "xAI Grok",
+    "groq": "Groq", "mistral": "Mistral", "together": "Together AI", "openrouter": "OpenRouter",
+    "fireworks": "Fireworks AI", "deepinfra": "DeepInfra", "github": "GitHub Models",
+    "nvidia": "NVIDIA (NIM)",
+    "ollama": "Ollama (on this PC)", "lmstudio": "LM Studio (on this PC)",
+}
+def _base_url(value) -> str | None:
+    """A provider endpoint: http(s) only, since the key is sent there."""
+    url = str(value or "").strip()
+    if not url:
+        return None
+    if urlparse(url).scheme not in ("http", "https") or not urlparse(url).netloc:
+        raise ValueError("Base URL must start with http:// or https://")
+    return url
+
+
+MODIFIERS = {"<ctrl>", "<alt>", "<shift>", "<cmd>"}
+
+
+def _hotkey(value) -> str:
+    """A global shortcut in pynput form, such as <ctrl>+<alt>+o, with a modifier and a key."""
+    from pynput import keyboard
+
+    hotkey = str(value or "").strip().lower()
+    parts = hotkey.split("+")
+    if not (MODIFIERS & set(parts)) or not (set(parts) - MODIFIERS):
+        raise ValueError("The shortcut needs a modifier (Ctrl, Alt, Shift or Win) and one other key")
+    try:
+        keyboard.HotKey.parse(hotkey)
+    except ValueError:
+        raise ValueError(f"Not a key combination: {value}") from None
+    return hotkey
+
+
+def _speed(value, default: float) -> float:
+    try:
+        return min(max(float(value), 0.0), 2.0)
+    except (TypeError, ValueError):
+        return default
+
+
+MAX_INSTRUCTIONS = 4000
+PROVIDER_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")  # also a keychain account name and a Settings label
+MIC_STALL_SECONDS = 3.0  # an open microphone sends sound 20 times a second; this long without any, it is gone
+AWAKE_SECONDS = 10  # after "Jev" alone, or the shortcut, the next sentence needs no wake word
+WAKE = re.compile(r"^\s*(?:(?:hey|hi|ok|okay)[\s,]+)?(?:jev\s*dive|jev)\b[\s,.!?:;-]*(.*)$", re.I | re.S)
+YES = re.compile(r"^\s*(?:yes|yeah|yep|yup|allow|do it|go ahead|sure|okay|ok|confirm|approve)\b", re.I)
+NO = re.compile(r"^\s*(?:no|nope|deny|don't|do not|stop|cancel|wait)\b", re.I)
+# Closing JevDive itself names it, so "quit" or "close the tab" never closes the app.
+QUIT = re.compile(r"^\s*(?:(?:hey|hi|ok|okay)[\s,]+)?(?:"
+                  r"(?:jev\s*dive|jev)[\s,]+(?:please\s+)?(?:quit|exit|shut\s+down|close\s+yourself|turn\s+off)"
+                  r"|(?:please\s+)?(?:quit|exit|close|shut\s+down|turn\s+off)\s+(?:jev\s*dive|jev)"
+                  r")[\s.!]*$", re.I)
+
+
+def _voice(value, current: str) -> str:
+    if value not in (*VOICES, current):  # current: one set by hand in the config file
+        raise ValueError(f"unknown voice {value!r}")
+    return value
+
+
+def _instructions(value) -> str:
+    text = str(value or "").strip()
+    if len(text) > MAX_INSTRUCTIONS:
+        raise ValueError(f"custom instructions are limited to {MAX_INSTRUCTIONS} characters")
+    return text
+
+
+SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
+            "instructions", "microphone", "speak_captions", "speaker_voice")
+
+
+def providers(cfg: Config | None = None) -> list[dict]:
+    """Every provider the settings screen offers, plans first.
+
+    A provider the user configured themselves (any name, its own endpoint and
+    model) is listed too, so Settings can select it. Settings also offers an
+    empty "custom" row to type a new one into.
+    """
+    out = []
+    for b in BACKENDS.values():
+        out.append({"id": b.name, "label": b.label, "kind": "plan", "default_model": b.default_model or "",
+                    "installed": b.path() is not None, "sign_in": b.sign_in, "has_key": False, "help": "",
+                    "hint": "", "custom": False})
+    for pid, (base, model, _) in sorted(PRESETS.items(), key=lambda kv: LABELS.get(kv[0], kv[0])):
+        kind = "local" if pid in LOCAL_PROVIDERS else "api"
+        out.append({"id": pid, "label": LABELS.get(pid, pid), "kind": kind, "default_model": model or "",
+                    "base_url": base, "installed": True, "sign_in": "", "help": KEY_HELP.get(pid, ""),
+                    "hint": FREE_TIER_HINT.get(pid, ""), "custom": False,
+                    "has_key": bool(secrets.get_key(pid))})
+    if cfg is not None and cfg.provider not in BACKENDS and cfg.provider not in PRESETS:
+        out.append({"id": cfg.provider, "label": cfg.provider, "kind": "api", "default_model": cfg.model or "",
+                    "base_url": cfg.base_url or "", "installed": True, "sign_in": "", "help": "",
+                    "hint": "", "custom": True, "has_key": bool(secrets.get_key(cfg.provider))})
+    return out
+
+
+def custom_provider_saved(cfg: Config) -> bool:
+    """True when the chosen provider is not on the list of built-in ones."""
+    return cfg.provider not in BACKENDS and cfg.provider not in PRESETS
+
+
+def is_ready(cfg: Config) -> bool:
+    """True when the chosen provider can answer: a signed-in CLI, a local server, or a key."""
+    if cfg.provider in BACKENDS:
+        return BACKENDS[cfg.provider].path() is not None
+    try:
+        _, _, key = cfg.resolve()
+    except ValueError:
+        return False
+    return key != "not-needed" or cfg.provider in LOCAL_PROVIDERS or bool(cfg.base_url)
+
+
+@dataclass
+class Engine:
+    cfg: Config
+    emit: Emit
+    make_agent: Callable[["Engine"], Any]  # builds an Agent wired to this engine
+    save: Callable[[Config], Any] = save_config
+    on_saved: Callable[[Config], Any] = lambda cfg: None  # e.g. re-register the hotkey
+    quick: Callable[[str], str | None] = lambda text: None  # answers simple commands without the model
+    recorder: Any = None  # voice.Recorder, or None when there is no microphone support
+    speaker: Any = None  # speech.Speaker, or None when the speak extra is not installed
+    captions: list[str] = field(default_factory=list)  # spoken so far in this task
+    transcribe: Callable[[bytes], str] | None = None
+    recording: bool = False
+    awake_until: float = 0.0  # until then a sentence needs no wake word
+    asking: bool = False  # a review is waiting for Allow or Deny
+    muted: bool = False  # the user turned the microphone off: keep it off
+    mic_error: str | None = None  # why the microphone last failed to open, reported once
+    early: tuple[int, Future] | None = None  # a transcript started at the speaker's last pause, and its version
+    agent: Any = None
+    running: bool = False
+    context: dict = field(default_factory=dict)
+    _listen_lock: threading.Lock = field(default_factory=threading.Lock)  # listen/stop never overlap
+    _confirm: threading.Event = field(default_factory=threading.Event)
+    _confirm_ok: bool = False
+
+    # -- protocol --------------------------------------------------------------
+
+    def handle_line(self, line: str) -> None:
+        try:
+            msg = json.loads(line)
+            if not isinstance(msg, dict) or not isinstance(msg.get("type"), str):
+                raise ValueError("expected an object with a string 'type'")
+        except (json.JSONDecodeError, ValueError) as e:
+            self.emit({"type": "error", "text": f"Bad message: {e}"})
+            return
+        handler = COMMANDS.get(msg["type"])
+        msg_id = msg.get("id")
+        try:
+            if handler is None:
+                raise ValueError(f"unknown command {msg['type']!r}")
+            result = handler(self, msg)
+            if msg_id is not None:
+                self.emit({"type": "reply", "id": msg_id, "ok": True, "result": result})
+        except Exception as e:  # the shell shows it; the engine keeps running
+            log.exception("command %s failed", msg.get("type"))
+            if msg_id is not None:
+                self.emit({"type": "reply", "id": msg_id, "ok": False, "error": str(e)})
+            else:
+                self.emit({"type": "error", "text": str(e)})
+
+    def on_agent_event(self, kind: str, text: str) -> None:
+        kinds = {"assistant": "say", "answer": None}
+        kind = kinds.get(kind, kind)
+        if kind:
+            self.emit({"type": kind, "text": text})
+        if kind == "say":
+            self.speak(text)
+
+    # -- commands ----------------------------------------------------------------
+
+    def hello(self, _msg: dict) -> dict:
+        return {"version": __version__, "ready": is_ready(self.cfg), "voice": self.recorder is not None,
+                "listening": self.recording}
+
+    def get_settings(self, _msg: dict) -> dict:
+        return {"config": {k: getattr(self.cfg, k) for k in SETTABLE}, "hotkey": self.cfg.hotkey,
+                "providers": providers(self.cfg), "can_speak": self.speaker is not None, "voices": list(VOICES),
+                "ready": is_ready(self.cfg)}
+
+    def save_settings(self, msg: dict) -> dict:
+        provider = msg.get("provider")
+        if not isinstance(provider, str) or not PROVIDER_NAME.fullmatch(provider):
+            raise ValueError(f"provider must be a short lowercase name, got {provider!r}")
+        if provider == "stt":
+            raise ValueError('"stt" is reserved for speech-to-text credentials')
+        cfg = self.cfg
+        old_microphone = cfg.microphone
+        changes = {  # every field is checked before any of them changes
+            "provider": provider,
+            "hotkey": _hotkey(msg["hotkey"]) if msg.get("hotkey") else cfg.hotkey,
+            "model": (msg.get("model") or "").strip() or None,
+            "base_url": _base_url(msg.get("base_url")),
+            "mouse_speed": _speed(msg.get("mouse_speed", cfg.mouse_speed), cfg.mouse_speed),
+            "confirm_all_actions": bool(msg.get("confirm_all_actions", cfg.confirm_all_actions)),
+            "grab_selection": bool(msg.get("grab_selection", cfg.grab_selection)),
+            "wake_word": bool(msg.get("wake_word", cfg.wake_word)),
+            "instructions": _instructions(msg.get("instructions", cfg.instructions)),
+            "microphone": str(msg.get("microphone", cfg.microphone) or "").strip(),
+            "speak_captions": bool(msg.get("speak_captions", cfg.speak_captions)),
+            "speaker_voice": _voice(msg.get("speaker_voice", cfg.speaker_voice), cfg.speaker_voice),
+        }
+        key = (msg.get("api_key") or "").strip()
+        if key and provider not in BACKENDS and not secrets.set_key(provider, key):
+            raise RuntimeError(f"Could not save the key for {provider!r} to your credential store")
+        for name, value in changes.items():
+            setattr(cfg, name, value)
+        if self.speaker is not None:
+            self.speaker.voice = cfg.speaker_voice
+            if not cfg.speak_captions:
+                self.hush()
+        self.save(self.cfg)
+        self.on_saved(self.cfg)
+        if cfg.microphone != old_microphone and self.recording and not self.muted:
+            self._end_listening()  # reopen on the newly chosen microphone, no restart needed
+            if self.recorder is not None:
+                self.recorder.refresh()
+            self.listen()
+        old, self.agent = self.agent, None  # rebuilt with the new provider
+        if not self.running:  # a running task keeps its client until it finishes
+            if old is not None:
+                getattr(old.client, "close", lambda: None)()
+            self.prewarm()
+        return {"ready": is_ready(self.cfg)}
+
+    def prewarm(self) -> None:
+        """Build the agent now and let a slow client (a CLI server) start before the first task."""
+        if self.agent is None and is_ready(self.cfg):
+            self.agent = self.make_agent(self)
+        warm = getattr(getattr(self.agent, "client", None), "warm", None)
+        if warm is not None:
+            agent = self.agent
+            ahead = lambda: warm(agent.model, agent.messages, agent.toolbox.schemas())  # noqa: E731
+            threading.Thread(target=_quietly, args=(ahead,), daemon=True).start()
+
+    def list_models(self, msg: dict) -> list[str]:
+        from jevdive.llm import list_models
+
+        provider = msg.get("provider")
+        if provider in BACKENDS:
+            return []
+        explicit = _base_url(msg.get("base_url"))
+        active = provider == self.cfg.provider
+        if explicit:
+            base = explicit
+        elif active and self.cfg.base_url:  # the active provider's own endpoint, never another provider's
+            base = self.cfg.base_url
+        else:
+            base = PRESETS[provider][0] if provider in PRESETS else ""
+        if not base:
+            return []
+        # JEVDIVE_API_KEY belongs to the active provider: it never goes to an endpoint typed into the request.
+        env = os.environ.get("JEVDIVE_API_KEY") if active and not explicit else None
+        if explicit:
+            key = (msg.get("api_key") or "").strip()  # only a key typed for this endpoint, never a saved one
+        else:
+            key = (msg.get("api_key") or "").strip() or env or secrets.get_key(provider) or ""
+        return list_models(base, key)
+
+    def list_microphones(self, _msg: dict) -> list[str]:
+        """Input device names for the settings picker; empty when voice support is missing."""
+        try:
+            if self.recorder is not None and hasattr(self.recorder, "microphones"):
+                return list(self.recorder.microphones())
+            from jevdive.voice import input_devices
+
+            return input_devices()
+        except Exception:
+            log.warning("could not list microphones", exc_info=True)
+            return []
+
+    def run_task(self, msg: dict) -> None:
+        text = str(msg.get("text", "")).strip()
+        if not text:
+            return
+        self.hush()
+        if self.running:  # said or typed mid-task: it steers the task under way
+            self.agent.steer(text)
+            self.emit({"type": "status", "text": "Got it"})
+            return
+        answer = self.quick(text)
+        if answer is not None:
+            self.emit({"type": "finished", "answer": answer})
+            return
+        if not is_ready(self.cfg):
+            self.emit({"type": "status", "text": "Choose a model in Settings first"})
+            self.emit({"type": "finished", "answer": ""})
+            return
+        if self.agent is None:
+            self.agent = self.make_agent(self)
+        self.running = True
+        self.emit({"type": "working", "on": True})
+        context = {k: v for k, v in self.context.items() if k in ("window", "selection")}
+        self.context.pop("selection", None)  # only send the selection once
+        threading.Thread(target=self._work, args=(text, context), daemon=True).start()
+
+    def _work(self, text: str, context: dict) -> None:
+        started, failed, agent = time.monotonic(), False, self.agent
+        self.captions = []
+        log.info("task: %s", private(text))
+        try:
+            answer = self.agent.run(text, context)
+        except Exception as e:
+            log.exception("task failed")
+            answer, failed = f"Something went wrong: {e}", True
+        log.info("answer after %.1f s: %s", time.monotonic() - started, private(answer))
+        self.running = False
+        self.emit({"type": "working", "on": False})
+        self.emit({"type": "finished", "answer": answer})
+        if self.speaks and not failed and not self.running and not agent.stop_event.is_set():
+            last = closing_caption(answer, self.captions)
+            if last:
+                self.emit({"type": "overlay", "op": "say", "args": {"text": last}})
+                self.speak(last)
+
+    @property
+    def speaks(self) -> bool:
+        return self.speaker is not None and self.cfg.speak_captions
+
+    def speak(self, caption: str) -> None:
+        stopped = self.agent is not None and self.agent.stop_event.is_set()
+        if self.speaks and not stopped:
+            self.captions.append(caption)
+            self.speaker.say(caption)
+
+    def preview_voice(self, msg: dict) -> None:
+        """The user picks a voice in Settings: let them hear it, saved or not."""
+        voice = _voice(msg.get("voice"), self.cfg.speaker_voice)
+        if self.speaker is not None:
+            self.speaker.preview(voice, lambda state: self.emit({"type": "preview", "voice": voice, "state": state}))
+
+    def hush(self, _msg: dict | None = None) -> None:
+        if self.speaker is not None:
+            self.speaker.hush()
+
+    def stop(self, msg: dict) -> None:
+        if not self.running or self.agent is None:
+            return
+        self.agent.stop()  # first, so speak() refuses a caption that arrives before the hush
+        self.hush()
+        self._confirm_ok = False
+        self._confirm.set()
+        self.emit({"type": "status", "text": msg.get("why") or "Stopped"})
+
+    def confirm_answer(self, msg: dict) -> None:
+        self._confirm_ok = bool(msg.get("ok"))
+        self._confirm.set()
+
+    def voice_start(self, _msg: dict) -> None:
+        """The mic button or the shortcut: listen, and take the next sentence as meant for JevDive."""
+        self.hush()
+        self.wake()
+        self.listen()
+
+    def wake(self) -> None:
+        self.awake_until = time.monotonic() + AWAKE_SECONDS
+
+    def listen(self) -> None:
+        """Open the microphone for good: every sentence is heard until the user mutes it."""
+        with self._listen_lock:  # the watchdog and a settings save can both ask at once
+            self._listen()
+
+    def _listen(self) -> None:
+        self.muted = False
+        if self.recording:
+            return
+        if self.recorder is None or self.transcribe is None:
+            self.emit({"type": "status", "text": 'Voice needs: pip install "jevdive[voice]"'})
+            return
+        self.early = None  # nothing heard before this start belongs to its first sentence
+        self.recording = True
+        self.emit({"type": "recording", "on": True})
+        if hasattr(self.recorder, "microphone"):
+            self.recorder.microphone = self.cfg.microphone
+        try:
+            self.recorder.start(on_level=lambda level: self.emit({"type": "level", "value": round(level, 3)}),
+                                on_done=self._sentence_done, continuous=True, on_pause=self._paused)
+        except Exception as e:  # no microphone, or it is in use: check_microphone tries again
+            self.recording = False
+            self.emit({"type": "recording", "on": False})
+            if str(e) != self.mic_error:
+                self.emit({"type": "error", "text": f"Could not open the microphone: {e}"})
+            self.mic_error = str(e)
+            return
+        self.mic_error = None
+
+    def check_microphone(self, now: float) -> None:
+        """Keep always-on listening alive: reopen the microphone after it was unplugged, the PC slept, or it failed to open."""
+        if self.muted or self.recorder is None or self.transcribe is None:
+            return
+        if self.recording:
+            if now - self.recorder.heard_at < MIC_STALL_SECONDS:
+                return
+            log.warning("no sound from the microphone for %.0f s; opening it again", now - self.recorder.heard_at)
+            self._end_listening()
+        self.recorder.refresh()  # find microphones plugged in since
+        self.listen()
+
+    def voice_stop(self, msg: dict) -> None:
+        """Stop listening; transcribe and run the last words, unless the user cancelled."""
+        with self._listen_lock:
+            self._voice_stop(msg)
+
+    def _voice_stop(self, msg: dict) -> None:
+        self.hush()
+        self.muted = True
+        self.early = None
+        if not self.recording:
+            return
+        self.recording = False
+        wav = self.recorder.stop()
+        self.emit({"type": "recording", "on": False})
+        if msg.get("cancel"):
+            return
+        self.wake()  # the last words before the mic button are meant for JevDive
+        threading.Thread(target=self._hear, args=(wav,), daemon=True).start()
+
+    def _paused(self, wav: bytes, version: int) -> None:
+        """The speaker paused: transcribe now, so the text is ready if that was the end of the sentence."""
+        early: Future = Future()
+        self.early = (version, early)
+        try:
+            early.set_result(self.transcribe(wav))
+        except Exception as e:
+            early.set_exception(e)
+
+    def _sentence_done(self) -> None:
+        """The speaker finished: act on that sentence while the microphone keeps listening for the next."""
+        if not self.recording:
+            return
+        early, self.early = self.early, None
+        current = early is not None and early[0] == self.recorder.version  # nothing said since that pause
+        wav = self.recorder.take()
+        threading.Thread(target=self._hear, args=(wav, True, early[1] if current else None), daemon=True).start()
+
+    def _end_listening(self) -> None:
+        with self._listen_lock:
+            self.early = None  # a pause transcript from this session must not carry over a restart
+            if self.recording:
+                self.recording = False
+                self.recorder.stop()
+                self.emit({"type": "recording", "on": False})
+
+    def _hear(self, wav: bytes, listening: bool = False, early: Future | None = None) -> None:
+        try:
+            text = early.result() if early is not None else self.transcribe(wav)
+        except Exception as e:
+            log.exception("transcription failed")
+            self.emit({"type": "error", "text": f"Could not transcribe: {e}"})
+            return
+        if not text:  # silence, or noise
+            if not listening:
+                self.emit({"type": "status", "text": "I didn't catch that"})
+            return
+        log.info("heard: %s", private(text))
+        if QUIT.match(text):
+            self.quit()
+            return
+        if self.asking:  # a review is open: yes or no answers it, anything else waits for the next turn
+            answer = YES.match(text) or NO.match(text)
+            if answer is None:
+                self.run_task({"text": text})
+                return
+            rest = text[answer.end():].strip(" ,.!?")
+            if NO.match(text) and rest:  # "no, write to Alex": deny, and say what to do instead
+                self.run_task({"text": rest})
+            self.confirm_answer({"ok": bool(YES.match(text))})
+            return
+        if not self.running and self.cfg.wake_word and time.monotonic() > self.awake_until:
+            match = WAKE.match(text)
+            if match is None:  # not said to JevDive
+                return
+            text = match.group(1).strip()
+            if not text:  # "Jev." alone: show the bar; the next sentence is the task
+                self.wake()
+                self.emit({"type": "summon", "label": ""})
+                return
+        self.awake_until = 0.0
+        self.emit({"type": "transcript", "text": text})
+        self.run_task({"text": text})  # a new task, or a change to the running one
+
+    def quit(self) -> None:
+        """The user said to close JevDive: stop work, close the microphone, and tell the app to quit."""
+        self.stop({"why": "Closing"})
+        self.hush()
+        self.muted = True
+        self._end_listening()
+        self.emit({"type": "quit"})
+
+    def new_chat(self, _msg: dict) -> None:
+        if not self.running and self.agent is not None:
+            self.agent.reset()
+            self.prewarm()
+
+    # -- called by the agent thread --------------------------------------------
+
+    def ask(self, description: str) -> bool:
+        """Blocks the agent until the user presses Allow or Deny."""
+        self._confirm.clear()
+        self._confirm_ok = False
+        self.asking = True
+        self.emit({"type": "confirm", "text": description})
+        try:
+            self._confirm.wait(CONFIRM_TIMEOUT)
+        finally:
+            self.asking = False
+        return self._confirm_ok and not (self.agent and self.agent.stop_event.is_set())
+
+
+COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
+    "hello": Engine.hello,
+    "settings.get": Engine.get_settings,
+    "settings.save": Engine.save_settings,
+    "models.list": Engine.list_models,
+    "microphones.list": Engine.list_microphones,
+    "task.run": Engine.run_task,
+    "task.stop": Engine.stop,
+    "task.confirm": Engine.confirm_answer,
+    "chat.new": Engine.new_chat,
+    "voice.start": Engine.voice_start,
+    "voice.stop": Engine.voice_stop,
+    "voice.preview": Engine.preview_voice,
+    "voice.hush": Engine.hush,
+}
+
+
+def _wire_voice(engine: Engine) -> None:
+    """Microphone plus the best transcriber available: Parakeet on this PC, Whisper on this PC while
+    Parakeet downloads, else the provider's API."""
+    from jevdive import parakeet, voice
+
+    if not voice.available():
+        return
+    if voice.local_available():
+        whisper = voice.LocalWhisper()
+        engine.transcribe = whisper.transcribe
+        threading.Thread(target=_quietly, args=(whisper.warm,), daemon=True).start()
+    else:
+        from jevdive.llm import make_stt_client
+
+        def cloud(wav: bytes) -> str:
+            return voice.transcribe(make_stt_client(engine.cfg), engine.cfg.stt_model, wav)
+
+        engine.transcribe = cloud
+    if engine.cfg.speech_model == "parakeet" and parakeet.runtime_available():  # takes over once it is ready
+        threading.Thread(target=_quietly, args=(lambda: _use_parakeet(engine),), daemon=True).start()
+    engine.recorder = voice.Recorder(engine.cfg.microphone)
+    if engine.speaker is not None:
+        engine.recorder.deaf = lambda: engine.speaker.speaking
+
+
+def _use_parakeet(engine: Engine) -> None:
+    """Fetch Parakeet if it is missing, load it, and take over from Whisper for the next sentence."""
+    from jevdive import parakeet
+
+    if not parakeet.installed():
+        log.info("fetching the Parakeet speech model (about 670 MB, once)")
+        parakeet.install()
+    model = parakeet.Parakeet()
+    model.warm()
+    engine.transcribe = model.transcribe
+    log.info("speech to text: %s", model.name)
+
+
+def _quietly(fn: Callable[[], Any]) -> None:
+    try:
+        fn()
+    except Exception:  # the first task reports it properly
+        log.warning("warm-up failed", exc_info=True)
+
+
+class JsonOverlay:
+    """The overlay as the agent sees it; every call becomes an event for the shell to draw."""
+
+    def __init__(self, emit: Emit, on_say: Callable[[str], None] = lambda text: None) -> None:
+        self.emit = emit
+        self.on_say = on_say
+
+    def _send(self, op: str, **args) -> None:
+        self.emit({"type": "overlay", "op": op, "args": args})
+
+    def point(self, x, y, label):
+        self._send("point", x=x, y=y, label=label)
+
+    def annotate(self, shape, geom, text, color):
+        self._send("annotate", shape=shape, geom=geom, text=text, color=color)
+
+    def say(self, text):
+        self._send("say", text=text)
+        self.on_say(text)
+
+    def clear(self):
+        self._send("clear")
+
+    def pulse(self, x, y):
+        self._send("pulse", x=x, y=y)
+
+    def style(self, background, color):
+        self._send("style", background=background, color=color)
+
+
+def _stdout_emitter() -> Emit:
+    lock = threading.Lock()
+    out = sys.stdout
+
+    def emit(event: dict) -> None:
+        line = json.dumps(event, ensure_ascii=False)
+        with lock:
+            out.write(line + "\n")
+            out.flush()
+
+    return emit
+
+
+def serve() -> int:
+    """Run the engine on stdin/stdout until the shell closes stdin."""
+    from jevdive import commands
+    from jevdive import context as ctx
+    from jevdive.actions import Executor
+    from jevdive.agent import Agent
+    from jevdive import elements, safety
+    from jevdive.elements import make_reader
+    from jevdive.llm import make_client
+    from jevdive.logs import setup_logging
+    from jevdive.monitor import InputMonitor
+    from jevdive.screen import capture, enable_dpi_awareness
+    from jevdive.speech import make_speaker
+    from jevdive.tools import ToolBox
+
+    setup_logging()
+    enable_dpi_awareness()  # capture, input and overlay all agree on physical pixels
+    sys.stdout.reconfigure(encoding="utf-8")
+    emit = _stdout_emitter()
+    cfg = load_config()
+    executor = Executor(cfg.mouse_speed)
+    toolbox = ToolBox(executor, capture=lambda: capture(cfg.screenshot_max_width, cfg.grid and not toolbox.relative),
+                      overlay=JsonOverlay(emit, on_say=lambda text: engine.speak(text)), reader=make_reader())
+
+    def make_agent(engine: Engine) -> Agent:
+        _, model, _ = engine.cfg.resolve()
+        executor.mouse_speed = engine.cfg.mouse_speed
+        toolbox.relative = engine.cfg.relative_coordinates()
+        previous = engine.agent
+
+        def confirm(description: str) -> bool:
+            with monitor.paused():
+                handle = ctx.foreground_handle()
+                ok = engine.ask(description)
+                ctx.focus_handle(handle)  # after a Deny too: the agent's next keys must not land in the bar
+            return ok
+
+        agent = Agent(make_client(engine.cfg), model, toolbox, max_steps=engine.cfg.max_steps,
+                      keep_screenshots=engine.cfg.keep_screenshots, settle_seconds=engine.cfg.settle_seconds,
+                      confirm=confirm, confirm_all=engine.cfg.confirm_all_actions, on_event=engine.on_agent_event,
+                      instructions=engine.cfg.instructions)
+        if previous is not None:  # same conversation, current system prompt
+            agent.messages = [agent.messages[0], *previous.messages[1:]]
+        return agent
+
+    engine = Engine(cfg, emit, make_agent)
+    recall = commands.Recall()
+
+    def quick(text: str) -> str | None:
+        """Open an app, or run an everyday command, at once and without the model."""
+        from jevdive.apps import quick_open
+
+        if engine.cfg.confirm_all_actions:
+            return None
+        hit = quick_open(text)
+        if hit is not None:
+            name, program = hit
+            emit({"type": "tool", "text": f"open({name})"})
+            try:
+                executor.open(program)
+            except Exception as e:
+                return f"Could not open {name}: {e}"
+            return f"Opened {name}."
+        command = recall.parse(text, time.monotonic())
+        if command is None:
+            return press_named(text)
+        emit({"type": "tool", "text": command.done})
+        if ctx.jevdive_in_front():  # the bar took the keyboard to show the last answer; these keys are for the app
+            ctx.focus_handle(engine.context.get("handle"))
+        try:
+            commands.run(command, executor)
+        except Exception as e:
+            return f"Could not do that: {e}"
+        return command.done
+
+    def press_named(text: str) -> str | None:
+        """"Click Save", "open the File menu": press the one control on screen with that name, without the model."""
+        if toolbox.reader is None or elements.SAID.match(text.strip()) is None:
+            return None
+        screen, handle = elements.primary_screen(), engine.context.get("handle")
+        try:  # the app in front; when that is JevDive's own bar, the app it was summoned over
+            listed = toolbox.reader.read(screen) or (toolbox.reader.read(screen, handle) if handle else [])
+            el = elements.match(text, listed)
+        except Exception:
+            log.warning("could not read the controls on screen", exc_info=True)
+            return None
+        if el is None or safety.risky_control(elements.describe(el)):  # the model decides, and asks first
+            return None
+        emit({"type": "tool", "text": f"press {elements.describe(el)}"})
+        x, y = el.center
+        toolbox.overlay.pulse(x, y)
+        try:
+            if toolbox.reader.press(el) is None:
+                executor.click(x, y)
+        except Exception as e:
+            return f"Could not press {el.name}: {e}"
+        return f"Pressed {el.name}."
+
+    engine.quick = quick
+    engine.speaker = make_speaker(cfg)
+    _wire_voice(engine)
+
+    def on_hotkey() -> None:
+        if engine.running:
+            engine.stop({"why": "Stopped"})
+            return
+        context = {"window": ctx.active_window_title(), "handle": ctx.foreground_handle()}
+        if engine.cfg.grab_selection:
+            context["selection"] = ctx.grab_selection()
+        engine.context = context
+        label = [f"In: {context['window'][:60]}"] if context.get("window") else []
+        if context.get("selection"):
+            label.append(f"Selection: {len(context['selection'])} chars")
+        emit({"type": "summon", "label": "  ".join(label)})
+        engine.voice_start({})  # the shortcut wakes JevDive: the next sentence needs no "Jev"
+
+    def on_takeover(seconds: float) -> None:
+        if engine.running and engine.agent is not None:
+            engine.agent.hold(seconds)
+
+    monitor = InputMonitor(cfg.hotkey, executor, on_hotkey=on_hotkey, on_stop=lambda why: engine.stop({"why": why}),
+                           on_takeover=on_takeover, mouse_interrupt=cfg.mouse_interrupt)
+
+    # Focus goes back to the user's app before the agent acts; Esc and mouse watch it.
+    original_work = engine._work
+
+    def work(text: str, context: dict) -> None:
+        ctx.focus_handle(engine.context.get("handle"))
+        monitor.arm()
+        try:
+            original_work(text, context)
+        finally:
+            monitor.disarm()
+
+    engine._work = work  # type: ignore[method-assign]
+
+    def on_saved(saved: Config) -> None:
+        if saved.hotkey != monitor.hotkey:
+            monitor.stop()
+            monitor.hotkey = saved.hotkey
+            monitor.start()
+
+    engine.on_saved = on_saved
+    monitor.start()
+    emit({"type": "ready", **engine.hello({})})
+    engine.listen()  # always on: JevDive is driven by voice
+
+    def watch_microphone() -> None:
+        while True:
+            time.sleep(2)
+            engine.check_microphone(time.monotonic())
+
+    threading.Thread(target=watch_microphone, daemon=True).start()
+    engine.prewarm()
+    for line in sys.stdin:
+        if line.strip():
+            engine.handle_line(line)
+    monitor.stop()
+    return 0

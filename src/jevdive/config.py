@@ -1,0 +1,174 @@
+"""User configuration, stored as JSON in ~/.jevdive/config.json."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+
+def config_dir() -> Path:
+    return Path(os.environ.get("JEVDIVE_HOME") or Path.home() / ".jevdive")
+
+
+def config_file() -> Path:
+    return config_dir() / "config.json"
+
+
+# provider -> (base_url, default model, env var holding the API key)
+# Every one of these speaks the OpenAI-compatible Chat Completions API, so any
+# model with vision and tool calling works. Providers not listed here still work
+# as custom providers: `jevdive init --provider <name> --base-url <url> --model <id>`.
+PRESETS: dict[str, tuple[str, str, str | None]] = {
+    "openai": ("https://api.openai.com/v1", "gpt-4.1", "OPENAI_API_KEY"),
+    "anthropic": ("https://api.anthropic.com/v1/", "claude-sonnet-5-5", "ANTHROPIC_API_KEY"),
+    "gemini": (
+        "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "gemini-2.5-flash",
+        "GEMINI_API_KEY",
+    ),
+    "xai": ("https://api.x.ai/v1", "grok-4", "XAI_API_KEY"),
+    "groq": ("https://api.groq.com/openai/v1", "meta-llama/llama-4-scout-17b-16e-instruct", "GROQ_API_KEY"),
+    "mistral": ("https://api.mistral.ai/v1", "mistral-medium-latest", "MISTRAL_API_KEY"),
+    "together": ("https://api.together.xyz/v1", "Qwen/Qwen2.5-VL-72B-Instruct", "TOGETHER_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-4.1", "OPENROUTER_API_KEY"),
+    "ollama": ("http://localhost:11434/v1", "qwen3-vl:8b-instruct", None),
+    "lmstudio": ("http://localhost:1234/v1", "local-model", None),
+    "fireworks": ("https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/llama4-maverick-instruct-basic", "FIREWORKS_API_KEY"),
+    "deepinfra": ("https://api.deepinfra.com/v1/openai", "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", "DEEPINFRA_API_KEY"),
+    "github": ("https://models.github.ai/inference", "openai/gpt-4.1", "GITHUB_TOKEN"),
+    "nvidia": ("https://integrate.api.nvidia.com/v1", "nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA_API_KEY"),
+}
+
+# Printed (and shown in Settings) as the quickest way in: a free key, no card.
+FREE_TIER_HINT = {
+    "gemini": "free tier at aistudio.google.com/apikey",
+    "nvidia": "free credits at build.nvidia.com",
+    "github": "free with a GitHub account at models.github.ai",
+}
+
+
+# Models that give positions from 0 to 1000 across the screenshot, whatever they are told.
+RELATIVE_MODELS = re.compile(r"qwen-?3-?vl", re.I)
+
+
+@dataclass
+class Config:
+    provider: str = "openai"
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+    hotkey: str = "<ctrl>+<alt>+<space>"
+    max_steps: int = 30
+    screenshot_max_width: int = 1280
+    grid: bool = True
+    coordinates: str = "auto"  # how the model gives positions: "pixels", "relative" (0 to 1000), or by its name
+    settle_seconds: float = 1.5  # most time to wait for the screen to settle after acting
+    keep_screenshots: int = 2
+
+    mouse_speed: float = 0.15  # seconds per cursor move; 0 = instant
+    confirm_all_actions: bool = False
+    mouse_interrupt: bool = True
+    grab_selection: bool = True
+    wake_word: bool = False  # True: with no task running, act only on sentences that start with "Jev"
+    microphone: str = ""  # input device name; empty means the system default microphone
+    instructions: str = ""  # the user's own rules, added to every task
+    speak_captions: bool = True  # say on-screen captions out loud, when the speak extra is installed
+    speaker_voice: str = "alba"  # a Pocket TTS voice; Settings lists them
+
+    stt_model: str = "whisper-1"
+    speech_model: str = "parakeet"  # on this PC: "parakeet", or "whisper" for Whisper base.en only
+    stt_base_url: str | None = None
+    stt_api_key: str | None = None
+
+    def resolve(self) -> tuple[str, str, str]:
+        """Return (base_url, model, api_key) after applying presets and env vars.
+
+        Providers in PRESETS use their preset endpoint and default model. Anything
+        else (a custom provider, e.g. a private OpenAI-compatible endpoint) takes
+        its base URL and model from the config file, both of which are required.
+        """
+        from jevdive.bridges import BACKENDS
+
+        if self.provider in BACKENDS:  # the vendor's CLI signs in; no key, its own default model
+            return "", self.model or "", "subscription"
+        preset = PRESETS.get(self.provider)
+        if preset is None:
+            base = self.base_url or ""
+            model = self.model or ""
+            if not base:
+                raise ValueError(
+                    f"Set `base_url` for custom provider {self.provider!r}: "
+                    f"jevdive init --provider {self.provider!r} --base-url <url>"
+                )
+            if not model:
+                raise ValueError(
+                    f"Set `model` for custom provider {self.provider!r}: "
+                    f"jevdive init --provider {self.provider!r} --model <id>"
+                )
+            key = (
+                self.api_key
+                or os.environ.get("JEVDIVE_API_KEY")
+                or _keychain(self.provider)
+                or "not-needed"
+            )
+            return base, model, key
+        base, model, env = preset
+        key = (
+            self.api_key
+            or os.environ.get("JEVDIVE_API_KEY")
+            or (os.environ.get(env) if env else None)
+            or _keychain(self.provider)
+            or "not-needed"
+        )
+        model = self.model or model
+        if not model:
+            raise ValueError(f"Set `model` for provider {self.provider!r}: jevdive init --model <id>")
+        return self.base_url or base, model, key
+
+    def relative_coordinates(self) -> bool:
+        if self.coordinates in ("pixels", "relative"):
+            return self.coordinates == "relative"
+        return RELATIVE_MODELS.search(self.resolve()[1]) is not None
+
+    def resolve_stt(self) -> tuple[str, str]:
+        base, _, key = self.resolve()
+        return self.stt_base_url or base, self.stt_api_key or _keychain("stt") or key
+
+
+def _keychain(name: str) -> str | None:
+    from jevdive.secrets import get_key
+
+    return get_key(name)
+
+
+_ENV_OVERRIDES = {
+    "JEVDIVE_PROVIDER": "provider",
+    "JEVDIVE_MODEL": "model",
+    "JEVDIVE_BASE_URL": "base_url",
+}
+
+
+def load_config(path: Path | None = None) -> Config:
+    path = path or config_file()
+    data: dict = {}
+    if path.exists():
+        data = json.loads(path.read_text(encoding="utf-8"))
+    known = {f.name for f in fields(Config)}
+    cfg = Config(**{k: v for k, v in data.items() if k in known})
+    for env, attr in _ENV_OVERRIDES.items():
+        if os.environ.get(env):
+            setattr(cfg, attr, os.environ[env])
+    return cfg
+
+
+def save_config(cfg: Config, path: Path | None = None) -> Path:
+    path = path or config_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Secrets never get written by us; keep keys in environment variables.
+    data = {k: v for k, v in asdict(cfg).items() if k not in ("api_key", "stt_api_key")}
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return path

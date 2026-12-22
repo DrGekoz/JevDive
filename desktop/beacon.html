@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>JevDive beacon</title>
+    <style>
+      :root {
+        --listening: oklch(62% 0.15 234);
+        --working: oklch(74% 0.16 70);
+        --muted: oklch(62% 0.02 240);
+        --halo: oklch(100% 0 0 / 0.55);
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+      }
+      .beacon {
+        --level: 0;
+        --tone: var(--muted);
+        all: unset;
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: color-mix(in oklch, var(--tone) 80%, transparent);
+        box-shadow: 0 0 0 2px var(--halo), 0 2px 8px oklch(20% 0.04 250 / 0.35);
+        opacity: 0.85;
+        cursor: pointer;
+        transition: transform 80ms linear, opacity 160ms ease-out, background-color 160ms ease-out;
+        transform: scale(calc(1 + var(--level) * 3));
+      }
+      .beacon:hover {
+        opacity: 1;
+      }
+      .beacon:focus-visible {
+        outline: 2px solid var(--listening);
+        outline-offset: 3px;
+        transition: none;
+      }
+      .beacon[data-state='listening'] {
+        --tone: var(--listening);
+      }
+      .beacon[data-state='working'] {
+        --tone: var(--working);
+        animation: breathe 1.2s ease-in-out infinite;
+      }
+      @keyframes breathe {
+        50% {
+          opacity: 0.55;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .beacon {
+          transition: none;
+          transform: none;
+        }
+        .beacon[data-state='working'] {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <button type="button" class="beacon" data-state="muted" aria-label="JevDive: open the bar" title="JevDive"></button>
+    <script type="module" src="/src/ui/beacon.ts"></script>
+  </body>
+</html>

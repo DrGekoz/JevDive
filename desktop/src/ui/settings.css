@@ -1,0 +1,374 @@
+body.settings-page {
+  background: var(--paper);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 22px 28px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.top__logo {
+  border-radius: 9px;
+}
+
+h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.top__sub {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.providers {
+  grid-row: 1;
+  overflow-y: auto;
+  padding: 16px 12px;
+  border-right: 1px solid var(--rule);
+  background: var(--paper-2);
+}
+
+.providers h3 {
+  margin: 14px 10px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.providers h3:first-child {
+  margin-top: 0;
+}
+
+.provider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  font-size: 14px;
+  transition: background-color var(--dur-micro) var(--ease-out);
+}
+
+.provider:hover {
+  background: var(--paper-3);
+}
+
+.provider[aria-current='true'] {
+  background: var(--card);
+  box-shadow: 0 1px 3px oklch(40% 0.05 230 / 0.12), inset 0 0 0 1px var(--rule);
+  font-weight: 600;
+}
+
+.provider__name {
+  flex: 1;
+  min-width: 0;
+}
+
+.provider__mark {
+  font-size: 12px;
+  color: var(--success);
+}
+
+.provider__mark--off {
+  color: var(--muted);
+}
+
+.detail {
+  overflow-y: auto;
+  padding: 24px 32px;
+}
+
+.detail__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.detail__lead {
+  margin: 6px 0 20px;
+  color: var(--ink-2);
+  line-height: 1.5;
+  max-width: 60ch;
+}
+
+.field {
+  display: block;
+  margin-bottom: 18px;
+}
+
+.field__label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field__help {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.field__help a,
+.detail__install {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+input[type='password'],
+input[type='url'],
+#model,
+#microphone,
+#instructions,
+.shortcut {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--card);
+  transition: border-color var(--dur-micro) var(--ease-out);
+}
+
+input[type='password']:hover,
+input[type='url']:hover,
+#model:hover,
+#microphone:hover,
+#instructions:hover,
+.shortcut:hover {
+  border-color: var(--muted);
+}
+
+#instructions {
+  height: auto;
+  min-height: 96px;
+  padding: 10px 12px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.45;
+}
+
+.memory {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+input[type='range'] {
+  width: min(360px, 100%);
+  accent-color: var(--accent);
+}
+
+.model-row,
+.copy-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.copy-row {
+  margin-bottom: 18px;
+}
+
+.sign-in {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--night);
+  color: var(--accent-ink);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 14px;
+}
+
+.btn--small {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 14px;
+  flex: none;
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.badge {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  background: oklch(94% 0.04 150);
+  color: var(--success);
+}
+
+.badge--off {
+  background: var(--paper-3);
+  color: var(--ink-2);
+}
+
+details {
+  margin-bottom: 18px;
+}
+
+summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--ink-2);
+  margin-bottom: 10px;
+}
+
+.behaviour {
+  margin: 26px 0 14px;
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-size: 15px;
+}
+
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+#speak_missing[hidden] {
+  display: none;
+}
+
+.voices {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.voices__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice {
+  position: relative; /* keeps its hidden radio button inside it */
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.voice:hover {
+  border-color: var(--accent);
+}
+
+.voice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.voice:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.voice:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.voice[data-state='loading'] {
+  opacity: 0.6;
+}
+
+.voice[data-state='speaking'] {
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.shortcut {
+  max-width: 280px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.shortcut:focus {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 28px;
+  border-top: 1px solid var(--rule);
+  background: var(--card);
+}
+
+.message {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.message[data-tone='error'] {
+  color: var(--error);
+}
+
+.message[data-tone='ok'] {
+  color: var(--success);
+}
+
+[data-kind='plan'] .key-only,
+[data-kind='plan'] .no-plan,
+[data-kind='api'] .plan-only,
+[data-kind='local'] .plan-only,
+[data-kind='local'] .key-only {
+  display: none;
+}

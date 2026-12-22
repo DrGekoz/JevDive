@@ -1,0 +1,50 @@
+{
+  "name": "jevdive-desktop",
+  "productName": "JevDive",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tell your computer what to do. JevDive sees the screen and clicks, types and points for you.",
+  "keywords": [
+    "computer-use",
+    "agent",
+    "desktop",
+    "automation"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "JevDive contributors"
+  },
+  "main": ".vite/build/main.cjs",
+  "scripts": {
+    "start": "electron-forge start",
+    "package": "electron-forge package",
+    "make": "electron-forge make",
+    "release": "electron-forge release",
+    "lint": "oxlint && oxfmt --check",
+    "lint:fix": "oxlint --fix && oxfmt --write",
+    "typecheck": "tsc --noEmit",
+    "capture": "vite build -c vite.renderer.config.mts --base ./ --outDir .vite/renderer/main_window --emptyOutDir && electron scripts/capture.mjs"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^8.0.1",
+    "@electron-forge/maker-squirrel": "^8.0.1",
+    "@electron-forge/maker-zip": "^8.0.1",
+    "@electron-forge/plugin-auto-unpack-natives": "^8.0.1",
+    "@electron-forge/plugin-fuses": "^8.0.1",
+    "@electron-forge/plugin-vite": "^8.0.1",
+    "@electron/fuses": "^2.1.3",
+    "@fontsource/funnel-display": "^5.3.1",
+    "@fontsource/funnel-sans": "^5.3.1",
+    "@types/electron-squirrel-startup": "^1.0.2",
+    "@types/node": "^24.19.5",
+    "electron": "45.7.0",
+    "oxfmt": "^0.41.0",
+    "oxlint": "^1.98.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "electron-squirrel-startup": "^1.0.1"
+  },
+  "homepage": "https://drgekoz.github.io/JevDive/"
+}
