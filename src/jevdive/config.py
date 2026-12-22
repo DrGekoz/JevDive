@@ -34,6 +34,7 @@ PRESETS: dict[str, tuple[str, str, str | None]] = {
     "mistral": ("https://api.mistral.ai/v1", "mistral-medium-latest", "MISTRAL_API_KEY"),
     "together": ("https://api.together.xyz/v1", "Qwen/Qwen2.5-VL-72B-Instruct", "TOGETHER_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-4.1", "OPENROUTER_API_KEY"),
+    "magnitude": ("http://127.0.0.1:10100/inference/v1", "", None),  # its own engine; model = the loaded one
     "ollama": ("http://localhost:11434/v1", "qwen3-vl:8b-instruct", None),
     "lmstudio": ("http://localhost:1234/v1", "local-model", None),
     "fireworks": ("https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/llama4-maverick-instruct-basic", "FIREWORKS_API_KEY"),
@@ -137,6 +138,11 @@ class Config:
             or "not-needed"
         )
         model = self.model or model
+        if not model and self.provider == "magnitude":
+            # the service knows which model it has loaded; ask it
+            from jevdive.magnitude import default_model
+
+            model = default_model() or ""
         if not model:
             raise ValueError(f"Set `model` for provider {self.provider!r}: jevdive init --model <id>")
         return self.base_url or base, model, key

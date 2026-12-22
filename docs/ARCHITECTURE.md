@@ -39,7 +39,11 @@ src/jevdive/
                 native_roles.py (eligible UIA controls, stable IDs, risk phrases),
                 action_policy.py + regions.py (capture-bound visual regions),
                 driver.py (cua-driver over MCP stdio), runner.py (DecisionRunner)
-  setup.py      managed venv + pinned llama-server and cua-driver under the app data dir
+  setup.py      managed venv + pinned llama-server (CUDA build + CUDA DLLs) and cua-driver under the app data dir
+  gpu.py        the GPU-only rule: nvidia-smi detection, CUDA llama-server check, launch arguments
+                (--device CUDA0 --gpu-layers 99, flash attention, KV cache type, drafter speculation)
+  magnitude.py  the local LLM engine (Magnitude service at 127.0.0.1:10100/inference/v1 + its CLI:
+                status, models, recommend, drafter pairing)
 desktop/src/
   main.ts       windows (bar, overlay, settings, beacon), tray, engine process
   engine.ts     starts `jevdive engine` and speaks its protocol
@@ -129,6 +133,26 @@ Engine command: `decision.run {goal, pid?, window_id?}` (defaults to the focused
 window). Terminal: `jevdive decide "press Seven" --provider mock|kev|openjev`.
 Config: `decision_provider`, `decision_base_url`, `decision_model`,
 `decision_min_score`, `decision_min_margin`, `decision_max_steps`.
+
+## Local models run on the GPU, never the CPU
+
+`gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;
+`require_llama_server()` additionally refuses a llama-server that is the CPU build or lists no CUDA
+device; `llama_args()` always passes `--device CUDA0 --gpu-layers 99` plus the speed flags taken
+from Magnitude's llama.cpp adapter (`--flash-attn on --cont-batching --cache-type-k/v`, and with a
+drafter `--spec-type draft-dflash|draft-mtp|draft-dspark|draft-dflash2|draft-lilicorr
+--spec-draft-n-max N --model-draft <gguf> --n-gpu-layers-draft 99`). `jevdive gpu` and the doctor's
+GPU check print the GPU, the llama-server build and its devices. There is no CPU code path.
+
+## Magnitude (local LLM engine)
+
+Magnitude is a separate Rust engine, not llama-server. It serves an OpenAI-compatible API at
+`http://127.0.0.1:10100/inference/v1`; `config.PRESETS["magnitude"]` points there and
+`Config.resolve()` asks `magnitude.default_model()` which model is loaded when none is set.
+`jevdive magnitude` wraps the CLI: `status` (service, version, active model, model count),
+`models`, `recommend` (Magnitude's hardware-ranked models with estimated tok/s and the
+speculative method it pairs: Mtp, DFlash, DSpark, DFlash2, LiLiCorr), `drafter <model> <auto|none|built-in|id>`,
+`load`, `stop`. The doctor adds a Magnitude check when the provider is `magnitude`.
 
 ## Stopping
 

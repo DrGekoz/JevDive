@@ -55,6 +55,8 @@ The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs
 - Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**
 - Stop any time: the shortcut again, Esc twice, or **Stop**
 - Keys in Windows Credential Manager, never in `config.json`
+- GPU-only local inference: the managed llama-server is the CUDA build, `jevdive gpu` and `jevdive doctor` verify the GPU and the CUDA build, and any launch goes through `gpu.llama_args` (`--device CUDA0 --gpu-layers 99`, flash attention on, drafter speculation when given) - there is no CPU fallback
+- Local LLMs through Magnitude: `provider: magnitude` resolves the loaded model from the service, `jevdive magnitude` exposes status, models, recommendations and drafter pairing
 - Decision loop: reads the focused window through cua-driver, builds a closed candidate table from its controls, asks a decision model (deterministic mock, or a local Kev-4B llama-server over `/v1/systemone`), validates the answer, gates risky clicks behind Allow, clicks through the driver and verifies the change from a fresh observation
 - Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart
 - General: call toggle (default Ctrl+Shift+Space; press it again to stop), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once
@@ -78,7 +80,19 @@ jevdive setup install                 # installs or repairs it in %LOCALAPPDATA%
 
 jevdive decide "press Seven" --provider mock                       # one decision-loop task on the focused window
 jevdive decide "press Nine" --provider kev --base-url http://127.0.0.1:8010   # same, answered by a local Kev-4B llama-server
+
+jevdive gpu                           # GPU + CUDA llama-server check (local models never run on the CPU)
+jevdive magnitude status              # the local LLM engine: service, version, loaded model
+jevdive magnitude recommend           # Magnitude's ranked models for this GPU, with speed and drafter method
+jevdive magnitude drafter <model> auto   # pair a model with its drafter (or none / built-in / an id)
 ```
+
+Local LLMs go through **Magnitude** (`provider: magnitude`, its OpenAI-compatible service at
+`http://127.0.0.1:10100/inference/v1`). Magnitude is its own Rust engine, not llama-server: it picks
+the quant that fits this GPU, pairs each model with a drafter for speculative decoding (MTP, DFlash,
+DSpark, DFlash2, LiLiCorr) and streams experts when a model is bigger than VRAM. The local Kev
+decision servers run on llama-server's CUDA build with the same speed-ups: flash attention,
+continuous batching, explicit KV cache type and `--spec-type` with a draft model (`gpu.llama_args`).
 
 Desktop shell:
 

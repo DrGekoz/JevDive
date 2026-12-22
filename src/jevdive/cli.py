@@ -155,7 +155,17 @@ def _cmd_doctor(args) -> int:
             raise gpu_mod.GpuError(state.reason or "the GPU is not usable")
         return gpu_mod.describe(state)
 
+    def magnitude_check():
+        from jevdive import magnitude
+
+        state = magnitude.status()
+        if not state.running:
+            raise magnitude.MagnitudeError(magnitude.describe(state))
+        return magnitude.describe(state)
+
     check("GPU (local models run on CUDA only)", gpu_check)
+    if cfg.provider == "magnitude":
+        check("Magnitude (local LLM engine)", magnitude_check)
     check("screen capture", screen)
     check("mouse and keyboard", gui)
     if backend:
@@ -198,6 +208,48 @@ def _cmd_gpu(_args) -> int:
     if state.reason:
         print(f"  problem:          {state.reason}")
     return 0 if state.available else 1
+
+
+def _cmd_magnitude(args) -> int:
+    from jevdive import magnitude
+
+    action = args.action or "status"
+    try:
+        if action == "status":
+            print(magnitude.describe())
+            return 0
+        if action == "models":
+            for m in magnitude.models():
+                context = m.get("context_length") or ""
+                print(f"{m['id']}  {m.get('name', '')}  {context}")
+            return 0
+        if action == "recommend":
+            for row in magnitude.recommend():
+                model = row.get("model") or {}
+                serving = model.get("servingState") or {}
+                samples = ((serving.get("assessment") or {}).get("residency") or {}).get("performance", {}).get("samples") or []
+                speed = samples[0].get("estimatedTokensPerSecond") if samples else None
+                method = (serving.get("speculativeMethod") or {}).get("_tag") or "None"
+                speed_text = f"{speed:.1f} tok/s" if isinstance(speed, (int, float)) else "speed ?"
+                print(f"{model.get('modelId') or row.get('base')}  {speed_text}  acceleration {method}  meets target {row.get('meetsTarget')}")
+            return 0
+        if action == "drafter":
+            if not args.model or not args.drafter:
+                raise ValueError("usage: jevdive magnitude drafter <model-id> <auto|none|built-in|drafter>")
+            print(magnitude.set_drafter(args.model, args.drafter))
+            return 0
+        if action == "load":
+            if not args.model:
+                raise ValueError("usage: jevdive magnitude load <model-id>")
+            print(magnitude.load(args.model))
+            return 0
+        if action == "stop":
+            print(magnitude.stop(args.model))
+            return 0
+        raise ValueError(f"unknown magnitude action {action!r}")
+    except magnitude.MagnitudeError as e:
+        print(f"jevdive: {e}", file=sys.stderr)
+        return 1
 
 
 def _cmd_setup(args) -> int:
@@ -339,12 +391,17 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("gpu", help="check that local models run on the GPU (never the CPU)")
 
+    p_mag = sub.add_parser("magnitude", help="the local LLM engine: status, models, recommendations, drafter")
+    p_mag.add_argument("action", nargs="?", choices=["status", "models", "recommend", "drafter", "load", "stop"], default="status")
+    p_mag.add_argument("model", nargs="?", help="model id (drafter, load, stop)")
+    p_mag.add_argument("drafter", nargs="?", help="auto, none, built-in, a model id, an HF reference or a GGUF path")
+
     p_setup = sub.add_parser("setup", help="show or install JevDive's managed environment")
     p_setup.add_argument("action", nargs="?", choices=["status", "install"], default="status")
     p_setup.add_argument("ids", nargs="*", help="components to install (default: everything)")
 
     args = parser.parse_args(argv)
-    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup, "decide": _cmd_decide, "gpu": _cmd_gpu}
+    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup, "decide": _cmd_decide, "gpu": _cmd_gpu, "magnitude": _cmd_magnitude}
     if args.command is None:  # the desktop app lives in desktop/ and starts the engine itself
         parser.print_help()
         return 0

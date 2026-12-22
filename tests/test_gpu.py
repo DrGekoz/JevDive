@@ -244,3 +244,43 @@ def test_a_bad_companion_checksum_leaves_the_previous_install_alone(tmp_path):
         assert not (tmp_path / "tools" / "llama-server" / "ggml-cuda.dll").exists()
     finally:
         server.close()
+
+
+# -- the speed flags Magnitude's llama.cpp adapter uses ------------------------
+
+
+def test_llama_args_turn_on_flash_attention_and_continuous_batching():
+    args = gpu.llama_args("m.gguf")
+    assert args[args.index("--flash-attn") + 1] == "on"
+    assert "--cont-batching" in args
+    assert args[args.index("--cache-type-k") + 1] == "f16"
+    assert args[args.index("--cache-type-v") + 1] == "f16"
+
+
+def test_llama_args_with_a_drafter_use_speculative_decoding():
+    args = gpu.llama_args("m.gguf", draft="drafter.gguf", spec_type="dflash", draft_proposals=5)
+    assert args[args.index("--spec-type") + 1] == "draft-dflash"
+    assert args[args.index("--spec-draft-n-max") + 1] == "5"
+    assert args[args.index("--model-draft") + 1] == "drafter.gguf"
+    assert args[args.index("--n-gpu-layers-draft") + 1] == "99"
+
+
+def test_every_magnitude_method_maps_to_a_llama_cpp_spec_type():
+    assert gpu.SPECULATION == {
+        "mtp": "draft-mtp",
+        "dflash": "draft-dflash",
+        "dflash2": "draft-dflash2",
+        "dspark": "draft-dspark",
+        "lilicorr": "draft-lilicorr",
+    }
+    assert gpu.speculation_args(spec_type="mtp") == ["--spec-type", "draft-mtp", "--spec-draft-n-max", "3"]
+
+
+def test_no_drafter_means_no_speculation_flags():
+    args = gpu.llama_args("m.gguf")
+    assert "--spec-type" not in args and "--model-draft" not in args
+
+
+def test_an_unknown_speculative_method_is_refused():
+    with pytest.raises(gpu.GpuError):
+        gpu.speculation_args(draft="d.gguf", spec_type="warp-speed")

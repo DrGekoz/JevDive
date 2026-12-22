@@ -30,6 +30,18 @@ GPU_LAYERS = "99"
 DEVICE = "CUDA0"
 DEFAULT_CONTEXT = 8192
 
+# The speculative-decoding methods Magnitude pairs models with, and the llama.cpp
+# --spec-type each one maps to (taken from Magnitude's llama.cpp bench adapter,
+# inference/evaluation/bench/src/magnitude_bench/adapters/llama_cpp.py).
+SPECULATION = {
+    "mtp": "draft-mtp",
+    "dflash": "draft-dflash",
+    "dflash2": "draft-dflash2",
+    "dspark": "draft-dspark",
+    "lilicorr": "draft-lilicorr",
+}
+DRAFT_PROPOSALS = 3  # --spec-draft-n-max default in Magnitude's llama.cpp setup
+
 
 class GpuError(RuntimeError):
     """No usable GPU, or the installed llama-server cannot use it."""
@@ -161,9 +173,20 @@ def llama_args(
     context: int = DEFAULT_CONTEXT,
     batch: int | None = None,
     ubatch: int | None = None,
+    draft: str | Path | None = None,
+    spec_type: str | None = None,
+    draft_proposals: int = DRAFT_PROPOSALS,
+    kv_cache: str = "f16",
     extra: Iterable[str] = (),
 ) -> list[str]:
-    """Arguments for llama-server: every layer on CUDA0, never CPU offload."""
+    """Arguments for llama-server: every layer on CUDA0, never CPU offload.
+
+    The speed flags are the ones Magnitude's llama.cpp adapter uses: flash
+    attention on, continuous batching, an explicit KV cache type, and when a
+    drafter is given, speculative decoding with its proposals capped.
+    ``spec_type`` takes a Magnitude method name (mtp, dflash, dflash2, dspark,
+    lilicorr) or a raw llama.cpp value such as ``draft-dflash``.
+    """
     args = [
         "-m",
         str(model),
@@ -177,12 +200,39 @@ def llama_args(
         GPU_LAYERS,
         "-c",
         str(context),
+        "--flash-attn",
+        "on",
+        "--cont-batching",
+        "--cache-type-k",
+        kv_cache,
+        "--cache-type-v",
+        kv_cache,
     ]
     if batch:
         args += ["-b", str(batch)]
     if ubatch:
         args += ["-ub", str(ubatch)]
+    args += speculation_args(draft=draft, spec_type=spec_type, draft_proposals=draft_proposals)
     args += list(extra)
+    return args
+
+
+def speculation_args(
+    *,
+    draft: str | Path | None = None,
+    spec_type: str | None = None,
+    draft_proposals: int = DRAFT_PROPOSALS,
+) -> list[str]:
+    """llama.cpp speculative-decoding flags for a drafter (empty without one)."""
+    if draft is None and not spec_type:
+        return []
+    method = (spec_type or "dflash").strip().lower()
+    kind = SPECULATION.get(method, method)
+    if not kind.startswith("draft-"):
+        raise GpuError(f"unknown speculative method {spec_type!r} (use one of {', '.join(SPECULATION)})")
+    args = ["--spec-type", kind, "--spec-draft-n-max", str(draft_proposals)]
+    if draft is not None:
+        args += ["--model-draft", str(draft), "--n-gpu-layers-draft", GPU_LAYERS]
     return args
 
 
