@@ -585,7 +585,7 @@ async function load(): Promise<void> {
   $('#speak_missing').hidden = loaded.can_speak;
   $('.voices').hidden = !loaded.can_speak;
   $<HTMLSelectElement>('#tts_engine').value = config.tts_engine ?? 'pocket';
-  renderVoices(engineVoices(loaded, $('#tts_engine').value), config.speaker_voice);
+  renderVoices(engineVoices(loaded, $<HTMLSelectElement>('#tts_engine').value), config.speaker_voice);
   $<HTMLTextAreaElement>('#instructions').value = config.instructions;
   $<HTMLInputElement>('#voice_allow_words').value = config.voice_allow_words ?? '';
   $<HTMLInputElement>('#voice_deny_words').value = config.voice_deny_words ?? '';
