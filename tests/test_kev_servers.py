@@ -134,9 +134,9 @@ def test_switching_to_kev_0_8b_stops_llama_server_first(tmp_path, monkeypatch):
     supervisor.start("kev-4b")
     status = supervisor.select("kev-0.8b")
     assert procs[0].terminated is True  # the llama-server is gone
-    assert status["model"] == "kev-0.8b" and status["port"] == 8011 and status["state"] == "running"
-    assert launched[1][:3] == [sys.executable, "-m", "kev.serve"] and "--port" in launched[1] and "8011" in launched[1]
-    assert supervisor.provider()["base_url"] == "http://127.0.0.1:8011"
+    assert status["model"] == "kev-0.8b" and status["port"] == 8010 and status["state"] == "running"
+    assert launched[1][:3] == [sys.executable, "-m", "kev.serve"] and "--port" in launched[1] and "8010" in launched[1]
+    assert supervisor.provider()["base_url"] == "http://127.0.0.1:8010"
 
 
 def test_switching_waits_for_the_old_server_s_vram_to_come_back(tmp_path, monkeypatch):
