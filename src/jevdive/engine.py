@@ -444,6 +444,34 @@ class Engine:
         self.emit({"type": "decision", "phase": "provider", "provider": getattr(model, "active_name", getattr(model, "name", "unknown"))})
         return model
 
+    def kev_supervisor(self):
+        """The local decision-model server supervisor, created on first use."""
+        sup = getattr(self, "_kev", None)
+        if sup is None:
+            import atexit
+
+            from jevdive.kev_servers import KevSupervisor
+            from jevdive.setup import data_dir
+
+            models_dir = self.cfg.kev_models_dir or str(data_dir() / "models" / "kev")
+            sup = KevSupervisor(models_dir=models_dir, on_state=lambda state: self.emit({"type": "kev", **state}))
+            self._kev = sup
+            atexit.register(sup.shutdown)
+        return sup
+
+    def kev_select(self, msg: dict) -> dict:
+        """Start the local decision model asked for (stopping the one that runs)."""
+        model = str(msg.get("model") or self.cfg.kev_model or "").strip()
+        if not model:
+            raise ValueError("model is required (kev-4b, kev-9b, kev-27b, kev-0.8b, cua-s1)")
+        return self.kev_supervisor().select(model, path=msg.get("path") or None)
+
+    def kev_stop(self, _msg: dict) -> dict:
+        return self.kev_supervisor().stop()
+
+    def kev_status(self, _msg: dict) -> dict:
+        return self.kev_supervisor().status()
+
     def run_decision(self, msg: dict) -> dict:
         """Run one closed-candidate decision task on a window through cua-driver."""
         goal = str(msg.get("goal") or msg.get("text") or "").strip()
@@ -699,6 +727,9 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "setup.install": Engine.setup_install,
     "task.run": Engine.run_task,
     "decision.run": Engine.run_decision,
+    "kev.select": Engine.kev_select,
+    "kev.stop": Engine.kev_stop,
+    "kev.status": Engine.kev_status,
     "task.stop": Engine.stop,
     "task.confirm": Engine.confirm_answer,
     "chat.new": Engine.new_chat,

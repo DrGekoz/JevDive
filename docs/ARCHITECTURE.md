@@ -160,6 +160,34 @@ calls the active provider directly and validates its scores with the vendored
   provider for the rest of the task; the goal and history carry over because
   they live in each request.
 
+## Local decision-model servers (Kev)
+
+`kev_servers.py` supervises one local decision-model server at a time:
+
+* `LocalDecisionModel` specs: `kev-4b` (Kev-4B Artemis Q4_K_M, llama-server on
+  port 8010, `-c 8192 -ub 4096 -b 4096`), `kev-9b`, `kev-27b` (llama-server,
+  smaller context, more VRAM), `kev-0.8b` (`python -m kev.serve --port 8011`) and
+  `cua-s1` (`cua_s1 serve --model <gguf> --port 8012`). Optional `draft` +
+  `spec_type` add speculative decoding through `gpu.llama_args`.
+* `llama` models launch only through `gpu.require_llama_server()` and
+  `gpu.llama_args()` - the CUDA build with a visible CUDA device, or a `GpuError`.
+* `select(model_id)`: same model already running -> no-op; otherwise stop the
+  running server, wait for its VRAM to free (`nvidia-smi memory.free`), then start
+  the new one and wait for `/health`. `status()` is
+  `{state, model, label, port, restarts, error}` with `state` one of `stopped`,
+  `starting`, `running`, `restarting`, `unhealthy`.
+* `check()` is the watchdog tick: a server that exited is restarted once
+  (`restarts: 1`); if it exits again it is marked `unhealthy` and `provider()`
+  returns None, so the fallback chain moves to the next provider.
+* `provider()` returns `{"name": "kev", "base_url": "http://127.0.0.1:<port>"}`
+  for the running server - the System One endpoint the chain's `kev` provider uses.
+* `shutdown()` (registered with `atexit` by the engine) stops the server so no
+  orphan is left behind.
+
+Engine commands: `kev.select {model, path?}`, `kev.stop`, `kev.status`; state
+changes are emitted as `{"type": "kev", ...status}`. Config: `kev_model`,
+`kev_models_dir` (default `<data>/models/kev`).
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;
