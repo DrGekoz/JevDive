@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jevdive"
-version = "0.2.0"
+version = "0.3.0"
 description = "Open-source desktop agent: tell it what to do by text or voice, watch it see your screen, click, type and annotate."
 readme = "README.md"
 license = "MIT"

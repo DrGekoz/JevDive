@@ -13,7 +13,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
-  <img alt="status v0.2.0" src="https://img.shields.io/badge/status-v0.2.0-12100e">
+  <img alt="status v0.3.0" src="https://img.shields.io/badge/status-v0.3.0-12100e">
 </p>
 
 ---
@@ -39,12 +39,12 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | Version | Ships |
 | --- | --- |
 | **v0.1.0** | Rebrand, tabbed Settings (Decision Model · LLM · Voice & STT · General) with remappable keybinds and themes, Setup (managed venv + pinned llama-server and cua-driver), closed-candidate decision loop over cua-driver (mock and local Kev providers), local Kev servers, fallback chain, Decision Model downloader |
-| **v0.2.0** (this release) | LLM tab + text composer, Magnitude local LLM integration (hardware recommendations, drafters, tok/s ranking) |
-| v0.3.0 | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
+| **v0.2.0** | LLM tab + text composer, Magnitude local LLM integration (hardware recommendations, drafters, tok/s ranking) |
+| **v0.3.0** (this release) | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
 | v0.4.0 | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
 | v0.5.0 | Conversational context gate: ignores side conversations, asks when unsure, name override |
 
-The v0.3.0-v0.5.0 work (STT sidecar, Kokoro, call mode, voice Allow gate, context gate) is already in the source tree and ships in the following releases.
+The v0.4.0-v0.5.0 work (call mode, voice Allow gate, context gate) is already in the source tree and ships in the following releases.
 
 The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs/ultrapowers/specs/2026-12-22-jevdive-design.md).
 
