@@ -284,3 +284,14 @@ def test_no_drafter_means_no_speculation_flags():
 def test_an_unknown_speculative_method_is_refused():
     with pytest.raises(gpu.GpuError):
         gpu.speculation_args(draft="d.gguf", spec_type="warp-speed")
+
+
+def test_the_gpu_is_only_required_when_local_models_are_in_use():
+    from jevdive.cli import _uses_local_models
+    from jevdive.config import Config
+
+    assert _uses_local_models(Config(provider="magnitude")) is True
+    assert _uses_local_models(Config(decision_provider="kev")) is True
+    assert _uses_local_models(Config(decision_provider="kev", decision_base_url="http://127.0.0.1:8010")) is True
+    assert _uses_local_models(Config(decision_provider="openjev", decision_base_url="https://api.example.com")) is False
+    assert _uses_local_models(Config(provider="openai", decision_provider="mock")) is False

@@ -93,6 +93,16 @@ def _cmd_init(args) -> int:
     return 0
 
 
+def _uses_local_models(cfg) -> bool:
+    """True when this config runs models on this computer (so the GPU is required)."""
+    if cfg.provider == "magnitude":
+        return True
+    if cfg.decision_provider in ("kev", "openjev"):
+        base = (cfg.decision_base_url or "").strip().lower()
+        return not base or "127.0.0.1" in base or "localhost" in base
+    return False
+
+
 def _cmd_doctor(args) -> int:
     ok = True
 
@@ -163,7 +173,12 @@ def _cmd_doctor(args) -> int:
             raise magnitude.MagnitudeError(magnitude.describe(state))
         return magnitude.describe(state)
 
-    check("GPU (local models run on CUDA only)", gpu_check)
+    if _uses_local_models(cfg):
+        check("GPU (local models run on CUDA only)", gpu_check)
+    else:
+        from jevdive import gpu as gpu_mod
+
+        print(f"  info  GPU (only needed for local models): {gpu_mod.describe()}")
     if cfg.provider == "magnitude":
         check("Magnitude (local LLM engine)", magnitude_check)
     check("screen capture", screen)
