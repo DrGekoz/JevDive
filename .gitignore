@@ -9,3 +9,7 @@ build/
 *.spec
 .scratch/
 node_modules/
+stt/target/
+stt/bin/
+stt/dist/*
+!stt/dist/index.html
