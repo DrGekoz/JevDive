@@ -57,7 +57,7 @@ DEFAULT_MODELS: tuple[LocalDecisionModel, ...] = (
         "kev-0.8b",
         "Kev-0.8B (kev.serve)",
         "kev-serve",
-        port=8011,
+        port=8010,
         command=("{python}", "-m", "kev.serve", "--port", "{port}"),
     ),
     LocalDecisionModel(

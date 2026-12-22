@@ -10,7 +10,7 @@ from .models import DecisionModel, MockDecisionModel
 from .openjev import OpenJevConfig, OpenJevDecisionModel
 from .typesafe import TypeSafeDecisionModel
 
-PROVIDERS = ("mock", "kev", "openjev", "drex", "typesafe")
+PROVIDERS = ("mock", "kev", "cua-s1", "openjev", "drex", "typesafe")
 DECISION_TIMEOUT_MS = 30_000
 
 
@@ -43,6 +43,9 @@ def build_provider(name: str, cfg) -> DecisionModel:
         return DrexDecisionModel(
             DrexConfig(api_key=config.api_key, base_url=config.base_url, model=model or config.model, timeout_ms=config.timeout_ms)
         )
+    if key == "cua-s1":
+        base = (getattr(cfg, "decision_base_url", "") or "").strip() or "http://127.0.0.1:8012"
+        return OpenJevDecisionModel(OpenJevConfig(base_url=base, model="cua-s1", timeout_ms=DECISION_TIMEOUT_MS))
     if key == "typesafe":
         return TypeSafeDecisionModel(model=model or "jev")
     raise ValueError(f"unknown decision provider {key!r} ({', '.join(PROVIDERS)})")

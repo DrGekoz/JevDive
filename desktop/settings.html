@@ -22,16 +22,35 @@
     </nav>
 
     <form class="layout" novalidate>
-      <!-- Decision Model: the model that picks every action. Provider rows, local Kev models and
-           the fallback chain editor arrive with the local Kev servers build. -->
+      <!-- Decision Model: the model that picks every action. Provider rows with keys and status,
+           the ordered fallback chain, the Test button, the local Kev models and a GGUF finder. -->
       <section class="panel panel--page" id="panel-decision" role="tabpanel" aria-labelledby="tab-decision">
         <div class="page">
           <h2 class="detail__title">Decision model</h2>
           <p class="detail__lead">The decision model picks each action JevDive takes: it looks at the screen, reads the candidate actions and chooses one. It never writes long text; the LLM does that.</p>
-          <div class="notice">
-            <span class="badge badge--off">Coming next</span>
-            <p>Provider keys (TypeSafe Jev, OpenJev, nace.ai Drex), local Kev models with a “fits your GPU” badge, the fallback chain editor and a Test button arrive with the local Kev servers build.</p>
+
+          <h3 class="section-title">Providers</h3>
+          <ul class="dp__list" aria-label="Decision providers"></ul>
+
+          <h3 class="behaviour">Chain <span class="field__note">the first one that answers wins</span></h3>
+          <ol class="dp__chain" aria-label="Fallback chain"></ol>
+          <p class="field__help">A timeout, an empty balance, a rate limit, a broken answer or a missing key moves to the next provider mid-task and the task carries on. Abstaining or low confidence stays on the current provider.</p>
+
+          <div class="dp__test-row">
+            <button type="button" class="btn btn--small btn--primary" data-action="decision-test">Test</button>
+            <p class="dp__test" role="status" aria-live="polite"></p>
           </div>
+
+          <h3 class="behaviour">On this PC <span class="field__note" id="dp_vram"></span></h3>
+          <ul class="dp__local" aria-label="Local Kev models"></ul>
+
+          <h3 class="behaviour">Find a GGUF on Hugging Face</h3>
+          <div class="model-row">
+            <input id="hf_query" type="search" autocomplete="off" spellcheck="false" placeholder="Kev-4B, Qwen3.5-4B, Llama-3.2-3B…" />
+            <button type="button" class="btn btn--small" data-action="hf-search">Search</button>
+          </div>
+          <ul class="dp__hf" aria-label="Hugging Face results"></ul>
+          <ul class="dp__downloads" aria-label="Downloads"></ul>
         </div>
       </section>
 

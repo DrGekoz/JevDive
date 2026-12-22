@@ -308,6 +308,8 @@ input[type='url'],
 #model,
 #microphone,
 #instructions,
+#hf_query,
+.dp__key input,
 .shortcut {
   width: 100%;
   height: 42px;
@@ -618,4 +620,148 @@ summary {
   font-size: 13px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* -- Decision Model tab ------------------------------------------------------ */
+.dp__list,
+.dp__chain,
+.dp__local,
+.dp__hf,
+.dp__downloads {
+  list-style: none;
+  margin: 8px 0 20px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dp__row,
+.dp__link {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-inner);
+  background: var(--card);
+}
+
+.dp__link {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.dp__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dp__name {
+  font-weight: 600;
+}
+
+.dp__model {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dp__pos {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dp__actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.dp__key {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.dp__key input {
+  flex: 1;
+  height: 34px;
+}
+
+.dp__empty {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dp__tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dp__files {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dp__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.dp__file-size {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.dp__test-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 20px;
+}
+
+.dp__test {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.dp__test[data-tone='ok'] {
+  color: var(--success);
+}
+
+.dp__test[data-tone='error'] {
+  color: var(--error);
+}
+
+.dp__bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.badge--busy {
+  background: var(--warn-soft);
+  color: var(--ink-2);
 }

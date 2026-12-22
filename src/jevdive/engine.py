@@ -22,6 +22,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlparse
 from typing import Any, Callable
 
@@ -29,7 +30,7 @@ from jevdive import __version__, secrets
 from jevdive.bridges import BACKENDS
 from jevdive.config import FREE_TIER_HINT, PRESETS, Config, load_config, save_config
 from jevdive.logs import private
-from jevdive.setup import Setup
+from jevdive.setup import Setup, data_dir
 from jevdive.speech import VOICES, closing_caption
 
 log = logging.getLogger("jevdive.engine")
@@ -221,6 +222,7 @@ class Engine:
     _confirm_ok: bool = False
     decision_running: bool = False
     decision_stop: threading.Event = field(default_factory=threading.Event)
+    downloads: dict = field(default_factory=dict)  # repo/filename -> decision_tab.Download
 
     # -- protocol --------------------------------------------------------------
 
@@ -438,6 +440,9 @@ class Engine:
         from jevdive.decision import build_decision_model
 
         def switched(switch) -> None:
+            from jevdive import decision_tab
+
+            decision_tab.note_failure(switch.from_provider, switch.reason, switch.detail)
             self.emit({"type": "decision", "phase": "provider_switched", **switch.to_wire()})
 
         model = build_decision_model(self.cfg, on_switch=switched)
@@ -451,7 +456,6 @@ class Engine:
             import atexit
 
             from jevdive.kev_servers import KevSupervisor
-            from jevdive.setup import data_dir
 
             models_dir = self.cfg.kev_models_dir or str(data_dir() / "models" / "kev")
             sup = KevSupervisor(models_dir=models_dir, on_state=lambda state: self.emit({"type": "kev", **state}))
@@ -464,13 +468,132 @@ class Engine:
         model = str(msg.get("model") or self.cfg.kev_model or "").strip()
         if not model:
             raise ValueError("model is required (kev-4b, kev-9b, kev-27b, kev-0.8b, cua-s1)")
-        return self.kev_supervisor().select(model, path=msg.get("path") or None)
+        supervisor = self.kev_supervisor()
+        path = msg.get("path") or None
+        if model not in [spec.id for spec in supervisor.models]:
+            raise ValueError(f"unknown local decision model {model!r}")
+
+        def work() -> None:  # starting waits for /health, so it never blocks the engine loop
+            try:
+                supervisor.select(model, path=path)
+            except Exception as error:
+                self.emit({"type": "kev", "state": "unhealthy", "model": model, "error": str(error)[:300]})
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"started": True, "model": model}
 
     def kev_stop(self, _msg: dict) -> dict:
-        return self.kev_supervisor().stop()
+        supervisor = self.kev_supervisor()
+        threading.Thread(target=supervisor.stop, daemon=True).start()
+        return {"stopping": True}
 
     def kev_status(self, _msg: dict) -> dict:
         return self.kev_supervisor().status()
+
+    # -- the Decision Model tab -------------------------------------------------
+
+    def decision_status(self, _msg: dict) -> dict:
+        from jevdive import decision_tab
+
+        return {
+            "chain": decision_tab.get_chain(self.cfg),
+            "providers": decision_tab.provider_rows(self.cfg, self.kev_supervisor()),
+            "vram_gb": decision_tab.gpu_vram_gb(),
+        }
+
+    def decision_chain_set(self, msg: dict) -> dict:
+        from jevdive import decision_tab
+
+        names = msg.get("providers") or []
+        if isinstance(names, str):
+            names = names.split(",")
+        chain = decision_tab.set_chain(self.cfg, names)
+        self.save(self.cfg)
+        self.emit({"type": "decision", "phase": "chain", "chain": chain})
+        return {"chain": chain, "providers": decision_tab.provider_rows(self.cfg, self.kev_supervisor())}
+
+    def decision_test(self, msg: dict) -> dict:
+        from jevdive import decision_tab
+
+        result = decision_tab.test_provider(self.cfg, msg.get("provider"))
+        self.emit({"type": "decision", "phase": "tested", **result})
+        return result
+
+    def kev_models(self, _msg: dict) -> list:
+        from jevdive import decision_tab
+
+        return decision_tab.kev_models(self.kev_supervisor())
+
+    def key_set(self, msg: dict) -> dict:
+        from jevdive import decision_tab
+
+        provider = str(msg.get("provider") or "").strip().lower()
+        if provider not in decision_tab.KEY_NAMES:
+            raise ValueError(f"no key is kept for {provider!r} (typesafe, drex, openjev, huggingface)")
+        name = decision_tab.KEY_NAMES.get(provider, provider)
+        key = str(msg.get("api_key") or "").strip()
+        if not secrets.set_key(name, key):
+            raise RuntimeError(f"Could not save the key for {provider!r} to your credential store")
+        return {"provider": provider, "has_key": bool(key)}
+
+    def hf_search(self, msg: dict) -> list:
+        from jevdive import decision_tab
+
+        return decision_tab.search_gguf(str(msg.get("query") or "").strip(), int(msg.get("limit") or 20))
+
+    def hf_files(self, msg: dict) -> list:
+        from jevdive import decision_tab
+
+        return decision_tab.gguf_files(str(msg.get("repo") or "").strip(), str(msg.get("revision") or "main"))
+
+    def model_download(self, msg: dict) -> dict:
+        from jevdive import decision_tab
+
+        repo = str(msg.get("repo") or "").strip()
+        filename = str(msg.get("filename") or "").strip()
+        if not repo or not filename:
+            raise ValueError("repo and filename are required")
+        destination = Path(self.cfg.kev_models_dir) if self.cfg.kev_models_dir else (data_dir() / "models" / "kev")
+        key = repo + "/" + filename
+        download = decision_tab.Download(repo, filename, destination / Path(filename).name)
+        self.downloads[key] = download
+
+        def work() -> None:
+            def progress(done: int, total: int) -> None:
+                download.done, download.total, download.state = done, total or download.total, "downloading"
+                self.emit({"type": "download", **download.to_wire()})
+
+            try:
+                download.state = "downloading"
+                self.emit({"type": "download", **download.to_wire()})
+                decision_tab.download_gguf(
+                    repo,
+                    filename,
+                    destination,
+                    revision=str(msg.get("revision") or "main"),
+                    sha256=str(msg.get("sha256") or ""),
+                    on_progress=progress,
+                    cancel=download.cancel,
+                )
+                download.state = "done"
+            except Exception as error:
+                download.state = "cancelled" if "cancelled" in str(error).lower() else "error"
+                download.error = str(error)[:300]
+            self.emit({"type": "download", **download.to_wire()})
+
+        threading.Thread(target=work, daemon=True).start()
+        return download.to_wire()
+
+    def downloads_list(self, _msg: dict) -> list:
+        return [download.to_wire() for download in self.downloads.values()]
+
+    def model_download_cancel(self, msg: dict) -> dict:
+        key = str(msg.get("repo") or "") + "/" + str(msg.get("filename") or "")
+        download = self.downloads.get(key)
+        if download is None:
+            raise ValueError("that download is not running")
+        download.cancel.set()
+        return download.to_wire()
 
     def run_decision(self, msg: dict) -> dict:
         """Run one closed-candidate decision task on a window through cua-driver."""
@@ -730,6 +853,16 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "kev.select": Engine.kev_select,
     "kev.stop": Engine.kev_stop,
     "kev.status": Engine.kev_status,
+    "kev.models": Engine.kev_models,
+    "decision.status": Engine.decision_status,
+    "decision.chain.set": Engine.decision_chain_set,
+    "decision.test": Engine.decision_test,
+    "key.set": Engine.key_set,
+    "hf.search": Engine.hf_search,
+    "hf.files": Engine.hf_files,
+    "models.download": Engine.model_download,
+    "models.downloads": Engine.downloads_list,
+    "models.download.cancel": Engine.model_download_cancel,
     "task.stop": Engine.stop,
     "task.confirm": Engine.confirm_answer,
     "chat.new": Engine.new_chat,

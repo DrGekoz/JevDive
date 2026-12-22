@@ -347,3 +347,17 @@ body.bar-page {
     transform: rotate(1turn);
   }
 }
+
+.pill__provider {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill__provider[hidden] {
+  display: none;
+}

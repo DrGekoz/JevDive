@@ -8,8 +8,37 @@ export const CHANNELS = {
   ui: 'ui:action', // renderer -> main: window actions
 } as const;
 
-export const ENGINE_REQUESTS = ['hello', 'settings.get', 'settings.save', 'models.list', 'microphones.list', 'setup.status'] as const;
-export const ENGINE_COMMANDS = ['task.run', 'task.stop', 'task.confirm', 'chat.new', 'voice.start', 'voice.stop', 'voice.preview', 'setup.install'] as const;
+export const ENGINE_REQUESTS = [
+  'hello',
+  'settings.get',
+  'settings.save',
+  'models.list',
+  'microphones.list',
+  'setup.status',
+  'decision.status',
+  'decision.chain.set',
+  'decision.test',
+  'kev.models',
+  'kev.status',
+  'key.set',
+  'hf.search',
+  'hf.files',
+  'models.download',
+  'models.downloads',
+  'models.download.cancel',
+] as const;
+export const ENGINE_COMMANDS = [
+  'task.run',
+  'task.stop',
+  'task.confirm',
+  'chat.new',
+  'voice.start',
+  'voice.stop',
+  'voice.preview',
+  'setup.install',
+  'kev.select',
+  'kev.stop',
+] as const;
 export const UI_ACTIONS = ['bar:show', 'bar:hide', 'settings:open', 'settings:close'] as const;
 export const BAR_MODES = ['idle', 'working', 'confirm', 'done'] as const;
 
@@ -77,6 +106,78 @@ export interface SetupStatus {
   total_bytes: number;
   ready: boolean;
   busy: string | null;
+}
+
+export interface DecisionProviderRow {
+  id: string;
+  label: string;
+  kind: 'api' | 'local' | 'builtin';
+  model: string;
+  in_chain: boolean;
+  position: number;
+  has_key: boolean;
+  status: string;
+  detail: string;
+}
+
+export interface DecisionStatus {
+  chain: string[];
+  providers: DecisionProviderRow[];
+  vram_gb: number | null;
+}
+
+export interface DecisionTestResult {
+  ok: boolean;
+  provider: string;
+  selected?: string;
+  confidence?: number;
+  probabilities?: Record<string, number>;
+  model?: string;
+  kind?: string;
+  ms: number;
+  reason?: string;
+  error?: string;
+}
+
+export interface KevModel {
+  id: string;
+  label: string;
+  kind: string;
+  port: number;
+  context: number;
+  min_vram_gb: number;
+  fits: boolean;
+  downloaded: boolean;
+  filename: string;
+  running: boolean;
+  state: string;
+}
+
+export interface HfModel {
+  id: string;
+  downloads: number;
+  likes: number;
+  gated: boolean;
+  pipeline: string;
+  tags: string[];
+  updated: string;
+}
+
+export interface HfFile {
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  quant: string;
+}
+
+export interface DownloadState {
+  repo: string;
+  filename: string;
+  done: number;
+  total: number;
+  state: string;
+  error: string;
+  path: string;
 }
 
 export interface JevDiveApi {

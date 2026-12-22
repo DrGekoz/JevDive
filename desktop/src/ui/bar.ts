@@ -21,6 +21,7 @@ const confirmText = $('.confirm__text');
 const answer = $('.answer');
 const answerText = $('.answer__text');
 const pillStatus = $('.pill__status');
+const pillProvider = $('.pill__provider');
 $<HTMLImageElement>('.ask__logo').src = logo;
 
 const mics = [...document.querySelectorAll<HTMLButtonElement>('.mic')]; // the bar's and the pill's
@@ -119,7 +120,33 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
     setMode('done');
   },
   theme: (event) => applyTheme(event.theme),
+  decision: (event) => {
+    const phase = String(event.phase ?? '');
+    if (phase === 'provider') {
+      showProvider(String(event.provider ?? ''));
+    } else if (phase === 'provider_switched') {
+      const from = PROVIDER_NAMES[String(event.from ?? '')] ?? String(event.from ?? '');
+      const to = PROVIDER_NAMES[String(event.to ?? '')] ?? String(event.to ?? '');
+      const reason = String(event.reason ?? '').replace(/_/g, ' ');
+      showProvider(String(event.to ?? ''));
+      note('status', `${from} failed (${reason}) - switched to ${to}`);
+    }
+  },
 };
+
+const PROVIDER_NAMES: Record<string, string> = {
+  typesafe: 'Jev',
+  drex: 'Drex',
+  kev: 'Kev',
+  'cua-s1': 'Cua-S1',
+  openjev: 'OpenJev',
+  mock: 'Mock',
+};
+
+function showProvider(id: string): void {
+  pillProvider.textContent = id ? (PROVIDER_NAMES[id] ?? id) : '';
+  pillProvider.hidden = !id;
+}
 
 api.onEvent((event) => handlers[event.type]?.(event));
 

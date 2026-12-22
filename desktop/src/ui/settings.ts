@@ -2,6 +2,7 @@ import './fonts';
 import './settings.css';
 import logo from '../logo.png';
 import { applyTheme } from './theme';
+import { initDecisionTab, loadDecision, onDecisionEvent } from './decision';
 import type { EngineEvent, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
 
 const INSTALL: Record<string, string> = {
@@ -474,6 +475,7 @@ async function load(): Promise<void> {
   select(loaded.providers.find((p) => p.id === config.provider) ?? loaded.providers[0]);
   if (!loaded.ready) say('Pick a provider and save to get started.');
   void loadSetup();
+  void loadDecision();
 }
 
 async function save(): Promise<void> {
@@ -524,6 +526,7 @@ document.querySelector('.themes__list')!.addEventListener('change', (event) => {
 });
 
 api.onEvent((event) => {
+  if (onDecisionEvent(event)) return;
   if (event.type === 'setup') {
     onSetupEvent(event);
     return;
@@ -563,5 +566,6 @@ form.addEventListener('submit', (event) => {
   if (settings) void save();
 });
 
+initDecisionTab(say);
 showTab(storedTab() ?? 'llm');
 void load().catch((error) => say(`The engine is not answering: ${(error as Error).message}`, 'error'));
