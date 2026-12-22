@@ -163,9 +163,13 @@ Magnitude's inference engine is a separate Rust stack, not llama-server. JevDive
    their drafter method), `/api/v1/downloads` (pull a model), `/api/v1/local-models`,
    `/api/v1/model-assessments`, `/api/v1/hardware` (device selection), `/api/v1/candidates/drafters`.
 4. `config.PRESETS["magnitude"]` points at that URL and `Config.resolve()` asks
-   `magnitude.default_model()` which model is loaded when none is set. `jevdive magnitude`
-   exposes `start`, `stop`, `status`, `models`, `recommend`, `drafter`, `load`; the doctor adds a
-   Magnitude check when the provider is `magnitude`.
+   `magnitude.default_model()` which model is loaded when none is set.
+5. `magnitude.api()` is the one HTTP client: `explore` (catalog), `local_models`, `downloads`,
+   `add_model` (PUT the local-models configuration with the pinned revision and the drafter
+   choice), `start_download`, `set_drafter`, and `pull` (add + download + wait, reporting
+   progress). `jevdive magnitude` exposes `start`, `stop`, `status`, `explore`, `pull`, `models`,
+   `drafter`; the doctor adds a Magnitude check when the provider is `magnitude`. Nothing in
+   this path calls Magnitude's CLI.
 
 ## Stopping
 

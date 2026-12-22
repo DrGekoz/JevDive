@@ -1,26 +1,29 @@
-"""Magnitude: the local LLM runtime JevDive uses for local text models.
+"""Magnitude's inference engine, bundled with JevDive.
 
-Magnitude is not llama-server. It is its own Rust inference engine that picks the
-largest quant which fits this GPU, pairs each model with a drafter for
-speculative decoding (MTP, DFlash, DSpark, DFlash2, LiLiCorr), streams experts
-from RAM or disk when a model is bigger than VRAM, and serves an
-OpenAI-compatible API at http://127.0.0.1:10100/inference/v1. This module is
-the one place JevDive talks to it: the provider preset uses :data:`BASE_URL`,
-the doctor asks :func:`status`, and ``jevdive magnitude`` exposes the CLI.
+Magnitude is its own Rust inference stack, not llama-server: it picks the quant that
+fits this GPU, pairs each model with a drafter for speculative decoding (MTP, DFlash,
+DSpark, DFlash2, LiLiCorr), streams experts from RAM or disk when a model is bigger
+than VRAM, and serves an OpenAI-compatible API. JevDive ships it:
 
-The llama.cpp equivalents of those speed-ups (flash attention, KV cache type,
-``--spec-type`` with a draft model) live in :func:`jevdive.gpu.llama_args`, so
-the local Kev decision servers get the same treatment.
+* Setup installs ``magnitude-inference`` (Magnitude's ``icn-base`` release artifact,
+  pinned by SHA-256) into JevDive's tools folder and writes the ``installation.json``
+  declaration next to its ``bin/`` folder.
+* :func:`start_engine` runs it as JevDive's own sidecar with JevDive's own model store
+  and cache, on 127.0.0.1:10100 unless told otherwise.
+* Everything else here talks to the engine's HTTP API: models, the catalog
+  (:func:`explore`), adding and downloading a model (:func:`add_model`,
+  :func:`start_download`), drafter pairing (:func:`set_drafter`).
+
+Nothing here needs Magnitude's desktop app or its ``magnitude`` CLI.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,10 +32,13 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 SERVICE = "http://127.0.0.1:10100"
 BASE_URL = SERVICE + "/inference/v1"
+ENGINE_COMPONENT = "magnitude-inference"
+ENGINE_PORT = 10100
+ENGINE_INSTANCE = "jevdive"
 
 
 class MagnitudeError(RuntimeError):
-    """The Magnitude service or CLI is not available."""
+    """The engine or its API is not available."""
 
 
 @dataclass(frozen=True)
@@ -42,164 +48,10 @@ class MagnitudeStatus:
     active_model: str
     address: str
     models: int
-    engine: str = ""  # the instanceId the service reports ("jevdive" = the engine JevDive started itself)
-
-
-def executable() -> str | None:
-    """The magnitude CLI: on PATH, or where its Windows installer puts it."""
-    found = shutil.which("magnitude")
-    if found:
-        return found
-    roots = [
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Magnitude CLI",
-        Path(os.environ.get("ProgramFiles", "")) / "Magnitude CLI",
-    ]
-    for root in roots:
-        for name in ("magnitude.exe", "magnitude.cmd", "magnitude"):
-            candidate = root / name
-            if candidate.is_file():
-                return str(candidate)
-    return None
-
-
-def _run(args: list[str], timeout: float = 120.0) -> subprocess.CompletedProcess:
-    exe = executable()
-    if exe is None:
-        raise MagnitudeError("the Magnitude CLI is not installed (https://magnitude.run)")
-    try:
-        return subprocess.run(
-            [exe, *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            creationflags=CREATE_NO_WINDOW,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise MagnitudeError(f"magnitude {' '.join(args)} failed: {e}") from e
-
-
-def _json(args: list[str], timeout: float = 120.0):
-    result = _run(args, timeout=timeout)
-    text = (result.stdout or "").strip()
-    if not text:
-        raise MagnitudeError(f"magnitude {' '.join(args)} printed nothing: {(result.stderr or '').strip()[:300]}")
-    try:
-        return json.loads(text)
-    except ValueError as e:
-        raise MagnitudeError(f"magnitude {' '.join(args)} did not return JSON: {text[:200]}") from e
-
-
-def _get(path: str, timeout: float = 4.0) -> dict:
-    with urllib.request.urlopen(BASE_URL + path, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8", errors="replace"))
-
-
-def models() -> list[dict]:
-    """Models the service can serve right now (its /inference/v1/models list)."""
-    try:
-        payload = _get("/models")
-    except Exception as e:
-        raise MagnitudeError(f"Magnitude is not running on {SERVICE}: {e}") from e
-    data = payload.get("data", []) if isinstance(payload, dict) else []
-    return [m for m in data if isinstance(m, dict) and m.get("id")]
-
-
-def available() -> bool:
-    try:
-        return bool(models())
-    except MagnitudeError:
-        return False
-
-
-def status() -> MagnitudeStatus:
-    """Service state from `magnitude status`, plus the model list the API serves."""
-    running = False
-    version = ""
-    active = ""
-    address = ""
-    try:
-        text = (_run(["status"], timeout=30).stdout or "")
-    except MagnitudeError:
-        text = ""
-    for line in text.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        key, value = parts[0].lower(), parts[1].strip()
-        if key == "runtime":
-            running = value.lower().startswith("ready")
-        elif key == "version":
-            version = value
-        elif key == "active" and value.lower().startswith("model"):
-            active = value[5:].strip()
-        elif key == "address":
-            address = value
-    try:
-        listed = len(models())
-    except MagnitudeError:
-        listed = 0
-    return MagnitudeStatus(running=running, version=version, active_model=active, address=address, models=listed)
-
-
-def default_model() -> str | None:
-    """The model id for the model the service has loaded, else its first model."""
-    try:
-        listed = models()
-    except MagnitudeError:
-        return None
-    active = status().active_model
-    name = active.split(" (")[0].strip().lower() if active else ""
-    if name:
-        for m in listed:
-            if str(m.get("name", "")).strip().lower() == name:
-                return m["id"]
-    return listed[0]["id"] if listed else None
-
-
-def recommend() -> list[dict]:
-    """Magnitude's hardware-ranked recommendations for this computer."""
-    payload = _json(["models", "recommend", "--json"])
-    rows = payload.get("models", []) if isinstance(payload, dict) else []
-    return [r for r in rows if isinstance(r, dict)]
-
-
-def set_drafter(model_id: str, drafter: str = "auto") -> dict:
-    """Pair a model with a drafter ('auto', 'none', 'built-in', an id, HF ref or GGUF path)."""
-    return _json(["models", "drafter", model_id, drafter, "--json"], timeout=300)
-
-
-def load(model_id: str) -> dict:
-    """Load a model (and its drafter) for inference."""
-    return _json(["models", "load", model_id, "--json"], timeout=600)
-
-
-def stop(model_id: str | None = None) -> dict:
-    args = ["models", "stop"] + ([model_id] if model_id else []) + ["--json"]
-    return _json(args, timeout=120)
-
-
-def describe(state: MagnitudeStatus | None = None) -> str:
-    state = state or status()
-    if not state.running:
-        return f"Magnitude service is not running on {SERVICE} (start it with `magnitude serve` or the desktop app)"
-    active = state.active_model or "no model loaded"
-    kind = engine_kind(health())
-    engine = f" | engine {kind}" if kind else ""
-    return f"Magnitude {state.version or '?'} at {state.address or SERVICE} | active model {active} | {state.models} models{engine}"
+    engine: str = ""  # "bundled" = the engine JevDive started, "magnitude-service" = Magnitude's own app
 
 
 # -- the engine JevDive runs itself ------------------------------------------
-#
-# Magnitude's inference engine is a standalone native binary (magnitude-inference.exe
-# plus its NVRTC runtime and model-planning catalog) that Setup installs from
-# Magnitude's GitHub release. JevDive starts it as its own sidecar with its own
-# model store and cache, so nothing else of Magnitude needs to be installed.
-
-ENGINE_COMPONENT = "magnitude-inference"
-ENGINE_PORT = 10100
-ENGINE_INSTANCE = "jevdive"
 
 
 def engine_folder() -> Path | None:
@@ -208,10 +60,10 @@ def engine_folder() -> Path | None:
         from jevdive.setup import Setup
 
         setup = Setup()
-        component = setup.component(ENGINE_COMPONENT)
+        binary = setup.binary(setup.component(ENGINE_COMPONENT))
     except Exception:
         return None
-    return setup.binary(component).parent.parent if setup.binary(component) else None
+    return binary.parent.parent if binary else None
 
 
 def engine_exe() -> Path | None:
@@ -249,7 +101,7 @@ def health(port: int = ENGINE_PORT, timeout: float = 2.0) -> dict | None:
 
 
 def engine_kind(payload: dict | None) -> str:
-    """"bundled" for the engine JevDive starts, "magnitude-service" for Magnitude's own app."""
+    """'bundled' for the engine JevDive starts, 'magnitude-service' for Magnitude's own app."""
     if not payload:
         return ""
     if "instanceId" in payload:
@@ -349,10 +201,10 @@ def _image_of(pid: int) -> str:
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    line = (result.stdout or "").strip().splitlines()
-    if not line or not line[0].startswith('"'):
+    lines = (result.stdout or "").strip().splitlines()
+    if not lines or not lines[0].startswith('"'):
         return ""
-    return line[0].split('","')[0].strip('"').lower()
+    return lines[0].split('","')[0].strip('"').lower()
 
 
 def stop_service(port: int = ENGINE_PORT) -> bool:
@@ -378,3 +230,190 @@ def ensure_engine(port: int = ENGINE_PORT, **kwargs) -> tuple[str, subprocess.Po
     if payload:
         return f"already running ({engine_kind(payload)})", None
     return "started", start_engine(port, **kwargs)
+
+
+# -- the engine's HTTP API ----------------------------------------------------
+
+
+def api(method: str, path: str, body=None, *, port: int = ENGINE_PORT, timeout: float = 60.0):
+    """One call to the engine's API; raises MagnitudeError when it cannot be made."""
+    url = service_base(port) + path
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    request = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")[:400]
+        raise MagnitudeError(f"{method} {path} -> HTTP {e.code}: {detail}") from e
+    except Exception as e:
+        raise MagnitudeError(f"the Magnitude engine is not answering on port {port}: {e}") from e
+    if not raw.strip():
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError as e:
+        raise MagnitudeError(f"{method} {path} did not return JSON: {raw[:200]}") from e
+
+
+def service_models(port: int = ENGINE_PORT) -> list[dict]:
+    """Models the engine can serve right now (/v1/models)."""
+    payload = api("GET", "/v1/models", port=port, timeout=15)
+    data = payload.get("data", []) if isinstance(payload, dict) else []
+    return [m for m in data if isinstance(m, dict) and m.get("id")]
+
+
+def default_model(port: int = ENGINE_PORT) -> str | None:
+    """The first model the engine serves, for a provider with no model set."""
+    try:
+        listed = service_models(port)
+    except MagnitudeError:
+        return None
+    return listed[0]["id"] if listed else None
+
+
+def explore(port: int = ENGINE_PORT) -> list[dict]:
+    """The engine's catalog: models it knows how to run here, with size and drafter."""
+    payload = api("GET", "/api/v1/explore", port=port, timeout=60)
+    rows = payload.get("models", []) if isinstance(payload, dict) else []
+    return [m for m in rows if isinstance(m, dict) and m.get("id")]
+
+
+def local_models(port: int = ENGINE_PORT) -> list[dict]:
+    """Models installed on this computer (or added and waiting to download)."""
+    payload = api("GET", "/api/v1/local-models", port=port, timeout=60)
+    rows = payload.get("models", []) if isinstance(payload, dict) else []
+    return [m for m in rows if isinstance(m, dict) and m.get("modelId")]
+
+
+def downloads(port: int = ENGINE_PORT) -> list[dict]:
+    payload = api("GET", "/api/v1/downloads", port=port, timeout=30)
+    rows = payload.get("downloads", []) if isinstance(payload, dict) else []
+    return [d for d in rows if isinstance(d, dict)]
+
+
+def download_summary(download: dict) -> str:
+    """One line for a download: its state and, while it runs, bytes and speed."""
+    state = download.get("state") or {}
+    tag = state.get("_tag") or "?"
+    done = state.get("completedBytes")
+    total = state.get("totalBytes")
+    speed = state.get("bytesPerSecond")
+    if isinstance(done, int) and isinstance(total, int) and total > 0:
+        text = f"{tag} {done * 100 // total}% ({done / 1e9:.2f} of {total / 1e9:.2f} GB"
+        if isinstance(speed, (int, float)) and speed > 0:
+            text += f" at {speed / 1e6:.1f} MB/s"
+        return text + ")"
+    return str(tag)
+
+
+def _drafter_choice(drafter: str) -> dict:
+    value = (drafter or "auto").strip().lower()
+    if value in ("auto", "recommended"):
+        return {"_tag": "Auto"}
+    if value in ("none", "off"):
+        return {"_tag": "None"}
+    raise MagnitudeError("drafter must be 'auto' or 'none' (the engine picks the recommended one)")
+
+
+def set_drafter(model_id: str, drafter: str = "auto", *, port: int = ENGINE_PORT) -> dict:
+    """Pair a model with its recommended drafter (auto) or turn drafting off (none)."""
+    config = api("GET", "/api/v1/local-models/configuration", port=port)
+    if not isinstance(config, dict):
+        raise MagnitudeError("the engine returned no local-models configuration")
+    choice = _drafter_choice(drafter)
+    drafters = [d for d in config.get("drafters", []) if isinstance(d, dict) and d.get("modelId") != model_id]
+    drafters.append({"modelId": model_id, "drafter": choice})
+    config["drafters"] = drafters
+    return api("PUT", "/api/v1/local-models/configuration", config, port=port)
+
+
+def add_model(repository: str, path: str, revision: str, *, drafter: str = "auto", port: int = ENGINE_PORT) -> dict:
+    """Add a Hugging Face GGUF to the engine's model list (it still needs downloading)."""
+    config = api("GET", "/api/v1/local-models/configuration", port=port)
+    if not isinstance(config, dict):
+        raise MagnitudeError("the engine returned no local-models configuration")
+    model_id = f"hf:{repository}/{path}"
+    added = [
+        a
+        for a in config.get("added", [])
+        if isinstance(a, dict) and not (a.get("repository") == repository and a.get("path") == path)
+    ]
+    added.append({"repository": repository, "path": path, "revision": revision})
+    drafters = [d for d in config.get("drafters", []) if isinstance(d, dict) and d.get("modelId") != model_id]
+    drafters.append({"modelId": model_id, "drafter": _drafter_choice(drafter)})
+    config["added"] = added
+    config["drafters"] = drafters
+    api("PUT", "/api/v1/local-models/configuration", config, port=port)
+    return {"modelId": model_id, "repository": repository, "path": path, "revision": revision, "drafter": drafter}
+
+
+def start_download(model_id: str, *, port: int = ENGINE_PORT) -> dict:
+    payload = api("POST", "/api/v1/downloads", {"modelId": model_id}, port=port, timeout=120)
+    download = payload.get("download") if isinstance(payload, dict) else None
+    if not isinstance(download, dict):
+        raise MagnitudeError(f"the engine did not start a download for {model_id}: {json.dumps(payload)[:300]}")
+    return download
+
+
+def catalog_entry(model_id: str, port: int = ENGINE_PORT) -> dict | None:
+    """The catalog row for a model id (repository, path, revision, drafter method)."""
+    for row in explore(port):
+        if row.get("id") == model_id:
+            return row
+    return None
+
+
+def pull(model_id: str, *, drafter: str = "auto", port: int = ENGINE_PORT, wait: bool = True, progress=None) -> dict:
+    """Add a catalog model to the engine and download it (model + projector + drafter)."""
+    entry = catalog_entry(model_id, port)
+    if entry is None:
+        raise MagnitudeError(f"{model_id} is not in the engine's catalog; see `jevdive magnitude explore`")
+    quant = entry.get("quant") or {}
+    repository, path, revision = quant.get("repository"), quant.get("path"), quant.get("revision")
+    if not (repository and path and revision):
+        raise MagnitudeError(f"the catalog entry for {model_id} has no repository/path/revision")
+    add_model(repository, path, revision, drafter=drafter, port=port)
+    download = start_download(model_id, port=port)
+    if not wait:
+        return download
+    deadline = time.time() + 6 * 3600
+    while time.time() < deadline:
+        current = [d for d in downloads(port) if d.get("forModel") == model_id]
+        if progress and current:
+            progress(current[0])
+        if not current:
+            break
+        tag = ((current[0].get("state") or {}).get("_tag") or "").lower()
+        if tag in ("failed", "cancelled", "error"):
+            raise MagnitudeError(f"the download of {model_id} ended as {tag}")
+        time.sleep(2)
+    return {"modelId": model_id, "download": download}
+
+
+# -- status -------------------------------------------------------------------
+
+
+def status(port: int = ENGINE_PORT) -> MagnitudeStatus:
+    """Engine state straight from its /health and /v1/models, with no CLI involved."""
+    payload = health(port)
+    if not payload:
+        return MagnitudeStatus(running=False, version="", active_model="", address="", models=0, engine="")
+    kind = engine_kind(payload)
+    version = str(payload.get("version") or "")
+    address = str(payload.get("origin") or f"127.0.0.1:{port}")
+    try:
+        listed = service_models(port)
+    except MagnitudeError:
+        listed = []
+    active = str(listed[0].get("name") or listed[0]["id"]) if listed else ""
+    return MagnitudeStatus(running=True, version=version, active_model=active, address=address, models=len(listed), engine=kind)
+
+
+def describe(state: MagnitudeStatus | None = None) -> str:
+    state = state or status()
+    if not state.running:
+        return f"no Magnitude engine is answering on {SERVICE} (start one with `jevdive magnitude start`)"
+    active = state.active_model or "no model loaded"
+    engine = f" | engine {state.engine}" if state.engine else ""
+    return f"Magnitude engine {state.version or '?'} at {state.address or SERVICE} | active model {active} | {state.models} models{engine}"

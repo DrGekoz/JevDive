@@ -1,135 +1,187 @@
-"""The Magnitude provider: its service, its CLI and the drafter pairing."""
+"""The Magnitude engine API layer: status, catalog, adding models, downloading, drafters."""
 
 import json
-import subprocess
+import urllib.error
 
 import pytest
 
 from jevdive import magnitude
 from jevdive.config import Config
 
-STATUS_TEXT = """Magnitude service
-  Runtime         Ready
-  Owner           Desktop
-  Version         0.3.48
-  Address         127.0.0.1:10100
-  Active model    google gemma 4 7 9b (Q5_K_M)
-"""
 
-MODELS = {
-    "object": "list",
-    "data": [
-        {"id": "hf:org/gemma-4-7-9b/gemma-4-E4B-it-Q5_K_M.gguf", "name": "google gemma 4 7 9b", "context_length": 131072},
-        {"id": "hf:org/other/model.gguf", "name": "other model", "context_length": 8192},
-    ],
-}
+def fake_api(routes):
+    """A stand-in for magnitude.api: routes[(method, path)] -> payload (or a callable)."""
+    calls = []
 
-RECOMMEND = {
-    "initializing": False,
+    def api(method, path, body=None, *, port=10100, timeout=60.0):
+        calls.append((method, path, body, port))
+        handler = routes.get((method, path))
+        if handler is None:
+            raise magnitude.MagnitudeError(f"unexpected {method} {path}")
+        return handler(body) if callable(handler) else handler
+
+    api.calls = calls
+    return api
+
+
+CONFIG = {"roots": [], "added": [], "hidden": [], "drafters": [], "contexts": []}
+EXPLORE = {
     "models": [
         {
-            "base": "qwen4-35b-a3b",
-            "meetsTarget": True,
-            "model": {
-                "modelId": "hf:ISTA/Qwen4-35B-A3B/IQ3.gguf",
-                "servingState": {
-                    "speculativeMethod": {"_tag": "DFlash2"},
-                    "assessment": {"residency": {"performance": {"samples": [{"estimatedTokensPerSecond": 24.4}]}}},
-                },
+            "id": "hf:unsloth/Qwen3.5-4B-MTP-GGUF/Qwen3.5-4B-UD-Q4_K_XL.gguf",
+            "displayName": "Qwen3.5 4B",
+            "variantLabel": "Q4",
+            "quant": {
+                "repository": "unsloth/Qwen3.5-4B-MTP-GGUF",
+                "path": "Qwen3.5-4B-UD-Q4_K_XL.gguf",
+                "revision": "86835bf9949e4d14d6860f7910b1340ad4f271a9",
+                "downloadBytes": 3666233216,
             },
+            "drafter": {"method": {"_tag": "DFlash"}},
         }
-    ],
+    ]
 }
 
 
-def fake_cli(calls, stdout="", payload=None):
-    def run(args, timeout=120.0):
-        calls.append(args)
-        text = json.dumps(payload) if payload is not None else stdout
-        return subprocess.CompletedProcess(["magnitude", *args], 0, text, "")
+def test_preset_points_at_the_local_engine():
+    from jevdive.config import PRESETS
 
-    return run
-
-
-def test_preset_points_at_the_local_service():
-    base, _, env = __import__("jevdive.config", fromlist=["PRESETS"]).PRESETS["magnitude"]
+    base, _, env = PRESETS["magnitude"]
     assert base == "http://127.0.0.1:10100/inference/v1" and env is None
 
 
-def test_resolve_asks_the_service_which_model_is_loaded(monkeypatch):
-    monkeypatch.setattr(magnitude, "_run", fake_cli([], STATUS_TEXT))
-    monkeypatch.setattr(magnitude, "_get", lambda path, timeout=4.0: MODELS)
+def test_resolve_asks_the_engine_which_model_is_loaded(monkeypatch):
+    monkeypatch.setattr(magnitude, "default_model", lambda port=10100: "hf:org/m.gguf")
     base, model, key = Config(provider="magnitude").resolve()
     assert base == "http://127.0.0.1:10100/inference/v1"
-    assert model == "hf:org/gemma-4-7-9b/gemma-4-E4B-it-Q5_K_M.gguf"
-    assert key == "not-needed"
+    assert model == "hf:org/m.gguf" and key == "not-needed"
 
 
 def test_resolve_keeps_an_explicit_model(monkeypatch):
-    monkeypatch.setattr(magnitude, "_run", fake_cli([], STATUS_TEXT))
-    monkeypatch.setattr(magnitude, "_get", lambda path, timeout=4.0: MODELS)
+    monkeypatch.setattr(magnitude, "default_model", lambda port=10100: "hf:org/m.gguf")
     assert Config(provider="magnitude", model="my-model").resolve()[1] == "my-model"
 
 
-def test_status_reads_the_cli_and_counts_the_models(monkeypatch):
-    calls = []
-    monkeypatch.setattr(magnitude, "_run", fake_cli(calls, STATUS_TEXT))
-    monkeypatch.setattr(magnitude, "_get", lambda path, timeout=4.0: MODELS)
+def test_status_reads_health_and_models(monkeypatch):
+    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: {"instanceId": "jevdive", "version": "0.1.0", "origin": "http://127.0.0.1:10100"})
+    monkeypatch.setattr(magnitude, "service_models", lambda port=10100: [{"id": "hf:org/m.gguf", "name": "gemma"}])
     state = magnitude.status()
-    assert state.running is True and state.version == "0.3.48"
-    assert state.active_model == "google gemma 4 7 9b (Q5_K_M)" and state.models == 2
-    assert "0.3.48" in magnitude.describe(state) and "127.0.0.1:10100" in magnitude.describe(state)
+    assert state.running and state.version == "0.1.0" and state.models == 1
+    assert state.engine == "bundled" and state.active_model == "gemma"
+    assert "engine bundled" in magnitude.describe(state)
 
 
-def test_status_says_so_when_the_service_is_down(monkeypatch):
-    def failing_get(path, timeout=4.0):
-        raise OSError("connection refused")
-
-    monkeypatch.setattr(magnitude, "_run", fake_cli([], ""))
-    monkeypatch.setattr(magnitude, "_get", failing_get)
+def test_status_is_off_when_nothing_answers(monkeypatch):
+    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: None)
     state = magnitude.status()
-    assert state.running is False and state.models == 0
-    assert "not running" in magnitude.describe(state)
+    assert state.running is False
+    assert "no Magnitude engine" in magnitude.describe(state)
 
 
-def test_models_lists_what_the_service_serves(monkeypatch):
-    monkeypatch.setattr(magnitude, "_get", lambda path, timeout=4.0: MODELS)
-    assert [m["id"] for m in magnitude.models()][0].endswith("Q5_K_M.gguf")
-    assert magnitude.available() is True
+def test_status_names_magnitude_s_own_service(monkeypatch):
+    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: {"service": "magnitude-acn", "version": "0.3.48"})
+    monkeypatch.setattr(magnitude, "service_models", lambda port=10100: [])
+    assert magnitude.status().engine == "magnitude-service"
 
 
-def test_default_model_falls_back_to_the_first_listed(monkeypatch):
-    monkeypatch.setattr(magnitude, "_run", fake_cli([], ""))  # status unavailable
-    monkeypatch.setattr(magnitude, "_get", lambda path, timeout=4.0: {"data": MODELS["data"][1:]})
-    assert magnitude.default_model() == "hf:org/other/model.gguf"
+def test_explore_local_models_and_downloads_parse_their_payloads(monkeypatch):
+    monkeypatch.setattr(
+        magnitude,
+        "api",
+        fake_api(
+            {
+                ("GET", "/api/v1/explore"): EXPLORE,
+                ("GET", "/api/v1/local-models"): {"models": [{"modelId": "hf:org/m.gguf", "state": {"_tag": "NotInstalled"}}]},
+                ("GET", "/api/v1/downloads"): {"downloads": [{"id": "d1", "forModel": "hf:org/m.gguf"}]},
+            }
+        ),
+    )
+    assert magnitude.explore()[0]["id"].endswith("Q4_K_XL.gguf")
+    assert magnitude.local_models()[0]["modelId"] == "hf:org/m.gguf"
+    assert magnitude.downloads()[0]["id"] == "d1"
 
 
-def test_set_drafter_pairs_a_model_with_its_drafter(monkeypatch):
-    calls = []
-    monkeypatch.setattr(magnitude, "_run", fake_cli(calls, payload={"drafter": "DFlash2"}))
-    assert magnitude.set_drafter("hf:org/m.gguf", "auto") == {"drafter": "DFlash2"}
-    assert calls == [["models", "drafter", "hf:org/m.gguf", "auto", "--json"]]
+def test_add_model_merges_the_configuration_and_puts_it_back(monkeypatch):
+    api = fake_api({("GET", "/api/v1/local-models/configuration"): dict(CONFIG), ("PUT", "/api/v1/local-models/configuration"): {"ok": True}})
+    monkeypatch.setattr(magnitude, "api", api)
+    added = magnitude.add_model("unsloth/Qwen3.5-4B-MTP-GGUF", "Qwen3.5-4B-UD-Q4_K_XL.gguf", "86835bf", drafter="auto")
+    assert added["modelId"] == "hf:unsloth/Qwen3.5-4B-MTP-GGUF/Qwen3.5-4B-UD-Q4_K_XL.gguf"
+    method, path, body, _port = api.calls[1]
+    assert method == "PUT" and path == "/api/v1/local-models/configuration"
+    assert body["added"] == [{"repository": "unsloth/Qwen3.5-4B-MTP-GGUF", "path": "Qwen3.5-4B-UD-Q4_K_XL.gguf", "revision": "86835bf"}]
+    assert body["drafters"] == [{"modelId": added["modelId"], "drafter": {"_tag": "Auto"}}]
 
 
-def test_recommend_parses_the_ranking(monkeypatch):
-    calls = []
-    monkeypatch.setattr(magnitude, "_run", fake_cli(calls, payload=RECOMMEND))
-    rows = magnitude.recommend()
-    assert rows[0]["model"]["servingState"]["speculativeMethod"]["_tag"] == "DFlash2"
-    assert calls == [["models", "recommend", "--json"]]
+def test_add_model_replaces_an_existing_entry_instead_of_duplicating(monkeypatch):
+    existing = dict(CONFIG)
+    existing["added"] = [{"repository": "r", "path": "p.gguf", "revision": "old"}]
+    existing["drafters"] = [{"modelId": "hf:r/p.gguf", "drafter": {"_tag": "None"}}]
+    api = fake_api({("GET", "/api/v1/local-models/configuration"): existing, ("PUT", "/api/v1/local-models/configuration"): {"ok": True}})
+    monkeypatch.setattr(magnitude, "api", api)
+    magnitude.add_model("r", "p.gguf", "new", drafter="auto")
+    body = api.calls[1][2]
+    assert body["added"] == [{"repository": "r", "path": "p.gguf", "revision": "new"}]
+    assert body["drafters"] == [{"modelId": "hf:r/p.gguf", "drafter": {"_tag": "Auto"}}]
 
 
-def test_load_and_stop_use_the_model_id(monkeypatch):
-    calls = []
-    monkeypatch.setattr(magnitude, "_run", fake_cli(calls, payload={"ok": True}))
-    magnitude.load("hf:org/m.gguf")
-    magnitude.stop()
-    assert calls[0] == ["models", "load", "hf:org/m.gguf", "--json"]
-    assert calls[1] == ["models", "stop", "--json"]
+def test_set_drafter_pairs_or_turns_off(monkeypatch):
+    api = fake_api({("GET", "/api/v1/local-models/configuration"): dict(CONFIG), ("PUT", "/api/v1/local-models/configuration"): {"ok": True}})
+    monkeypatch.setattr(magnitude, "api", api)
+    magnitude.set_drafter("hf:r/p.gguf", "none")
+    assert api.calls[1][2]["drafters"] == [{"modelId": "hf:r/p.gguf", "drafter": {"_tag": "None"}}]
+    with pytest.raises(magnitude.MagnitudeError):
+        magnitude.set_drafter("hf:r/p.gguf", "magic")
 
 
-def test_a_missing_cli_is_a_clear_error(monkeypatch):
-    monkeypatch.setattr(magnitude, "executable", lambda: None)
+def test_start_download_posts_the_model_id(monkeypatch):
+    api = fake_api({("POST", "/api/v1/downloads"): {"download": {"id": "d1", "forModel": "hf:r/p.gguf"}}})
+    monkeypatch.setattr(magnitude, "api", api)
+    assert magnitude.start_download("hf:r/p.gguf")["id"] == "d1"
+    assert api.calls[0][2] == {"modelId": "hf:r/p.gguf"}
+
+
+def test_pull_adds_the_catalog_model_then_waits_for_its_download(monkeypatch):
+    model_id = EXPLORE["models"][0]["id"]
+    states = [
+        [{"forModel": model_id, "state": {"_tag": "Downloading", "completedBytes": 1, "totalBytes": 2}}],
+        [],
+    ]
+    api = fake_api(
+        {
+            ("GET", "/api/v1/explore"): EXPLORE,
+            ("GET", "/api/v1/local-models/configuration"): dict(CONFIG),
+            ("PUT", "/api/v1/local-models/configuration"): {"ok": True},
+            ("POST", "/api/v1/downloads"): {"download": {"id": "d1", "forModel": model_id}},
+            ("GET", "/api/v1/downloads"): lambda body: {"downloads": states.pop(0)},
+        }
+    )
+    monkeypatch.setattr(magnitude, "api", api)
+    monkeypatch.setattr(magnitude.time, "sleep", lambda seconds: None)
+    seen = []
+    result = magnitude.pull(model_id, progress=lambda d: seen.append(d["state"]["_tag"]))
+    assert result["modelId"] == model_id and seen == ["Downloading"]
+    assert any(call[0] == "PUT" for call in api.calls) and any(call[1] == "/api/v1/downloads" for call in api.calls)
+
+
+def test_pull_refuses_a_model_that_is_not_in_the_catalog(monkeypatch):
+    monkeypatch.setattr(magnitude, "api", fake_api({("GET", "/api/v1/explore"): EXPLORE}))
     with pytest.raises(magnitude.MagnitudeError) as caught:
-        magnitude.recommend()
-    assert "not installed" in str(caught.value)
+        magnitude.pull("hf:nope/none.gguf")
+    assert "not in the engine's catalog" in str(caught.value)
+
+
+def test_download_summary_shows_progress_and_speed():
+    line = magnitude.download_summary(
+        {"state": {"_tag": "Downloading", "completedBytes": 2_000_000_000, "totalBytes": 4_000_000_000, "bytesPerSecond": 12_500_000}}
+    )
+    assert "Downloading 50%" in line and "12.5 MB/s" in line
+    assert magnitude.download_summary({"state": {"_tag": "Queued"}}) == "Queued"
+
+
+def test_api_turns_http_errors_into_magnitude_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise urllib.error.HTTPError("http://x", 404, "nope", {}, None)
+
+    monkeypatch.setattr(magnitude.urllib.request, "urlopen", boom)
+    with pytest.raises(magnitude.MagnitudeError):
+        magnitude.api("GET", "/nope")

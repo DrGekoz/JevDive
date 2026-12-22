@@ -229,48 +229,59 @@ def _cmd_magnitude(args) -> int:
     from jevdive import magnitude
 
     action = args.action or "status"
+    port = args.port or magnitude.ENGINE_PORT
     try:
         if action == "status":
-            print(magnitude.describe())
+            print(magnitude.describe(magnitude.status(port)))
             return 0
-        if action == "models":
-            for m in magnitude.models():
-                context = m.get("context_length") or ""
-                print(f"{m['id']}  {m.get('name', '')}  {context}")
-            return 0
-        if action == "recommend":
-            for row in magnitude.recommend():
-                model = row.get("model") or {}
-                serving = model.get("servingState") or {}
-                samples = ((serving.get("assessment") or {}).get("residency") or {}).get("performance", {}).get("samples") or []
-                speed = samples[0].get("estimatedTokensPerSecond") if samples else None
-                method = (serving.get("speculativeMethod") or {}).get("_tag") or "None"
-                speed_text = f"{speed:.1f} tok/s" if isinstance(speed, (int, float)) else "speed ?"
-                print(f"{model.get('modelId') or row.get('base')}  {speed_text}  acceleration {method}  meets target {row.get('meetsTarget')}")
-            return 0
-        if action == "drafter":
-            if not args.model or not args.drafter:
-                raise ValueError("usage: jevdive magnitude drafter <model-id> <auto|none|built-in|drafter>")
-            print(magnitude.set_drafter(args.model, args.drafter))
-            return 0
-        if action == "load":
-            if not args.model:
-                raise ValueError("usage: jevdive magnitude load <model-id>")
-            print(magnitude.load(args.model))
+        if action == "start":
+            status, _proc = magnitude.ensure_engine(port)
+            print(f"engine {status} on port {port} ({magnitude.engine_kind(magnitude.health(port))})")
             return 0
         if action == "stop":
-            if args.model and args.model not in ("engine", "service"):
-                print(magnitude.stop(args.model))
-                return 0
-            port = args.port or magnitude.ENGINE_PORT
             stopped = magnitude.stop_service(port)
             print(f"engine stopped on port {port}" if stopped else f"no engine was listening on port {port}")
             return 0
-        if action == "start":
-            port = args.port or magnitude.ENGINE_PORT
-            status, _proc = magnitude.ensure_engine(port)
-            payload = magnitude.health(port) or {}
-            print(f"engine {status} on port {port} ({magnitude.engine_kind(payload)})")
+        if action == "models":
+            rows = magnitude.local_models(port)
+            if not rows:
+                print("no models installed yet: `jevdive magnitude explore` lists what the engine can run here")
+            for m in rows:
+                state = (m.get("state") or {}).get("_tag") or "?"
+                drafter = "drafter pending" if m.get("drafterPending") else ("drafter withheld" if m.get("drafterWithheld") else "")
+                size = m.get("sizeBytes") or 0
+                extra = f" {size / 1e9:.2f} GB" if size else ""
+                print(f"{m['modelId']}  {state}{extra}  {drafter}".rstrip())
+            return 0
+        if action in ("explore", "recommend"):
+            rows = magnitude.explore(port)
+            rows.sort(key=lambda m: ((m.get("quant") or {}).get("downloadBytes") or 0))
+            for m in rows:
+                quant = m.get("quant") or {}
+                drafter = (m.get("drafter") or {}).get("method") if isinstance(m.get("drafter"), dict) else None
+                method = (drafter or {}).get("_tag") if isinstance(drafter, dict) else "none"
+                size = (quant.get("downloadBytes") or 0) / 1e9
+                print(f"{m['id']}  {m.get('displayName', '')} {m.get('variantLabel', '')}  {size:.2f} GB  drafter {method or 'none'}")
+            return 0
+        if action == "pull":
+            if not args.model:
+                raise ValueError("usage: jevdive magnitude pull <model-id>")
+            last = [""]
+
+            def show(download: dict) -> None:
+                line = magnitude.download_summary(download)
+                if line != last[0]:
+                    last[0] = line
+                    print("  " + line, flush=True)
+
+            magnitude.pull(args.model, drafter=args.drafter or "auto", port=port, progress=show)
+            print(f"installed {args.model}")
+            return 0
+        if action == "drafter":
+            if not args.model or not args.drafter:
+                raise ValueError("usage: jevdive magnitude drafter <model-id> <auto|none>")
+            magnitude.set_drafter(args.model, args.drafter, port=port)
+            print(f"{args.model}: drafter {args.drafter}")
             return 0
         raise ValueError(f"unknown magnitude action {action!r}")
     except magnitude.MagnitudeError as e:
@@ -418,10 +429,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("gpu", help="check that local models run on the GPU (never the CPU)")
 
     p_mag = sub.add_parser("magnitude", help="the local LLM engine: status, models, recommendations, drafter")
-    p_mag.add_argument("action", nargs="?", choices=["status", "models", "recommend", "drafter", "load", "stop", "start"], default="status")
+    p_mag.add_argument("action", nargs="?", choices=["status", "models", "explore", "recommend", "pull", "drafter", "stop", "start"], default="status")
     p_mag.add_argument("--port", type=int, help="engine port (default 10100)")
     p_mag.add_argument("model", nargs="?", help="model id (drafter, load, stop)")
-    p_mag.add_argument("drafter", nargs="?", help="auto, none, built-in, a model id, an HF reference or a GGUF path")
+    p_mag.add_argument("drafter", nargs="?", help="auto (the engine's recommended drafter) or none")
 
     p_setup = sub.add_parser("setup", help="show or install JevDive's managed environment")
     p_setup.add_argument("action", nargs="?", choices=["status", "install"], default="status")

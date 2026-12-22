@@ -56,7 +56,7 @@ The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs
 - Stop any time: the shortcut again, Esc twice, or **Stop**
 - Keys in Windows Credential Manager, never in `config.json`
 - GPU-only local inference: the managed llama-server is the CUDA build, `jevdive gpu` and `jevdive doctor` verify the GPU and the CUDA build, and any launch goes through `gpu.llama_args` (`--device CUDA0 --gpu-layers 99`, flash attention on, drafter speculation when given) - there is no CPU fallback
-- Local LLMs through a bundled Magnitude engine: Setup installs `magnitude-inference` from Magnitude's release, `jevdive magnitude start` runs it as JevDive's sidecar (own model store and cache), `provider: magnitude` resolves the loaded model from it, and `jevdive magnitude` exposes status, models, recommendations and drafter pairing
+- Local LLMs through a bundled Magnitude engine: Setup installs `magnitude-inference` from Magnitude's release, `jevdive magnitude start` runs it as JevDive's sidecar (own model store and cache), `jevdive magnitude explore`/`pull` download models through the engine's own API (with drafter pairing), and `provider: magnitude` talks to it over the OpenAI-compatible API - no Magnitude app or CLI needed
 - Decision loop: reads the focused window through cua-driver, builds a closed candidate table from its controls, asks a decision model (deterministic mock, or a local Kev-4B llama-server over `/v1/systemone`), validates the answer, gates risky clicks behind Allow, clicks through the driver and verifies the change from a fresh observation
 - Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart
 - General: call toggle (default Ctrl+Shift+Space; press it again to stop), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once
@@ -84,8 +84,10 @@ jevdive decide "press Nine" --provider kev --base-url http://127.0.0.1:8010   # 
 jevdive gpu                           # GPU + CUDA llama-server check (local models never run on the CPU)
 jevdive magnitude start               # start JevDive's own Magnitude engine on 127.0.0.1:10100
 jevdive magnitude status              # the engine, version, loaded model, and whether it is ours
-jevdive magnitude recommend           # Magnitude's ranked models for this GPU, with speed and drafter method
-jevdive magnitude drafter <model> auto   # pair a model with its drafter (or none / built-in / an id)
+jevdive magnitude explore             # catalog: models this GPU can run, size, and the drafter each pairs with
+jevdive magnitude pull <model-id>     # add a catalog model and download it (model + projector + drafter)
+jevdive magnitude models              # what is installed and its state
+jevdive magnitude drafter <model> none   # pair a model with its drafter (auto) or turn drafting off
 jevdive magnitude stop                # stop the engine on the port
 ```
 
