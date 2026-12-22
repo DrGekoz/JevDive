@@ -18,11 +18,26 @@ from .models import (
     choose,
 )
 from .openjev import OpenJevConfig, OpenJevDecisionModel, OpenJevError, read_openjev_config
+from .drex import DrexConfig, DrexDecisionModel, read_drex_config
+from .typesafe import TypeSafeDecisionModel
+from .fallback import FallbackChain, Switch, classify
+from .providers import PROVIDERS, build_decision_model, build_provider, provider_names
 from .runner import Candidate, DecisionRunner, RunResult
 from .request import validate_request
 
 __all__ = [
     "Candidate",
+    "DrexConfig",
+    "DrexDecisionModel",
+    "FallbackChain",
+    "PROVIDERS",
+    "Switch",
+    "TypeSafeDecisionModel",
+    "build_decision_model",
+    "build_provider",
+    "classify",
+    "provider_names",
+    "read_drex_config",
     "DecisionKind",
     "DecisionModel",
     "DecisionRequest",

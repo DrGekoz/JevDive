@@ -434,18 +434,15 @@ class Engine:
             self.speaker.hush()
 
     def decision_provider(self):
-        """The decision model for the closed-candidate loop, from config."""
-        from jevdive.decision import MockDecisionModel, OpenJevConfig, OpenJevDecisionModel
+        """The decision model for the closed-candidate loop, from config (with its fallback chain)."""
+        from jevdive.decision import build_decision_model
 
-        name = (self.cfg.decision_provider or "mock").strip().lower()
-        if name == "mock":
-            return MockDecisionModel()
-        if name not in ("kev", "openjev"):
-            raise ValueError(f"unknown decision provider {name!r} (mock, kev or openjev)")
-        base = (self.cfg.decision_base_url or "").strip() or ("http://127.0.0.1:8010" if name == "kev" else "")
-        if not base:
-            raise ValueError("Set decision_base_url for the OpenJev-compatible endpoint")
-        return OpenJevDecisionModel(OpenJevConfig(base_url=base, model=self.cfg.decision_model or "kev", timeout_ms=30000))
+        def switched(switch) -> None:
+            self.emit({"type": "decision", "phase": "provider_switched", **switch.to_wire()})
+
+        model = build_decision_model(self.cfg, on_switch=switched)
+        self.emit({"type": "decision", "phase": "provider", "provider": getattr(model, "active_name", getattr(model, "name", "unknown"))})
+        return model
 
     def run_decision(self, msg: dict) -> dict:
         """Run one closed-candidate decision task on a window through cua-driver."""

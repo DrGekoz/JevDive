@@ -352,23 +352,19 @@ def _cmd_decide(args) -> int:
     cfg = load_config()
     if args.provider:
         cfg.decision_provider = args.provider
+    if args.fallback:
+        cfg.decision_fallback = args.fallback
     if args.base_url:
         cfg.decision_base_url = args.base_url
     if args.model:
         cfg.decision_model = args.model
     from jevdive import context as ctx
-    from jevdive.decision import MockDecisionModel, OpenJevConfig, OpenJevDecisionModel
+    from jevdive.decision import build_decision_model
 
-    name = (cfg.decision_provider or "mock").strip().lower()
-    if name == "mock":
-        model = MockDecisionModel()
-    elif name in ("kev", "openjev"):
-        base = (cfg.decision_base_url or "").strip() or ("http://127.0.0.1:8010" if name == "kev" else "")
-        if not base:
-            raise ValueError("--base-url is required for openjev")
-        model = OpenJevDecisionModel(OpenJevConfig(base_url=base, model=cfg.decision_model or "kev", timeout_ms=30000))
-    else:
-        raise ValueError(f"unknown decision provider {name!r} (mock, kev or openjev)")
+    def switched(switch) -> None:
+        print("  provider switched: " + " ".join(f"{k}={v}" for k, v in switch.to_wire().items()), file=sys.stderr)
+
+    model = build_decision_model(cfg, on_switch=switched)
 
     window = args.window_id or ctx.foreground_handle() or 0
     pid = args.pid or ctx.window_process(window) or 0
@@ -418,7 +414,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_decide = sub.add_parser("decide", help="run one decision-loop task on a window through cua-driver")
     p_decide.add_argument("goal", nargs="+")
-    p_decide.add_argument("--provider", choices=["mock", "kev", "openjev"], help="decision provider (default: config)")
+    p_decide.add_argument("--provider", choices=["mock", "kev", "openjev", "drex", "typesafe"], help="decision provider (default: config)")
+    p_decide.add_argument("--fallback", help="comma-separated providers tried in order when the primary fails")
     p_decide.add_argument("--base-url", help="System One endpoint, e.g. http://127.0.0.1:8010 for Kev")
     p_decide.add_argument("--model", help="model name sent to the endpoint (default kev)")
     p_decide.add_argument("--pid", type=int, help="target process id (default: the focused window)")

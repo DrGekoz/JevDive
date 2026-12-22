@@ -119,8 +119,10 @@ user allows or denies the step in the bar.
    the compact value-free elements, the bounded history (last 8) and candidate
    IDs with descriptions. `validate_request` checks it before anything is sent.
 4. A decision model answers with probabilities over exactly those IDs: the mock
-   (first action candidate), or `OpenJevDecisionModel` posting to a System One
-   endpoint (`/v1/systemone`) such as a local Kev-4B llama-server.
+   (first action candidate), `OpenJevDecisionModel` posting to a System One
+   endpoint (`/v1/systemone`) such as a local Kev-4B llama-server,
+   `DrexDecisionModel` (nace.ai, `NACE_API_KEY`, optional screenshot in `images`),
+   or `TypeSafeDecisionModel` (the `typesafe_sdk` client, observation as text).
 5. `choose` accepts only a unique argmax with unit mass in [0, 1]; `selected`,
    `reobserve`, `abstain` and `error` are the only outcomes, and only `selected`
    can dispatch. A minimum score (0.55) and margin (0.15) are applied after that.
@@ -130,9 +132,33 @@ user allows or denies the step in the bar.
    driver refused, or the model abstained all mean no dispatch.
 
 Engine command: `decision.run {goal, pid?, window_id?}` (defaults to the focused
-window). Terminal: `jevdive decide "press Seven" --provider mock|kev|openjev`.
-Config: `decision_provider`, `decision_base_url`, `decision_model`,
-`decision_min_score`, `decision_min_margin`, `decision_max_steps`.
+window). Terminal: `jevdive decide "press Seven" --provider mock|kev|openjev|drex|typesafe [--fallback a,b]`.
+Config: `decision_provider`, `decision_fallback`, `decision_base_url`,
+`decision_model`, `decision_min_score`, `decision_min_margin`, `decision_max_steps`.
+
+### Fallback chain
+
+`decision/providers.py: build_decision_model(cfg)` returns the single configured
+provider, or an ordered `FallbackChain` when `decision_fallback` lists more
+(`decision_provider` first, then the list, deduplicated). `FallbackChain.score`
+calls the active provider directly and validates its scores with the vendored
+`choose`, so:
+
+* a provider failure advances the chain - `classify(error)` maps an `OpenJevError`
+  (timeout, HTTP 402 -> `quota`, 429 -> `rate_limit`, 401/403 -> `setup`, other
+  HTTP -> `transport`, invalid/oversized response -> `malformed`, bad URL/key ->
+  `setup`), a `GpuError`/`MagnitudeError` or a config `ValueError` to `setup`,
+  socket timeouts to `timeout`, connection errors to `transport`, and a malformed
+  score to `malformed`;
+* a valid answer never does - `abstain`, `reobserve` and a low-confidence
+  `selected` stay on the current provider, and `OptionLimitError` is re-raised
+  (the caller's problem, not the provider's);
+* the last provider's error propagates so the runner reports it;
+* every switch is a `Switch(at, from_provider, to_provider, reason, detail)`,
+  kept in `chain.switches` and passed to `on_switch` (the engine emits
+  `decision.provider_switched`, the CLI prints it). The chain stays on the new
+  provider for the rest of the task; the goal and history carry over because
+  they live in each request.
 
 ## Local models run on the GPU, never the CPU
 

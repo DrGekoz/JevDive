@@ -66,6 +66,7 @@ class Config:
     # action; "kev" is a local Kev llama-server (/v1/systemone); "openjev" is any
     # System One endpoint.
     decision_provider: str = "mock"
+    decision_fallback: str = ""  # comma-separated providers tried, in order, when the primary fails
     decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
     decision_model: str = "kev"
     decision_min_score: float = 0.55
