@@ -69,6 +69,7 @@ class Config:
     decision_fallback: str = ""  # comma-separated providers tried, in order, when the primary fails
     decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
     decision_model: str = "kev"
+    llm_chain: str = ""  # comma-separated LLM providers tried in order when composing text (empty: the active one)
     kev_model: str = ""  # the local decision model to run (kev-4b, kev-9b, kev-27b, kev-0.8b, cua-s1)
     kev_models_dir: str = ""  # where the Kev GGUFs live; empty means <data>/models/kev
     decision_min_score: float = 0.55

@@ -145,6 +145,8 @@ class DecisionRunner:
         history_limit: int = HISTORY_LIMIT,
         postcondition: Postcondition = window_changed,
         max_candidates: int = MAX_CANDIDATES,
+        compose: Callable[[str, list[dict[str, str]]], str] | None = None,
+        review: Callable[[str], str | None] | None = None,
     ) -> None:
         self.driver = driver
         self.model = model
@@ -159,6 +161,11 @@ class DecisionRunner:
         self.history_limit = history_limit
         self.postcondition = postcondition
         self.max_candidates = max_candidates
+        # type-text: the LLM composes the literal text (compose(goal, history) -> text);
+        # review(text) is the Allow gate that can edit it (None = denied). Without
+        # compose there is no type-text candidate and the loop is unchanged.
+        self.compose = compose
+        self.review = review
 
     # -- observation -------------------------------------------------------------
 
@@ -190,6 +197,13 @@ class DecisionRunner:
                     control=control,
                 )
             )
+        if self.compose is not None:
+            rows.append(
+                Candidate(
+                    "type-text",
+                    "Write the text the goal asks for with the LLM and type it into the focused field.",
+                )
+            )
         rows.append(Candidate("reobserve", "Look again before acting; the current view may be stale."))
         rows.append(Candidate("abstain", "Stop without acting; nothing here matches the goal."))
         return rows
@@ -214,6 +228,63 @@ class DecisionRunner:
             "elements": elements,
             "progress": [],
         }
+
+    # -- type-text: the LLM writes the literal text, the runner types it ---------
+
+    def _type_tool(self) -> str:
+        """The driver tool that types text into the focused field."""
+        tools = getattr(self.driver, "tools", None) or {}
+        for name in ("type_text", "type", "write_text", "set_value"):
+            if name in tools:
+                return name
+        return "type_text"
+
+    def _type_text(
+        self,
+        goal: str,
+        step: int,
+        before: NativeObservation,
+        pid: int,
+        window_id: int,
+        history: list[dict[str, str]],
+        last_model: str,
+    ) -> RunResult | None:
+        """Compose the text with the LLM, gate it, type it, verify. None means keep going."""
+        assert self.compose is not None
+        try:
+            text = (self.compose(goal, list(history)) or "").strip()
+        except Exception as error:  # every LLM in the chain failed: the task carries on
+            self.on_event({"type": "decision", "step": step, "phase": "compose_failed", "detail": str(error)[:200]})
+            history.append({"selected_id": "type-text", "outcome": "failed"})
+            return None
+        if not text:
+            history.append({"selected_id": "type-text", "outcome": "failed"})
+            return None
+        if self.review is not None:  # the Allow gate shows the text and lets the user edit it
+            edited = self.review(text)
+            if edited is None:
+                self.on_event({"type": "decision", "step": step, "phase": "denied", "selected_id": "type-text"})
+                return RunResult("denied", step, "The user did not allow the text", last_model, history)
+            text = edited.strip() or text
+        self.on_event({"type": "decision", "step": step, "phase": "acting", "selected_id": "type-text", "tool": self._type_tool(), "text": text[:200]})
+        try:
+            self.driver.call(
+                self._type_tool(),
+                {"pid": pid, "window_id": window_id, "text": text, "delivery_mode": "background"},
+                timeout=60.0,
+            )
+        except Exception as error:
+            self.on_event({"type": "decision", "step": step, "phase": "action_failed", "selected_id": "type-text", "detail": str(error)[:200]})
+            history.append({"selected_id": "type-text", "outcome": "failed"})
+            return None
+        after = self.observe(pid, window_id)
+        candidate = Candidate("type-text", "Typed the composed text", tool=self._type_tool())
+        ok, detail = self.postcondition(before, after, candidate)
+        self.on_event({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": "type-text", "detail": detail})
+        history.append({"selected_id": "type-text", "outcome": "verified" if ok else "no_change"})
+        if ok:
+            return RunResult("verified", step, detail, last_model, history)
+        return None
 
     # -- the loop ----------------------------------------------------------------
 
@@ -252,7 +323,7 @@ class DecisionRunner:
                 return RunResult("abstained", step, "The model abstained", last_model, history)
 
             selected = next((c for c in candidates if c.id == decision.selected_id), None)
-            if selected is None or selected.tool is None:  # reobserve, or an ID outside the table
+            if selected is None or (selected.tool is None and selected.id != "type-text"):  # reobserve, or an ID outside the table
                 history.append({"selected_id": decision.selected_id or "reobserve", "outcome": "reobserve"})
                 continue
 
@@ -261,6 +332,12 @@ class DecisionRunner:
             if top < self.min_score or top - runner_up < self.min_margin:
                 self.on_event({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected.id, "score": top, "margin": top - runner_up})
                 history.append({"selected_id": selected.id, "outcome": "reobserve"})
+                continue
+
+            if selected.id == "type-text":
+                outcome = self._type_text(goal, step, before, pid, window_id, history, last_model)
+                if outcome is not None:
+                    return outcome
                 continue
 
             if selected.risk:

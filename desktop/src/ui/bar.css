@@ -361,3 +361,21 @@ body.bar-page {
 .pill__provider[hidden] {
   display: none;
 }
+
+.confirm__edit {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-inner);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.confirm__edit[hidden] {
+  display: none;
+}

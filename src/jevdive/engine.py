@@ -220,6 +220,7 @@ class Engine:
     _listen_lock: threading.Lock = field(default_factory=threading.Lock)  # listen/stop never overlap
     _confirm: threading.Event = field(default_factory=threading.Event)
     _confirm_ok: bool = False
+    _confirm_text: str | None = None  # the edited text from an editable Allow gate
     decision_running: bool = False
     decision_stop: threading.Event = field(default_factory=threading.Event)
     downloads: dict = field(default_factory=dict)  # repo/filename -> decision_tab.Download
@@ -631,6 +632,8 @@ class Engine:
                     min_score=self.cfg.decision_min_score,
                     min_margin=self.cfg.decision_min_margin,
                     max_steps=self.cfg.decision_max_steps,
+                    compose=self.compose_text,
+                    review=self.ask_text,
                 )
                 result = runner.run(goal, pid, window)
             self.emit({"type": "decision", "phase": "done", **result.to_wire()})
@@ -644,6 +647,34 @@ class Engine:
             self.decision_running = False
             self.emit({"type": "working", "on": False})
             self.emit({"type": "finished", "answer": answer})
+
+    def compose_text(self, goal: str, history: list[dict[str, str]]) -> str:
+        """The type-text candidate's text: the LLM chain writes it, nothing else."""
+        from jevdive.composer import compose
+
+        context = "; ".join(f"{item.get('selected_id')}: {item.get('outcome')}" for item in history[-4:])
+        result = compose(
+            self.cfg,
+            goal,
+            context=context,
+            on_switch=lambda switch: self.emit({"type": "decision", "phase": "llm_switched", **switch.to_wire()}),
+        )
+        return str(result.get("text") or "")
+
+    def ask_text(self, text: str) -> str | None:
+        """The Allow gate for composed text: show it, let the user edit it, None when denied."""
+        self._confirm.clear()
+        self._confirm_ok = False
+        self._confirm_text = None
+        self.asking = True
+        self.emit({"type": "confirm", "text": "Type this text into the focused field?", "editable": True, "draft": text})
+        try:
+            self._confirm.wait(CONFIRM_TIMEOUT)
+        finally:
+            self.asking = False
+        if not (self._confirm_ok and not (self.agent and self.agent.stop_event.is_set())):
+            return None
+        return self._confirm_text if self._confirm_text is not None else text
 
     def stop(self, msg: dict) -> None:
         if self.decision_running:
@@ -662,6 +693,8 @@ class Engine:
 
     def confirm_answer(self, msg: dict) -> None:
         self._confirm_ok = bool(msg.get("ok"))
+        text = msg.get("text")
+        self._confirm_text = text if isinstance(text, str) else None
         self._confirm.set()
 
     def voice_start(self, _msg: dict) -> None:

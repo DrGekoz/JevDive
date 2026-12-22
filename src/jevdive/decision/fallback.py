@@ -188,5 +188,42 @@ class FallbackChain:
         raise RuntimeError("the fallback chain ran out of providers")
 
 
+def run_chain(
+    providers: Iterable[Any],
+    call: Callable[[Any], Any],
+    *,
+    on_switch: Callable[[Switch], None] | None = None,
+    clock: Callable[[], float] = time.time,
+) -> Any:
+    """Call ``call(provider)`` down an ordered list; a classified failure moves to the next.
+
+    This is the same failover rule as FallbackChain, for work that is not a
+    DecisionModel.score() call (the LLM text composer): a setup, transport,
+    timeout, rate-limit, quota or malformed failure advances, anything else is
+    raised, and the last provider's error propagates.
+    """
+    ordered = tuple(providers)
+    if not ordered:
+        raise ValueError("a fallback chain needs at least one provider")
+    last = len(ordered) - 1
+    for index, provider in enumerate(ordered):
+        try:
+            return call(provider)
+        except Exception as error:
+            reason = classify(error)
+            if reason is None or index == last:
+                raise
+            switch = Switch(
+                at=clock(),
+                from_provider=str(getattr(provider, "name", provider)),
+                to_provider=str(getattr(ordered[index + 1], "name", ordered[index + 1])),
+                reason=reason,
+                detail=str(error)[:200],
+            )
+            if on_switch is not None:
+                on_switch(switch)
+    raise RuntimeError("the fallback chain ran out of providers")
+
+
 def chain_names(chain: FallbackChain) -> list[str]:
     return [str(getattr(p, "name", "unknown")) for p in chain.providers]

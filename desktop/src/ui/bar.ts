@@ -18,6 +18,7 @@ const context = $('.context');
 const feed = $('.feed');
 const confirmBox = $('.confirm');
 const confirmText = $('.confirm__text');
+const confirmEdit = $<HTMLTextAreaElement>('.confirm__edit');
 const answer = $('.answer');
 const answerText = $('.answer__text');
 const pillStatus = $('.pill__status');
@@ -77,7 +78,9 @@ function clearRun(): void {
 }
 
 function decide(ok: boolean): void {
-  api.command('task.confirm', { ok });
+  const payload: Record<string, string | boolean> = { ok };
+  if (!confirmEdit.hidden) payload.text = confirmEdit.value; // the edited text from the Allow gate
+  api.command('task.confirm', payload);
   setMode('working');
 }
 
@@ -97,6 +100,12 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
   error: (event) => note('error', String(event.text ?? '')),
   confirm: (event) => {
     confirmText.textContent = String(event.text ?? '');
+    const editable = Boolean(event.editable);
+    confirmEdit.hidden = !editable;
+    if (editable) {
+      confirmEdit.value = String(event.draft ?? '');
+      setTimeout(() => confirmEdit.focus(), 0);
+    }
     setMode('confirm');
   },
   recording: (event) => setListening(Boolean(event.on)),
