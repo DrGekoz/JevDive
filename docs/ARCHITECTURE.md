@@ -288,6 +288,24 @@ Desktop: `desktop/src/ui/voice.ts` renders the Voice & STT tab's model list
 Running badges, Download / Use buttons), the sidecar status row (Start/Stop),
 the last partial/final text, and the microphone level bar fed by `level` events.
 
+### Live partials in the decision loop
+
+`Engine._stt_event` handles every jevdive-stt line: it re-emits
+`{"type": "stt", "event": "partial"|"final", ...}` and records the newest text as
+`live_transcript = {"text", "partial", "seq"}` (seq counts up). A partial or final
+with no decision run in progress starts one (`run_decision`) on that text; with
+wake-word mode on, the text must start with the wake word first (the wake word is
+stripped, and "Jev." alone just wakes the bar).
+
+`DecisionRunner(live=engine.live_update)` polls `live()` at the top of every step:
+a new seq becomes the goal for that step (`phase: "goal"`, `partial: true|false`)
+and leaves one history marker `{"selected_id": "transcript", "outcome":
+"partial"}`. The final for the same utterance replaces that marker's outcome with
+`"final"` in place (once - a repeated final is a no-op, and a late partial never
+overwrites a final). The request's history is validated to those two keys, so the
+marker travels with every later step. Non-streaming models still use the batch
+`transcribe_file` path and produce the same end state.
+
 ## Local models run on the GPU, never the CPU
 
 `gpu.py` is the single gate. `require_gpu()` fails closed when nvidia-smi reports no NVIDIA GPU;

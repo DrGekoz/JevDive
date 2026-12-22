@@ -147,6 +147,7 @@ class DecisionRunner:
         max_candidates: int = MAX_CANDIDATES,
         compose: Callable[[str, list[dict[str, str]]], str] | None = None,
         review: Callable[[str], str | None] | None = None,
+        live: Callable[[], Mapping[str, Any] | None] | None = None,
     ) -> None:
         self.driver = driver
         self.model = model
@@ -166,6 +167,11 @@ class DecisionRunner:
         # compose there is no type-text candidate and the loop is unchanged.
         self.compose = compose
         self.review = review
+        # live(): the newest speech text as {"text", "partial", "seq"}, or None. A new
+        # seq becomes the goal for the next step, so the loop can act on a partial
+        # before the sentence ends; the final replaces the partial's history marker.
+        self.live = live
+        self._live_seq: Any = None
 
     # -- observation -------------------------------------------------------------
 
@@ -228,6 +234,45 @@ class DecisionRunner:
             "elements": elements,
             "progress": [],
         }
+
+    # -- live speech: a partial steers the goal, a final replaces it -------------
+
+    def _apply_live_goal(self, goal: str, step: int, history: list[dict[str, str]]) -> str:
+        """Take the newest speech text, if any, as the goal and note it in the history."""
+        if self.live is None:
+            return goal
+        update = self.live()
+        if not isinstance(update, Mapping):
+            return goal
+        seq = update.get("seq")
+        if seq == self._live_seq:
+            return goal
+        text = str(update.get("text") or "").strip()
+        if not text:
+            return goal
+        self._live_seq = seq
+        partial = bool(update.get("partial"))
+        if text != goal:
+            goal = text
+            self.on_event({"type": "decision", "step": step, "phase": "goal", "goal": goal[:200], "partial": partial})
+        self._note_transcript(history, partial)
+        return goal
+
+    @staticmethod
+    def _note_transcript(history: list[dict[str, str]], partial: bool) -> None:
+        """One transcript marker in the history: a final replaces its partial, once."""
+        marker = "partial" if partial else "final"
+        for index in range(len(history) - 1, -1, -1):
+            entry = history[index]
+            if entry.get("selected_id") != "transcript":
+                continue
+            if entry.get("outcome") == marker:
+                return
+            if partial:
+                return  # a late partial never overwrites a final
+            history[index] = {"selected_id": "transcript", "outcome": "final"}
+            return
+        history.append({"selected_id": "transcript", "outcome": marker})
 
     # -- type-text: the LLM writes the literal text, the runner types it ---------
 
@@ -294,6 +339,7 @@ class DecisionRunner:
         for step in range(1, self.max_steps + 1):
             if self.should_stop():
                 return RunResult("stopped", step - 1, "Stopped by the user", last_model, history)
+            goal = self._apply_live_goal(goal, step, history)
             started = time.monotonic()
             before = self.observe(pid, window_id)
             candidates = self.candidates(before, window_id, goal)

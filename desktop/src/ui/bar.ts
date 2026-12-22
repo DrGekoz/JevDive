@@ -128,6 +128,10 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
     answerText.toggleAttribute('hidden', !text);
     setMode('done');
   },
+  stt: (event) => {
+    const kind = String(event.event ?? '');
+    if (kind === 'partial' || kind === 'final') heard.textContent = String(event.text ?? '');
+  },
   theme: (event) => applyTheme(event.theme),
   decision: (event) => {
     const phase = String(event.phase ?? '');

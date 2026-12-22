@@ -224,6 +224,8 @@ class Engine:
     decision_running: bool = False
     decision_stop: threading.Event = field(default_factory=threading.Event)
     downloads: dict = field(default_factory=dict)  # repo/filename -> decision_tab.Download
+    live_transcript: dict | None = None  # the newest speech text: {"text", "partial", "seq"}
+    live_seq: int = 0
 
     # -- protocol --------------------------------------------------------------
 
@@ -693,17 +695,46 @@ class Engine:
         if previous is not None:
             previous.stop()
 
-        def on_event(event: dict) -> None:
-            payload = {key: value for key, value in event.items() if key != "type"}
-            self.emit({"type": "stt", "event": str(event.get("type") or ""), **payload})
-
-        sidecar = stt_sidecar.Sidecar(model, on_event=on_event, binary_path=msg.get("binary") or None)
+        sidecar = stt_sidecar.Sidecar(model, on_event=self._stt_event, binary_path=msg.get("binary") or None)
         sidecar.start()
         self._stt = sidecar
         self.cfg.stt_model = model
         self.save(self.cfg)
         atexit.register(sidecar.stop)
         return sidecar.status()
+
+    def _stt_event(self, event: dict) -> None:
+        """One jevdive-stt event: a partial drives the decision loop at once, a final settles it."""
+        kind = str(event.get("type") or "")
+        payload = {key: value for key, value in event.items() if key != "type"}
+        self.emit({"type": "stt", "event": kind, **payload})
+        if kind not in ("partial", "final"):
+            return
+        text = str(event.get("text") or "").strip()
+        if not text:
+            return
+        self.live_seq += 1
+        self.live_transcript = {"text": text, "partial": kind == "partial", "seq": self.live_seq}
+        if self.cfg.wake_word and not self.decision_running and time.monotonic() > self.awake_until:
+            match = WAKE.match(text)
+            if match is None:  # not said to JevDive
+                return
+            text = match.group(1).strip()
+            if not text:
+                self.wake()
+                self.emit({"type": "summon", "label": ""})
+                return
+            self.live_transcript = {"text": text, "partial": kind == "partial", "seq": self.live_seq}
+        if self.decision_running or self.running:
+            return  # the running loop picks the new text up through live_update
+        try:
+            self.run_decision({"goal": text})
+        except Exception as error:  # nothing to act on yet (no window, provider not set): the final will try again
+            log.info("speech did not start a decision: %s", error)
+
+    def live_update(self) -> dict | None:
+        """What the decision runner polls for live speech text."""
+        return self.live_transcript
 
     def stt_stop(self, _msg: dict) -> dict:
         sidecar = getattr(self, "_stt", None)
@@ -828,6 +859,7 @@ class Engine:
                     max_steps=self.cfg.decision_max_steps,
                     compose=self.compose_text,
                     review=self.ask_text,
+                    live=self.live_update,
                 )
                 result = runner.run(goal, pid, window)
             self.emit({"type": "decision", "phase": "done", **result.to_wire()})
