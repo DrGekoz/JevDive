@@ -873,3 +873,25 @@ def test_keybinds_and_theme_survive_a_restart(tmp_path):
     assert shell.reply_to(1)["ok"] is True
     reloaded = load_config(path)  # what the next engine start reads
     assert (reloaded.hotkey, reloaded.stop_key, reloaded.theme) == ("<ctrl>+<alt>+o", "f12", "night")
+
+
+def test_decision_run_validates_goal_and_provider():
+    shell = Shell()
+    shell.send(type="decision.run", id=1)
+    assert "goal is required" in shell.reply_to(1)["error"]
+    shell.send(type="decision.run", id=2, goal="press Seven", pid=10, window_id=20)
+    reply = shell.reply_to(2)
+    assert reply["ok"] is True and reply["result"]["pid"] == 10  # the mock provider needs no model
+
+
+def test_decision_run_refuses_an_unknown_provider():
+    shell = Shell(cfg=Config(provider="openai", model="m", decision_provider="telepathy"))
+    shell.send(type="decision.run", id=1, goal="press Seven", pid=10, window_id=20)
+    assert "unknown decision provider" in shell.reply_to(1)["error"]
+
+
+def test_stop_ends_a_running_decision_task():
+    shell = Shell()
+    shell.engine.decision_running = True
+    shell.send(type="task.stop")
+    assert shell.engine.decision_stop.is_set()

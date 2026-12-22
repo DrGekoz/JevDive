@@ -232,6 +232,51 @@ def _size(count: int) -> str:
     return f"{value:.1f} GB"
 
 
+def _cmd_decide(args) -> int:
+    """One closed-candidate decision task from the terminal."""
+    from jevdive.decision import DecisionRunner, Driver
+
+    cfg = load_config()
+    if args.provider:
+        cfg.decision_provider = args.provider
+    if args.base_url:
+        cfg.decision_base_url = args.base_url
+    if args.model:
+        cfg.decision_model = args.model
+    from jevdive import context as ctx
+    from jevdive.decision import MockDecisionModel, OpenJevConfig, OpenJevDecisionModel
+
+    name = (cfg.decision_provider or "mock").strip().lower()
+    if name == "mock":
+        model = MockDecisionModel()
+    elif name in ("kev", "openjev"):
+        base = (cfg.decision_base_url or "").strip() or ("http://127.0.0.1:8010" if name == "kev" else "")
+        if not base:
+            raise ValueError("--base-url is required for openjev")
+        model = OpenJevDecisionModel(OpenJevConfig(base_url=base, model=cfg.decision_model or "kev", timeout_ms=30000))
+    else:
+        raise ValueError(f"unknown decision provider {name!r} (mock, kev or openjev)")
+
+    window = args.window_id or ctx.foreground_handle() or 0
+    pid = args.pid or ctx.window_process(window) or 0
+    if not pid or not window:
+        raise ValueError("No window to work on: pass --pid and --window-id, or focus the window first")
+
+    def show(event: dict) -> None:
+        if event.get("phase") in ("decided", "acting", "verified", "unverified", "low_confidence", "denied", "action_failed"):
+            print("  ", " ".join(f"{k}={v}" for k, v in event.items() if k not in ("type", "probabilities", "ms")), file=sys.stderr)
+
+    def confirm(text: str) -> bool:
+        return args.yes or input(f"{text} [y/N] ").strip().lower() in ("y", "yes")
+
+    with Driver() as driver:
+        runner = DecisionRunner(driver, model, on_event=show, confirm=confirm, min_score=cfg.decision_min_score,
+                                min_margin=cfg.decision_min_margin, max_steps=args.max_steps or cfg.decision_max_steps)
+        result = runner.run(" ".join(args.goal), pid, window)
+    print(f"{result.outcome}: {result.detail}")
+    return 0 if result.outcome == "verified" else 1
+
+
 def _cmd_engine(_args) -> int:
     from jevdive.engine import serve
 
@@ -258,12 +303,22 @@ def main(argv: list[str] | None = None) -> int:
     p_doc = sub.add_parser("doctor", help="check your setup")
     p_doc.add_argument("--ping", action="store_true", help="also send a tiny request to the model")
 
+    p_decide = sub.add_parser("decide", help="run one decision-loop task on a window through cua-driver")
+    p_decide.add_argument("goal", nargs="+")
+    p_decide.add_argument("--provider", choices=["mock", "kev", "openjev"], help="decision provider (default: config)")
+    p_decide.add_argument("--base-url", help="System One endpoint, e.g. http://127.0.0.1:8010 for Kev")
+    p_decide.add_argument("--model", help="model name sent to the endpoint (default kev)")
+    p_decide.add_argument("--pid", type=int, help="target process id (default: the focused window)")
+    p_decide.add_argument("--window-id", type=int, help="target window handle (default: the focused window)")
+    p_decide.add_argument("--max-steps", type=int, default=0)
+    p_decide.add_argument("-y", "--yes", action="store_true", help="approve risky actions without asking")
+
     p_setup = sub.add_parser("setup", help="show or install JevDive's managed environment")
     p_setup.add_argument("action", nargs="?", choices=["status", "install"], default="status")
     p_setup.add_argument("ids", nargs="*", help="components to install (default: everything)")
 
     args = parser.parse_args(argv)
-    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup}
+    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup, "decide": _cmd_decide}
     if args.command is None:  # the desktop app lives in desktop/ and starts the engine itself
         parser.print_help()
         return 0

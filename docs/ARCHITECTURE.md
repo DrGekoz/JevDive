@@ -16,7 +16,7 @@ anything.
 
 ```
 src/jevdive/
-  cli.py        entry point: engine, run, init, doctor
+  cli.py        entry point: engine, run, decide, init, doctor, setup
   engine.py     `jevdive engine`: JSON lines on stdin/stdout for the desktop app
   config.py     Config dataclass, provider presets, ~/.jevdive/config.json
   secrets.py    API keys in the OS keychain (keyring)
@@ -32,6 +32,14 @@ src/jevdive/
   speech.py     captions said out loud, with the optional speak extra
   parakeet.py   on-device speech-to-text
   elements.py   the controls on screen, through UI Automation
+  decision/     the closed-candidate decision loop (vendored from cua jev-use):
+                request.py (validate_request, provider_observation), models.py
+                (DecisionRequest, choose, the four outcome kinds, MockDecisionModel),
+                openjev.py (System One HTTP adapter used for local Kev), native.py +
+                native_roles.py (eligible UIA controls, stable IDs, risk phrases),
+                action_policy.py + regions.py (capture-bound visual regions),
+                driver.py (cua-driver over MCP stdio), runner.py (DecisionRunner)
+  setup.py      managed venv + pinned llama-server and cua-driver under the app data dir
 desktop/src/
   main.ts       windows (bar, overlay, settings, beacon), tray, engine process
   engine.ts     starts `jevdive engine` and speaks its protocol
@@ -94,6 +102,33 @@ desktop app in screen pixels, and the overlay window maps them to its own.
 Every thread reports to the desktop app by writing one JSON event per line to
 stdout. Confirmation blocks the agent worker on a `threading.Event` until the
 user allows or denies the step in the bar.
+
+## Decision loop
+
+`DecisionRunner` (decision/runner.py) owns one closed-candidate task on a window:
+
+1. `get_window_state` through cua-driver gives the UIA tree and a snapshot id.
+2. `eligible_controls` turns enabled, on-screen, labelled elements into stable IDs
+   (`ax:<role_class>:<slug>`), ordered by how many goal words their label shares,
+   capped at 24, plus `reobserve` and `abstain`.
+3. The request (`cua.jev_choice_request_v2`) carries only the goal, capture id,
+   the compact value-free elements, the bounded history (last 8) and candidate
+   IDs with descriptions. `validate_request` checks it before anything is sent.
+4. A decision model answers with probabilities over exactly those IDs: the mock
+   (first action candidate), or `OpenJevDecisionModel` posting to a System One
+   endpoint (`/v1/systemone`) such as a local Kev-4B llama-server.
+5. `choose` accepts only a unique argmax with unit mass in [0, 1]; `selected`,
+   `reobserve`, `abstain` and `error` are the only outcomes, and only `selected`
+   can dispatch. A minimum score (0.55) and margin (0.15) are applied after that.
+6. Risky labels (delete, send, buy, close...) wait for the Allow gate first.
+7. One `click` by `element_token` (background delivery) is dispatched; a fresh
+   `get_window_state` then verifies the window changed. Nothing changed, the
+   driver refused, or the model abstained all mean no dispatch.
+
+Engine command: `decision.run {goal, pid?, window_id?}` (defaults to the focused
+window). Terminal: `jevdive decide "press Seven" --provider mock|kev|openjev`.
+Config: `decision_provider`, `decision_base_url`, `decision_model`,
+`decision_min_score`, `decision_min_margin`, `decision_max_steps`.
 
 ## Stopping
 

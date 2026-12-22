@@ -1,0 +1,286 @@
+"""DecisionRunner: the engine's closed-candidate loop over cua-driver.
+
+One step: observe the window through cua-driver (UIA tree + snapshot id), build
+a closed candidate table, ask a decision provider to pick one ID, validate the
+answer, gate risky candidates behind the Allow prompt, dispatch at most one
+driver action, then re-observe and verify the window changed.
+
+The model never sees tool names, coordinates or screenshot bytes, and its
+answer is only an ID resolved against the immutable table built before the ask.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal, Mapping
+
+from .models import DecisionModel, DecisionRequest, DecisionResult, choose
+from .native import NativeControl, NativeObservation, element_state, eligible_controls
+from .native_roles import Platform
+from .request import REQUEST_SCHEMA_V2, validate_request
+
+MAX_CANDIDATES = 24
+HISTORY_LIMIT = 8
+ACTION_VERB: Mapping[str, str] = {
+    "press": "Press",
+    "toggle": "Toggle",
+    "select": "Select",
+    "open_menu": "Open menu",
+    "set_text": "Type into",
+}
+Outcome = Literal["verified", "abstained", "denied", "stopped", "error", "max_steps"]
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One row of the closed table: what the model may pick and what it does."""
+
+    id: str
+    description: str
+    tool: str | None = None
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+    risk: frozenset[str] = frozenset()
+    control: NativeControl | None = None
+
+
+@dataclass
+class RunResult:
+    outcome: Outcome
+    steps: int
+    detail: str
+    model: str = ""
+    history: list[dict[str, str]] = field(default_factory=list)
+
+    def to_wire(self) -> dict[str, Any]:
+        return {"outcome": self.outcome, "steps": self.steps, "detail": self.detail, "model": self.model, "history": list(self.history)}
+
+
+Postcondition = Callable[[NativeObservation, NativeObservation, Candidate], "tuple[bool, str]"]
+
+
+def window_changed(before: NativeObservation, after: NativeObservation, _candidate: Candidate) -> tuple[bool, str]:
+    """The default postcondition: the fresh tree differs from the one before the action."""
+    added, removed = _diff(before, after)
+    if added or removed:
+        return True, _describe_diff(added, removed)
+    return False, "nothing on screen changed"
+
+
+def _labels(observation: NativeObservation) -> list[tuple[str, str]]:
+    out = []
+    for element in observation.elements:
+        role = element.get("role")
+        label = element.get("label")
+        if isinstance(role, str) and isinstance(label, str) and label.strip():
+            out.append((role.lower(), label.strip()))
+    return out
+
+
+def _diff(before: NativeObservation, after: NativeObservation) -> tuple[list[str], list[str]]:
+    old = _labels(before)
+    new = _labels(after)
+    remaining = list(new)
+    removed: list[str] = []
+    for item in old:
+        if item in remaining:
+            remaining.remove(item)
+        else:
+            removed.append(item[1])
+    added = [label for _, label in remaining]
+    return added, removed
+
+
+STOPWORDS = frozenset({
+    "the", "a", "an", "in", "on", "of", "to", "and", "or", "for", "with", "at", "by", "from", "it",
+    "this", "that", "then", "now", "me", "my", "please", "click", "press", "tap", "hit", "button",
+    "buttons", "app", "window", "screen",
+})
+
+
+def _words(text: str) -> set[str]:
+    """Lowercased words worth matching against a control label (no filler verbs)."""
+    return {word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) >= 2 and word not in STOPWORDS}
+
+
+def _most_relevant(controls: tuple[NativeControl, ...], goal: str) -> list[NativeControl]:
+    """Order controls by how many goal words their label shares, then by tree order.
+
+    The table is capped (24 action candidates, like jev-use), so a goal that
+    names a control ("press Seven") puts that control first instead of letting
+    the cap drop it. This only chooses what is offered; it never authorises.
+    """
+    wanted = _words(goal)
+
+    def score(control: NativeControl) -> tuple[int, int]:
+        return (-len(wanted & _words(control.label)), control.element_index)
+
+    return sorted(controls, key=score)
+
+
+def _describe_diff(added: list[str], removed: list[str]) -> str:
+    parts: list[str] = []
+    if added:
+        parts.append("now shows " + ", ".join(f"“{label}”" for label in added[:3]))
+    if removed:
+        parts.append("no longer shows " + ", ".join(f"“{label}”" for label in removed[:3]))
+    return "; ".join(parts)
+
+
+class DecisionRunner:
+    def __init__(
+        self,
+        driver: Any,
+        model: DecisionModel,
+        *,
+        platform: Platform = "windows",
+        session: str = "jevdive",
+        on_event: Callable[[dict], None] = lambda event: None,
+        confirm: Callable[[str], bool] | None = None,
+        should_stop: Callable[[], bool] = lambda: False,
+        min_score: float = 0.55,
+        min_margin: float = 0.15,
+        max_steps: int = 12,
+        history_limit: int = HISTORY_LIMIT,
+        postcondition: Postcondition = window_changed,
+        max_candidates: int = MAX_CANDIDATES,
+    ) -> None:
+        self.driver = driver
+        self.model = model
+        self.platform = platform
+        self.session = session
+        self.on_event = on_event
+        self.confirm = confirm
+        self.should_stop = should_stop
+        self.min_score = min_score
+        self.min_margin = min_margin
+        self.max_steps = max_steps
+        self.history_limit = history_limit
+        self.postcondition = postcondition
+        self.max_candidates = max_candidates
+
+    # -- observation -------------------------------------------------------------
+
+    def observe(self, pid: int, window_id: int) -> NativeObservation:
+        payload = self.driver.call(
+            "get_window_state",
+            {"pid": pid, "window_id": window_id, "tree_format": "elements", "include_screenshot": False, "session": self.session},
+        )
+        return NativeObservation.from_window_state(payload, expected_pid=pid, expected_window_id=window_id)
+
+    def candidates(self, observation: NativeObservation, window_id: int, goal: str = "") -> list[Candidate]:
+        controls = eligible_controls(observation, self.platform).controls
+        controls = _most_relevant(controls, goal)[: self.max_candidates]
+        rows: list[Candidate] = []
+        for control in controls:
+            verb = ACTION_VERB.get(control.action, "Act on")
+            rows.append(
+                Candidate(
+                    id=control.id,
+                    description=f"{verb} {control.role_class} “{control.label}” ({element_state(control)})",
+                    tool="click",
+                    arguments={
+                        "pid": observation.pid,
+                        "window_id": window_id,
+                        "element_token": control.element_token,
+                        "delivery_mode": "background",
+                    },
+                    risk=control.risk,
+                    control=control,
+                )
+            )
+        rows.append(Candidate("reobserve", "Look again before acting; the current view may be stale."))
+        rows.append(Candidate("abstain", "Stop without acting; nothing here matches the goal."))
+        return rows
+
+    def request_for(self, goal: str, observation: NativeObservation, candidates: list[Candidate], history: list[dict[str, str]]) -> dict[str, Any]:
+        controls = [c.control for c in candidates if c.control is not None]
+        elements = [
+            {"role_class": control.role_class, "label": control.label[:200], "state": element_state(control)}
+            for control in controls[:64]
+        ]
+        return {
+            "schema": REQUEST_SCHEMA_V2,
+            "goal": goal,
+            "capture_id": observation.capture_id or observation.snapshot_id or "snapshot",
+            "regions": [],
+            "history": history[-self.history_limit :],
+            "candidates": [
+                {"id": c.id, "description": c.description, **({"source": "ax"} if c.control is not None else {})}
+                for c in candidates
+            ],
+            "snapshot_id": observation.snapshot_id,
+            "elements": elements,
+            "progress": [],
+        }
+
+    # -- the loop ----------------------------------------------------------------
+
+    def run(self, goal: str, pid: int, window_id: int) -> RunResult:
+        history: list[dict[str, str]] = []
+        last_model = ""
+        for step in range(1, self.max_steps + 1):
+            if self.should_stop():
+                return RunResult("stopped", step - 1, "Stopped by the user", last_model, history)
+            started = time.monotonic()
+            before = self.observe(pid, window_id)
+            candidates = self.candidates(before, window_id, goal)
+            wire = self.request_for(goal, before, candidates, history)
+            validated = validate_request(wire)
+            request = DecisionRequest.from_validated(validated)
+            decision: DecisionResult = choose(self.model, request)
+            last_model = decision.model
+            asked = round((time.monotonic() - started) * 1000)
+            self.on_event({
+                "type": "decision",
+                "step": step,
+                "phase": "decided",
+                "kind": decision.kind,
+                "selected_id": decision.selected_id,
+                "model": decision.model,
+                "confidence": decision.confidence,
+                "probabilities": dict(decision.probabilities),
+                "reason": decision.reason,
+                "candidates": len(candidates),
+                "ms": asked,
+            })
+
+            if decision.kind == "error":
+                return RunResult("error", step, f"The model did not answer: {decision.reason}", last_model, history)
+            if decision.kind == "abstain":
+                return RunResult("abstained", step, "The model abstained", last_model, history)
+
+            selected = next((c for c in candidates if c.id == decision.selected_id), None)
+            if selected is None or selected.tool is None:  # reobserve, or an ID outside the table
+                history.append({"selected_id": decision.selected_id or "reobserve", "outcome": "reobserve"})
+                continue
+
+            top = decision.probabilities.get(selected.id, 0.0)
+            runner_up = max((v for k, v in decision.probabilities.items() if k != selected.id), default=0.0)
+            if top < self.min_score or top - runner_up < self.min_margin:
+                self.on_event({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected.id, "score": top, "margin": top - runner_up})
+                history.append({"selected_id": selected.id, "outcome": "reobserve"})
+                continue
+
+            if selected.risk:
+                allowed = bool(self.confirm(f"Allow JevDive to {selected.description[0].lower() + selected.description[1:]}?")) if self.confirm else False
+                if not allowed:
+                    self.on_event({"type": "decision", "step": step, "phase": "denied", "selected_id": selected.id, "risk": sorted(selected.risk)})
+                    return RunResult("denied", step, "The user did not allow the action", last_model, history)
+
+            self.on_event({"type": "decision", "step": step, "phase": "acting", "selected_id": selected.id, "tool": selected.tool})
+            try:
+                self.driver.call(selected.tool, dict(selected.arguments), timeout=30.0)
+            except Exception as error:  # the driver refused or failed: the task carries on from a fresh look
+                self.on_event({"type": "decision", "step": step, "phase": "action_failed", "selected_id": selected.id, "detail": str(error)})
+                history.append({"selected_id": selected.id, "outcome": "failed"})
+                continue
+
+            after = self.observe(pid, window_id)
+            ok, detail = self.postcondition(before, after, selected)
+            self.on_event({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": selected.id, "detail": detail})
+            history.append({"selected_id": selected.id, "outcome": "verified" if ok else "no_change"})
+            if ok:
+                return RunResult("verified", step, detail, last_model, history)
+        return RunResult("max_steps", self.max_steps, f"Nothing verified after {self.max_steps} steps", last_model, history)

@@ -219,6 +219,8 @@ class Engine:
     _listen_lock: threading.Lock = field(default_factory=threading.Lock)  # listen/stop never overlap
     _confirm: threading.Event = field(default_factory=threading.Event)
     _confirm_ok: bool = False
+    decision_running: bool = False
+    decision_stop: threading.Event = field(default_factory=threading.Event)
 
     # -- protocol --------------------------------------------------------------
 
@@ -431,7 +433,77 @@ class Engine:
         if self.speaker is not None:
             self.speaker.hush()
 
+    def decision_provider(self):
+        """The decision model for the closed-candidate loop, from config."""
+        from jevdive.decision import MockDecisionModel, OpenJevConfig, OpenJevDecisionModel
+
+        name = (self.cfg.decision_provider or "mock").strip().lower()
+        if name == "mock":
+            return MockDecisionModel()
+        if name not in ("kev", "openjev"):
+            raise ValueError(f"unknown decision provider {name!r} (mock, kev or openjev)")
+        base = (self.cfg.decision_base_url or "").strip() or ("http://127.0.0.1:8010" if name == "kev" else "")
+        if not base:
+            raise ValueError("Set decision_base_url for the OpenJev-compatible endpoint")
+        return OpenJevDecisionModel(OpenJevConfig(base_url=base, model=self.cfg.decision_model or "kev", timeout_ms=30000))
+
+    def run_decision(self, msg: dict) -> dict:
+        """Run one closed-candidate decision task on a window through cua-driver."""
+        goal = str(msg.get("goal") or msg.get("text") or "").strip()
+        if not goal:
+            raise ValueError("goal is required")
+        if self.decision_running:
+            raise ValueError("a decision task is already running")
+        from jevdive import context as ctx
+
+        window = int(msg.get("window_id") or 0) or ctx.foreground_handle() or 0
+        pid = int(msg.get("pid") or 0) or ctx.window_process(window) or 0
+        if not pid or not window:
+            raise ValueError("No window to work on: pass pid and window_id, or focus the window first")
+        self.decision_provider()  # validate the provider before announcing a run
+        self.decision_stop.clear()
+        self.decision_running = True
+        self.emit({"type": "working", "on": True})
+        threading.Thread(target=self._decision_work, args=(goal, pid, window), daemon=True).start()
+        return {"started": True, "pid": pid, "window_id": window}
+
+    def _decision_work(self, goal: str, pid: int, window: int) -> None:
+        from jevdive.decision import DecisionRunner, Driver
+
+        answer = ""
+        try:
+            model = self.decision_provider()
+            with Driver() as driver:
+                runner = DecisionRunner(
+                    driver,
+                    model,
+                    on_event=lambda event: self.emit({"type": "decision", **event}),
+                    confirm=lambda text: self.ask(text),
+                    should_stop=self.decision_stop.is_set,
+                    min_score=self.cfg.decision_min_score,
+                    min_margin=self.cfg.decision_min_margin,
+                    max_steps=self.cfg.decision_max_steps,
+                )
+                result = runner.run(goal, pid, window)
+            self.emit({"type": "decision", "phase": "done", **result.to_wire()})
+            answer = _decision_answer(result)
+            self.emit({"type": "status", "text": answer})
+        except Exception as error:
+            log.exception("decision task failed")
+            answer = f"The decision loop stopped: {error}"
+            self.emit({"type": "error", "text": answer})
+        finally:
+            self.decision_running = False
+            self.emit({"type": "working", "on": False})
+            self.emit({"type": "finished", "answer": answer})
+
     def stop(self, msg: dict) -> None:
+        if self.decision_running:
+            self.decision_stop.set()
+            self._confirm_ok = False
+            self._confirm.set()
+            self.emit({"type": "status", "text": msg.get("why") or "Stopped"})
+            return
         if not self.running or self.agent is None:
             return
         self.agent.stop()  # first, so speak() refuses a caption that arrives before the hush
@@ -605,6 +677,21 @@ class Engine:
         return self._confirm_ok and not (self.agent and self.agent.stop_event.is_set())
 
 
+def _decision_answer(result) -> str:
+    """One sentence for the bar, from the loop's own outcome."""
+    if result.outcome == "verified":
+        return f"Done. {result.detail[:1].upper()}{result.detail[1:]}."
+    if result.outcome == "abstained":
+        return "I did not find anything to act on."
+    if result.outcome == "denied":
+        return "Okay, I did not do that."
+    if result.outcome == "stopped":
+        return "Stopped."
+    if result.outcome == "error":
+        return f"The decision model did not answer ({result.detail})."
+    return f"Nothing changed after {result.steps} steps."
+
+
 COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "hello": Engine.hello,
     "settings.get": Engine.get_settings,
@@ -614,6 +701,7 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "setup.status": Engine.setup_status,
     "setup.install": Engine.setup_install,
     "task.run": Engine.run_task,
+    "decision.run": Engine.run_decision,
     "task.stop": Engine.stop,
     "task.confirm": Engine.confirm_answer,
     "chat.new": Engine.new_chat,
@@ -815,7 +903,7 @@ def serve() -> int:
     _wire_voice(engine)
 
     def on_hotkey() -> None:
-        if engine.running:
+        if engine.running or engine.decision_running:
             engine.stop({"why": "Stopped"})
             return
         context = {"window": ctx.active_window_title(), "handle": ctx.foreground_handle()}

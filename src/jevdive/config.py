@@ -61,6 +61,16 @@ class Config:
     model: str | None = None
     api_key: str | None = None
 
+    # The closed-candidate decision loop (cua-driver). "mock" picks the first offered
+    # action; "kev" is a local Kev llama-server (/v1/systemone); "openjev" is any
+    # System One endpoint.
+    decision_provider: str = "mock"
+    decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
+    decision_model: str = "kev"
+    decision_min_score: float = 0.55
+    decision_min_margin: float = 0.15
+    decision_max_steps: int = 12
+
     hotkey: str = "<ctrl>+<shift>+<space>"  # the call toggle: press it to summon, press it again to stop
     stop_key: str = "esc"  # pressed twice in quick succession while a task runs
     theme: str = "paper"  # "paper", "night", or "system" (follow Windows)

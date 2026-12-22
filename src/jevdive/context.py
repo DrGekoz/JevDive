@@ -25,6 +25,17 @@ def foreground_handle() -> int | None:
     return ctypes.windll.user32.GetForegroundWindow() or None
 
 
+def window_process(handle: int | None) -> int | None:
+    """The process id that owns a window handle (Windows)."""
+    if sys.platform != "win32" or not handle:
+        return None
+    import ctypes
+
+    pid = ctypes.c_ulong(0)
+    ctypes.windll.user32.GetWindowThreadProcessId(int(handle), ctypes.byref(pid))
+    return int(pid.value) or None
+
+
 def jevdive_in_front() -> bool:
     """True when one of JevDive's own windows, such as the bar showing an answer, has the keyboard.
 

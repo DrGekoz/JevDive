@@ -38,7 +38,7 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 
 | Version | Ships |
 | --- | --- |
-| **v0.1.0** (in progress) | Rebrand, tabbed Settings (Decision Model · LLM · Voice & STT · General) with remappable keybinds and themes, Setup (managed venv + pinned llama-server and cua-driver), cua-driver decision loop, local Kev servers, fallback chain, Decision Model downloader |
+| **v0.1.0** (in progress) | Rebrand, tabbed Settings (Decision Model · LLM · Voice & STT · General) with remappable keybinds and themes, Setup (managed venv + pinned llama-server and cua-driver), closed-candidate decision loop over cua-driver (mock and local Kev providers), local Kev servers, fallback chain, Decision Model downloader |
 | v0.2.0 | LLM tab + text composer, Magnitude local LLM integration (hardware recommendations, drafters, tok/s ranking) |
 | v0.3.0 | Handy fork (`jevdive-stt.exe --stream-jsonl`), Voice & STT tab, Kokoro TTS (off by default), live partials |
 | v0.4.0 | Call mode (Ctrl+Shift+Space starts a continuous voice session), voice Allow gate |
@@ -55,6 +55,7 @@ The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs
 - Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**
 - Stop any time: the shortcut again, Esc twice, or **Stop**
 - Keys in Windows Credential Manager, never in `config.json`
+- Decision loop: reads the focused window through cua-driver, builds a closed candidate table from its controls, asks a decision model (deterministic mock, or a local Kev-4B llama-server over `/v1/systemone`), validates the answer, gates risky clicks behind Allow, clicks through the driver and verifies the change from a fresh observation
 - Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart
 - General: call toggle (default Ctrl+Shift+Space; press it again to stop), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once
 - Setup under General → This PC: one folder holds JevDive's own Python environment plus pinned, checksum-verified llama-server and cua-driver, with live download progress, resume and retry
@@ -74,6 +75,9 @@ jevdive init --provider openai        # provider setup (LLM tab lands in v0.2)
 jevdive doctor --ping                 # checks screen capture, input, key, model
 jevdive setup                         # shows the managed environment (venv, llama-server, cua-driver)
 jevdive setup install                 # installs or repairs it in %LOCALAPPDATA%\JevDive
+
+jevdive decide "press Seven" --provider mock                       # one decision-loop task on the focused window
+jevdive decide "press Nine" --provider kev --base-url http://127.0.0.1:8010   # same, answered by a local Kev-4B llama-server
 ```
 
 Desktop shell:
