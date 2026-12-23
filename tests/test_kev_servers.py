@@ -10,6 +10,8 @@ import pytest
 from jevdive import gpu
 from jevdive.kev_servers import DEFAULT_MODELS, KevSupervisor, LocalDecisionModel
 
+from conftest import build_gguf
+
 
 class FakeProc:
     def __init__(self, code=None):
@@ -73,7 +75,7 @@ def make_supervisor(tmp_path, monkeypatch, *, health=True, vram_free=99999, proc
 
 def gguf(tmp_path, name="kev-4b-artemis-q4_k_m.gguf") -> Path:
     path = tmp_path / name
-    path.write_bytes(b"GGUF")
+    path.write_bytes(build_gguf())
     return path
 
 
@@ -236,7 +238,7 @@ def test_shutdown_stops_a_running_server(tmp_path, monkeypatch):
 def test_cua_s1_runs_its_own_command_with_the_model_and_port(tmp_path, monkeypatch):
     supervisor, launched, _procs, _clock = make_supervisor(tmp_path, monkeypatch)
     model = tmp_path / "cua-s1-4b.gguf"
-    model.write_bytes(b"GGUF")
+    model.write_bytes(build_gguf())
     status = supervisor.select("cua-s1", path=model)
     assert status["state"] == "running" and status["port"] == 8012
     assert launched[0] == ["cua_s1", "serve", "--model", str(model), "--port", "8012"]
@@ -245,7 +247,7 @@ def test_cua_s1_runs_its_own_command_with_the_model_and_port(tmp_path, monkeypat
 def test_a_llama_server_with_a_drafter_passes_the_speculation_flags(tmp_path, monkeypatch):
     gguf(tmp_path)
     drafter = tmp_path / "kev-4b-drafter.gguf"
-    drafter.write_bytes(b"GGUF")
+    drafter.write_bytes(build_gguf())
     args_seen = {}
 
     def llama_args(model, **kwargs):
@@ -302,3 +304,43 @@ def test_kev_serve_is_watched_on_v1_models_and_a_llama_server_on_health(tmp_path
     supervisor.start("kev-4b")
     supervisor.select("kev-0.8b")
     assert seen == ["/health", "/v1/models"]
+
+
+def test_a_cut_short_model_file_is_refused_before_llama_server_starts(tmp_path, monkeypatch):
+    (tmp_path / "kev-4b-artemis-q4_k_m.gguf").write_bytes(
+        build_gguf(("token_embd.weight", (256, 32), 12), truncate=4096)
+    )
+    supervisor, launched, _procs, _clock = make_supervisor(tmp_path, monkeypatch)
+    with pytest.raises(ValueError) as caught:
+        supervisor.start("kev-4b")
+    assert "is cut short" in str(caught.value) and "MB missing" in str(caught.value)
+    assert launched == []  # nothing was started against a broken file
+
+
+def test_a_model_file_that_is_not_a_gguf_is_refused(tmp_path, monkeypatch):
+    (tmp_path / "kev-4b-artemis-q4_k_m.gguf").write_bytes(b"<!doctype html><html>rate limited</html>")
+    supervisor, launched, _procs, _clock = make_supervisor(tmp_path, monkeypatch)
+    with pytest.raises(ValueError) as caught:
+        supervisor.start("kev-4b")
+    assert "is not a GGUF file" in str(caught.value) and launched == []
+
+
+def test_a_cut_short_drafter_is_refused_too(tmp_path, monkeypatch):
+    gguf(tmp_path)
+    drafter = tmp_path / "kev-4b-drafter.gguf"
+    drafter.write_bytes(build_gguf(("draft.blk.0", (256,), 14), truncate=512))
+    spec = LocalDecisionModel("kev-4b-draft", "Kev-4B with drafter", "llama", "kev-4b-artemis-q4_k_m.gguf", draft=str(drafter), spec_type="dflash")
+    clock = Clock()
+    launched = []
+    supervisor = KevSupervisor(
+        models=[spec],
+        models_dir=tmp_path,
+        health=lambda port: True,
+        popen=lambda argv, **kwargs: launched.append(argv) or FakeProc(),
+        sleep=clock.sleep,
+        clock=clock,
+        vram_free_mb=lambda: 99999,
+    )
+    with pytest.raises(ValueError) as caught:
+        supervisor.start("kev-4b-draft")
+    assert "the drafter" in str(caught.value) and launched == []

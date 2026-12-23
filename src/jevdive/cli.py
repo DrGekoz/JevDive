@@ -173,12 +173,34 @@ def _cmd_doctor(args) -> int:
             raise magnitude.MagnitudeError(magnitude.describe(state))
         return magnitude.describe(state)
 
+    def local_model_files():
+        from pathlib import Path
+
+        from jevdive import gguf as gguf_mod
+        from jevdive.setup import data_dir
+
+        directory = Path(cfg.kev_models_dir) if cfg.kev_models_dir else (data_dir() / "models" / "kev")
+        if not directory.is_dir():
+            return "nothing downloaded yet"
+        files = sorted(directory.glob("*.gguf"))
+        if not files:
+            return "nothing downloaded yet"
+        broken = []
+        for path in files:
+            info = gguf_mod.check_file(path)
+            if not info.ok:  # a resumed download left short reads as "failed to load model" later on
+                broken.append(gguf_mod.describe(info))
+        if broken:
+            raise RuntimeError("; ".join(broken))
+        return f"{len(files)} GGUF file(s) complete"
+
     if _uses_local_models(cfg):
         check("GPU (local models run on CUDA only)", gpu_check)
     else:
         from jevdive import gpu as gpu_mod
 
         print(f"  info  GPU (only needed for local models): {gpu_mod.describe()}")
+    check("local model files", local_model_files)
     if cfg.provider == "magnitude":
         check("Magnitude (local LLM engine)", magnitude_check)
     check("screen capture", screen)

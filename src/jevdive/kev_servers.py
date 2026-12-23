@@ -209,6 +209,21 @@ class KevSupervisor:
         values = {"python": self.python, "port": str(spec.port), "model": str(path) if path is not None else spec.run}
         return [part.format(**values) for part in spec.command]
 
+    def _require_complete(self, path: Path, spec: LocalDecisionModel, *, what: str = "model") -> None:
+        """Refuse a GGUF that does not hold everything its header describes.
+
+        A resumed download can be a stub or a half-written file. llama-server only says
+        "failed to load model", minutes later, with stderr on DEVNULL, so the header is
+        read here first and the file is refused while the reason is still visible.
+        """
+        from jevdive import gguf
+
+        if path.suffix.lower() != ".gguf":
+            return  # a converted checkpoint directory is not a GGUF file
+        info = gguf.check_file(path)
+        if not info.ok:
+            raise ValueError(f"{spec.label} cannot start: the {what} {gguf.describe(info)}")
+
     def _is_up(self, spec: LocalDecisionModel, port: int) -> bool:
         if self._health is not None:
             return self._health(port)
@@ -227,6 +242,11 @@ class KevSupervisor:
             model_path = self.models_dir / spec.filename
         if spec.kind == "llama" and (model_path is None or not model_path.exists()):
             raise ValueError(f"{spec.label} is not downloaded yet: {model_path or spec.filename}")
+        if spec.kind == "llama" and model_path is not None:
+            self._require_complete(model_path, spec)
+            draft = Path(spec.draft) if spec.draft else None
+            if draft is not None and draft.exists():
+                self._require_complete(draft, spec, what="drafter")
         argv = self.argv(spec, model_path)
         self._set(model=spec, state="starting", port=spec.port, path=str(model_path or ""), last_error="")
         proc = self._popen(

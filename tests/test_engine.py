@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from conftest import FakeClient, FakeExecutor, make_shot, reply, tool_call
+from conftest import FakeClient, FakeExecutor, build_gguf, make_shot, reply, tool_call
 from jevdive.agent import Agent
 from jevdive.config import Config
 from jevdive.engine import QUIT, Engine, JsonOverlay
@@ -987,7 +987,7 @@ def test_a_killed_local_server_is_restarted_once_then_reported_unhealthy(monkeyp
         return proc
 
     spec = kev_servers.LocalDecisionModel(id="m", label="M", kind="llama", filename="m.gguf", port=8010)
-    (tmp_path / "m.gguf").write_bytes(b"x")
+    (tmp_path / "m.gguf").write_bytes(build_gguf())
     sup = kev_servers.KevSupervisor(models=[spec], models_dir=tmp_path, health=lambda port: len(popped) - 1 >= 0 and popped[-1].alive, popen=popen, sleep=lambda s: None, clock=lambda: 0.0, vram_free_mb=lambda: 0, start_timeout=1.0)
     sup.argv = lambda spec, path: ["llama-server"]
     sup.select(spec.id)

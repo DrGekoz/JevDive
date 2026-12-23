@@ -6,6 +6,38 @@ from PIL import Image
 from jevdive.screen import Screenshot
 
 
+def build_gguf(*tensors, version=3, truncate=0):
+    """Bytes for a GGUF header and the tensor data it describes, optionally cut short.
+
+    Each tensor is (name, dims, ggml_type); the data section is padded to the alignment,
+    so a header with no tensors is a complete 32-byte file.
+    """
+    import struct
+
+    from jevdive.gguf import GGML_TYPES
+
+    head = bytearray(b"GGUF")
+    head += struct.pack("<I", version)
+    head += struct.pack("<Q", len(tensors))
+    head += struct.pack("<Q", 0)  # no metadata
+    offset = 0
+    for name, dims, type_id in tensors:
+        head += struct.pack("<Q", len(name)) + name.encode()
+        head += struct.pack("<I", len(dims))
+        for dim in dims:
+            head += struct.pack("<Q", dim)
+        head += struct.pack("<I", type_id)
+        head += struct.pack("<Q", offset)
+        per_block, block_bytes = GGML_TYPES[type_id]
+        count = 1
+        for dim in dims:
+            count *= dim
+        offset += (count // per_block) * block_bytes
+    data_start = -(-len(head) // 32) * 32
+    total = data_start + offset
+    return bytes(head).ljust(total, b"\0")[: total - truncate]
+
+
 class FakeExecutor:
     def __init__(self):
         self.calls = []
