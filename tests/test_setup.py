@@ -350,8 +350,14 @@ def test_data_dir_honours_jevdive_data(monkeypatch, tmp_path):
     assert data_dir() == tmp_path / "env"
     monkeypatch.delenv("JEVDIVE_DATA")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
-    expected = "JevDiveData" if sys.platform == "win32" else "JevDive"
-    assert data_dir() == tmp_path / "Local" / expected
+    if sys.platform == "win32":
+        assert data_dir() == tmp_path / "Local" / "JevDiveData"
+    elif sys.platform == "darwin":
+        assert data_dir() == Path.home() / "Library" / "Application Support" / "JevDive"
+    else:
+        # Linux uses XDG_DATA_HOME, never %LOCALAPPDATA%
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+        assert data_dir() == tmp_path / "share" / "JevDive"
 
 
 def test_data_dir_on_windows_is_outside_the_installer_folder(monkeypatch, tmp_path):
