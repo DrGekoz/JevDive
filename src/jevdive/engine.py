@@ -341,6 +341,7 @@ class Engine:
             raise ValueError('"stt" is reserved for speech-to-text credentials')
         cfg = self.cfg
         old_microphone = cfg.microphone
+        old_provider = (cfg.provider or "").strip().lower()
         changes = {  # every field is checked before any of them changes
             "provider": provider,
             "hotkey": _hotkey(msg["hotkey"]) if msg.get("hotkey") else cfg.hotkey,
@@ -370,6 +371,8 @@ class Engine:
             if not cfg.speak_captions:
                 self.hush()
         self.save(self.cfg)
+        if old_provider == "magnitude" and provider != "magnitude":
+            self.unload_magnitude()  # no Magnitude model left holding VRAM for a provider that is no longer used
         self.emit({"type": "theme", "theme": cfg.theme})
         self.on_saved(self.cfg)
         if cfg.microphone != old_microphone and self.recording and not self.muted:
@@ -1096,12 +1099,64 @@ class Engine:
                         {"type": "magnitude", "state": "downloading", "model": model_id, "text": magnitude.download_summary(item)}
                     ),
                 )
-                self.emit({"type": "magnitude", "state": "done", "model": model_id})
+                self.emit({"type": "magnitude", "state": "downloaded", "model": model_id, "text": f"{model_id} is downloaded; loading it"})
             except Exception as error:
                 self.emit({"type": "magnitude", "state": "error", "model": model_id, "text": str(error)[:300]})
+                return
+            try:
+                magnitude.load_model(model_id)
+            except Exception as error:
+                self.emit({"type": "magnitude", "state": "error", "model": model_id,
+                           "text": f"downloaded, but it did not load: {error}"[:300]})
+                return
+            self.cfg.model = model_id
+            self.save(self.cfg)
+            self.emit({"type": "magnitude", "state": "done", "model": model_id, "text": f"{model_id} is loaded"})
 
         threading.Thread(target=work, daemon=True).start()
         return {"started": True, "model": model_id}
+
+    def magnitude_load(self, msg: dict) -> dict:
+        """Load an installed Magnitude model now and make it the local provider's model."""
+        from jevdive import magnitude
+
+        model_id = str(msg.get("model_id") or "").strip()
+        if not model_id:
+            raise ValueError("model_id is required")
+
+        def work() -> None:
+            try:
+                self.emit({"type": "magnitude", "state": "loading", "model": model_id})
+                magnitude.load_model(model_id)
+            except Exception as error:
+                self.emit({"type": "magnitude", "state": "error", "model": model_id, "text": str(error)[:300]})
+                return
+            self.cfg.model = model_id
+            self.save(self.cfg)
+            self.emit({"type": "magnitude", "state": "loaded", "model": model_id})
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"started": True, "model": model_id}
+
+    def magnitude_recommend(self, _msg: dict) -> dict:
+        from jevdive import magnitude_tab
+
+        return magnitude_tab.recommendations()
+
+    def unload_magnitude(self) -> None:
+        """Stop a Magnitude model the user would otherwise leave loaded after switching provider."""
+        from jevdive import magnitude_tab
+
+        def work() -> None:
+            try:
+                result = magnitude_tab.stop_instance()
+            except Exception as error:
+                self.emit({"type": "magnitude", "state": "error", "text": str(error)[:300]})
+                return
+            if result.get("stopped"):
+                self.emit({"type": "magnitude", "state": "stopped", "text": "Magnitude model unloaded"})
+
+        threading.Thread(target=work, daemon=True).start()
 
     def magnitude_stop(self, _msg: dict) -> dict:
         from jevdive import magnitude_tab
@@ -1447,6 +1502,8 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "magnitude.plan": Engine.magnitude_plan,
     "magnitude.pull": Engine.magnitude_pull,
     "magnitude.stop": Engine.magnitude_stop,
+    "magnitude.load": Engine.magnitude_load,
+    "magnitude.recommend": Engine.magnitude_recommend,
     "magnitude.start": Engine.magnitude_start,
     "stt.status": Engine.stt_status,
     "stt.catalog": Engine.stt_catalog,

@@ -118,7 +118,7 @@ def test_start_engine_launches_with_its_own_dirs(tmp_path, monkeypatch):
         return FakeProc()
 
     monkeypatch.setattr(magnitude.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: {"instanceId": "jevdive"})
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: {"instanceId": "jevdive"})
     proc = magnitude.start_engine(10102)
     args = launched["args"]
     assert args[0] == str(exe)
@@ -133,7 +133,7 @@ def test_start_engine_launches_with_its_own_dirs(tmp_path, monkeypatch):
 def test_start_engine_reports_an_early_exit(tmp_path, monkeypatch):
     fake_install(tmp_path, monkeypatch)
     monkeypatch.setattr(magnitude.subprocess, "Popen", lambda args, **kwargs: FakeProc(code=1))
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: None)
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: None)
     with pytest.raises(magnitude.MagnitudeError) as caught:
         magnitude.start_engine(10102, timeout=1)
     assert "exited during start-up" in str(caught.value)
@@ -151,17 +151,30 @@ def test_engine_kind_tells_the_bundled_engine_from_magnitude_s_service():
     assert magnitude.engine_kind(None) == ""
 
 
-def test_ensure_engine_reuses_whatever_already_answers(monkeypatch):
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: {"service": "magnitude-acn"})
-    kind, proc = magnitude.ensure_engine(10100)
-    assert kind == "already running (magnitude-service)" and proc is None
+def test_ensure_engine_reuses_an_inference_engine_already_answering(monkeypatch):
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: {"instanceId": "jevdive"})
+    kind, proc = magnitude.ensure_engine(10101)
+    assert kind == "already running (bundled)" and proc is None
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: {"instanceId": "someone-elses-cli-engine"})
+    kind, proc = magnitude.ensure_engine(10101)
+    assert kind == "already running (bundled-other)" and proc is None
+
+
+def test_ensure_engine_never_adopts_magnitude_s_own_service(monkeypatch):
+    # magnitude-acn answers /health but has no /api/v1/local-models, so reusing it would break the panel
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: {"service": "magnitude-acn"})
+    started = []
+    monkeypatch.setattr(magnitude, "start_engine", lambda port, **kwargs: started.append(port))
+    with pytest.raises(magnitude.MagnitudeError, match="magnitude-service"):
+        magnitude.ensure_engine(10101)
+    assert started == []
 
 
 def test_ensure_engine_starts_ours_when_nothing_answers(monkeypatch):
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: None)
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: None)
     started = FakeProc()
     monkeypatch.setattr(magnitude, "start_engine", lambda port, **kwargs: started)
-    kind, proc = magnitude.ensure_engine(10100)
+    kind, proc = magnitude.ensure_engine(10101)
     assert kind == "started" and proc is started
 
 
@@ -169,7 +182,7 @@ def test_stop_service_only_kills_the_magnitude_engine(monkeypatch):
     monkeypatch.setattr(magnitude, "service_pid", lambda port: 4242)
     monkeypatch.setattr(magnitude, "_image_of", lambda pid: "chrome.exe")
     with pytest.raises(magnitude.MagnitudeError) as caught:
-        magnitude.stop_service(10100)
+        magnitude.stop_service(10101)
     assert "chrome.exe" in str(caught.value)
 
 
@@ -178,8 +191,8 @@ def test_stop_service_kills_our_engine_and_waits_for_the_port(monkeypatch):
     monkeypatch.setattr(magnitude, "service_pid", lambda port: 4242)
     monkeypatch.setattr(magnitude, "_image_of", lambda pid: "magnitude-inference.exe")
     monkeypatch.setattr(magnitude.subprocess, "run", lambda args, **kwargs: calls.append(args))
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: None)
-    assert magnitude.stop_service(10100) is True
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: None)
+    assert magnitude.stop_service(10101) is True
     assert calls[0][:3] == ["taskkill", "/PID", "4242"]
 
 

@@ -13,7 +13,7 @@ def fake_api(routes):
     """A stand-in for magnitude.api: routes[(method, path)] -> payload (or a callable)."""
     calls = []
 
-    def api(method, path, body=None, *, port=10100, timeout=60.0):
+    def api(method, path, body=None, *, port=10101, timeout=60.0):
         calls.append((method, path, body, port))
         handler = routes.get((method, path))
         if handler is None:
@@ -43,45 +43,75 @@ EXPLORE = {
 }
 
 
-def test_preset_points_at_the_local_engine():
+def test_preset_points_at_jevdive_s_own_engine_port():
     from jevdive.config import PRESETS
 
     base, _, env = PRESETS["magnitude"]
-    assert base == "http://127.0.0.1:10100/inference/v1" and env is None
+    assert base == "http://127.0.0.1:10101/v1" and env is None
+    assert base == magnitude.BASE_URL and magnitude.ENGINE_PORT == 10101  # 10100 belongs to Magnitude's own app
 
 
 def test_resolve_asks_the_engine_which_model_is_loaded(monkeypatch):
-    monkeypatch.setattr(magnitude, "default_model", lambda port=10100: "hf:org/m.gguf")
+    monkeypatch.setattr(magnitude, "default_model", lambda port=10101: "hf:org/m.gguf")
     base, model, key = Config(provider="magnitude").resolve()
-    assert base == "http://127.0.0.1:10100/inference/v1"
+    assert base == "http://127.0.0.1:10101/v1"
     assert model == "hf:org/m.gguf" and key == "not-needed"
 
 
 def test_resolve_keeps_an_explicit_model(monkeypatch):
-    monkeypatch.setattr(magnitude, "default_model", lambda port=10100: "hf:org/m.gguf")
+    monkeypatch.setattr(magnitude, "default_model", lambda port=10101: "hf:org/m.gguf")
     assert Config(provider="magnitude", model="my-model").resolve()[1] == "my-model"
 
 
-def test_status_reads_health_and_models(monkeypatch):
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: {"instanceId": "jevdive", "version": "0.1.0", "origin": "http://127.0.0.1:10100"})
-    monkeypatch.setattr(magnitude, "service_models", lambda port=10100: [{"id": "hf:org/m.gguf", "name": "gemma"}])
+def test_status_reads_health_models_and_the_loaded_instance(monkeypatch):
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: {"instanceId": "jevdive", "version": "0.1.0", "origin": "http://127.0.0.1:10101"})
+    monkeypatch.setattr(magnitude, "service_models", lambda port=10101: [{"id": "hf:org/m.gguf", "name": "gemma"}])
+    monkeypatch.setattr(magnitude, "instances", lambda port=10101: [
+        {"id": "instance-jevdive-1", "modelId": "hf:org/m.gguf", "lifecycle": {"_tag": "Stopped"}},
+        {"id": "instance-jevdive-2", "modelId": "hf:org/m.gguf", "lifecycle": {"_tag": "Ready"}},
+    ])
     state = magnitude.status()
     assert state.running and state.version == "0.1.0" and state.models == 1
-    assert state.engine == "bundled" and state.active_model == "gemma"
+    assert state.engine == "bundled" and state.active_model == "hf:org/m.gguf"  # the loaded model, not the first servable
     assert "engine bundled" in magnitude.describe(state)
 
 
+def test_status_has_no_active_model_when_nothing_is_loaded(monkeypatch):
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: {"instanceId": "jevdive", "version": "0.1.0"})
+    monkeypatch.setattr(magnitude, "service_models", lambda port=10101: [{"id": "hf:org/m.gguf", "name": "gemma"}])
+    monkeypatch.setattr(magnitude, "instances", lambda port=10101: [])
+    assert magnitude.status().active_model == ""
+
+
 def test_status_is_off_when_nothing_answers(monkeypatch):
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: None)
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: None)
     state = magnitude.status()
     assert state.running is False
     assert "no Magnitude engine" in magnitude.describe(state)
 
 
 def test_status_names_magnitude_s_own_service(monkeypatch):
-    monkeypatch.setattr(magnitude, "health", lambda port=10100, timeout=2.0: {"service": "magnitude-acn", "version": "0.3.48"})
-    monkeypatch.setattr(magnitude, "service_models", lambda port=10100: [])
+    monkeypatch.setattr(magnitude, "health", lambda port=10101, timeout=2.0: {"service": "magnitude-acn", "version": "0.3.48"})
+    monkeypatch.setattr(magnitude, "service_models", lambda port=10101: [])
+
+    def no_instances(port=10101):
+        raise magnitude.MagnitudeError("GET /api/v1/instances did not return JSON")
+
+    monkeypatch.setattr(magnitude, "instances", no_instances)
     assert magnitude.status().engine == "magnitude-service"
+    # its own app keeps the loaded model in its model list
+    monkeypatch.setattr(magnitude, "service_models", lambda port=10101: [{"id": "hf:org/m.gguf", "name": "gamma"}])
+    assert magnitude.status().active_model == "gamma"
+
+
+def test_default_model_prefers_the_loaded_instance(monkeypatch):
+    monkeypatch.setattr(magnitude, "instances", lambda port=10101: [
+        {"id": "instance-jevdive-3", "modelId": "hf:org/loaded.gguf", "lifecycle": {"_tag": "Ready"}},
+    ])
+    monkeypatch.setattr(magnitude, "service_models", lambda port=10101: [{"id": "hf:org/other.gguf"}])
+    assert magnitude.default_model() == "hf:org/loaded.gguf"
+    monkeypatch.setattr(magnitude, "instances", lambda port=10101: [])
+    assert magnitude.default_model() == "hf:org/other.gguf"
 
 
 def test_explore_local_models_and_downloads_parse_their_payloads(monkeypatch):

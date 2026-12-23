@@ -9,7 +9,8 @@ than VRAM, and serves an OpenAI-compatible API. JevDive ships it:
   pinned by SHA-256) into JevDive's tools folder and writes the ``installation.json``
   declaration next to its ``bin/`` folder.
 * :func:`start_engine` runs it as JevDive's own sidecar with JevDive's own model store
-  and cache, on 127.0.0.1:10100 unless told otherwise.
+  and cache, on JevDive's own port (127.0.0.1:10101, so it never collides with
+  Magnitude's desktop app, which takes 10100) unless told otherwise.
 * Everything else here talks to the engine's HTTP API: models, the catalog
   (:func:`explore`), adding and downloading a model (:func:`add_model`,
   :func:`start_download`), drafter pairing (:func:`set_drafter`).
@@ -25,15 +26,17 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-SERVICE = "http://127.0.0.1:10100"
-BASE_URL = SERVICE + "/inference/v1"
+# JevDive's engine has a port of its own: Magnitude's desktop app listens on 10100 when it runs.
+SERVICE = "http://127.0.0.1:10101"
+BASE_URL = SERVICE + "/v1"  # the bundled engine (icn-base) serves the OpenAI API at /v1; Magnitude's own app uses /inference/v1
 ENGINE_COMPONENT = "magnitude-inference"
-ENGINE_PORT = 10100
+ENGINE_PORT = 10101
 ENGINE_INSTANCE = "jevdive"
 
 
@@ -225,10 +228,20 @@ def stop_service(port: int = ENGINE_PORT) -> bool:
 
 
 def ensure_engine(port: int = ENGINE_PORT, **kwargs) -> tuple[str, subprocess.Popen | None]:
-    """Make sure an engine answers on <port>: reuse one that does, else start ours."""
+    """Make sure the Magnitude inference engine answers on <port>: reuse one that does, else start ours.
+
+    A Magnitude inference engine already answering is reused (ours, or a CLI-installed one on the
+    same port). Magnitude's own desktop service is not an inference engine under the paths used
+    here (its /api/v1/local-models answers with its web page), so it is never adopted.
+    """
     payload = health(port)
-    if payload:
-        return f"already running ({engine_kind(payload)})", None
+    kind = engine_kind(payload)
+    if kind in ("bundled", "bundled-other"):
+        return f"already running ({kind})", None
+    if payload is not None:
+        raise MagnitudeError(
+            f"port {port} is answering as {kind or 'another service'}, not the Magnitude inference engine"
+        )
     return "started", start_engine(port, **kwargs)
 
 
@@ -264,7 +277,14 @@ def service_models(port: int = ENGINE_PORT) -> list[dict]:
 
 
 def default_model(port: int = ENGINE_PORT) -> str | None:
-    """The first model the engine serves, for a provider with no model set."""
+    """The model the engine has loaded, else the first it can serve (for a provider with no model set)."""
+    try:
+        for item in instances(port):
+            lifecycle = item.get("lifecycle")
+            if isinstance(lifecycle, Mapping) and lifecycle.get("_tag") == "Ready" and item.get("modelId"):
+                return str(item["modelId"])
+    except MagnitudeError:
+        pass
     try:
         listed = service_models(port)
     except MagnitudeError:
@@ -394,6 +414,33 @@ def pull(model_id: str, *, drafter: str = "auto", port: int = ENGINE_PORT, wait:
 # -- status -------------------------------------------------------------------
 
 
+def assessments(port: int = ENGINE_PORT) -> dict:
+    """The engine's assessment of the catalog for this computer: what fits, where, how fast.
+
+    Each entry carries the model's profiles; a ``Fits`` profile holds its placement (device, host
+    and disk bytes), the context it is served at, and estimated decode speeds at several contexts.
+    """
+    payload = api("GET", "/api/v1/model-assessments", port=port, timeout=60)
+    if not isinstance(payload, dict):
+        raise MagnitudeError("the engine returned no model assessments")
+    return payload
+
+
+def instances(port: int = ENGINE_PORT) -> list[dict]:
+    """Models the engine has loaded (or is loading), with their lifecycle state."""
+    payload = api("GET", "/api/v1/instances", port=port, timeout=30)
+    items = payload.get("instances") if isinstance(payload, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def load_model(model_id: str, *, port: int = ENGINE_PORT, timeout: float = 900.0) -> dict:
+    """Make the engine load a model now and keep it resident; returns its instance once ready."""
+    payload = api("POST", "/api/v1/instances", {"modelId": model_id}, port=port, timeout=timeout)
+    if not isinstance(payload, dict):
+        raise MagnitudeError(f"the engine did not load {model_id}")
+    return payload
+
+
 def status(port: int = ENGINE_PORT) -> MagnitudeStatus:
     """Engine state straight from its /health and /v1/models, with no CLI involved."""
     payload = health(port)
@@ -406,7 +453,18 @@ def status(port: int = ENGINE_PORT) -> MagnitudeStatus:
         listed = service_models(port)
     except MagnitudeError:
         listed = []
-    active = str(listed[0].get("name") or listed[0]["id"]) if listed else ""
+    active = ""
+    try:
+        for item in instances(port):
+            lifecycle = item.get("lifecycle")
+            if isinstance(lifecycle, Mapping) and lifecycle.get("_tag") == "Ready" and item.get("modelId"):
+                active = str(item["modelId"])
+                break
+    except MagnitudeError:
+        active = ""
+    if not active and kind == "magnitude-service" and listed:
+        # Magnitude's own app keeps the loaded model in its model list, not in /api/v1/instances
+        active = str(listed[0].get("name") or listed[0]["id"])
     return MagnitudeStatus(running=True, version=version, active_model=active, address=address, models=len(listed), engine=kind)
 
 

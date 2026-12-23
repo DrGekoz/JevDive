@@ -140,8 +140,15 @@ def compose(
             messages.append({"role": "user", "content": f"Context (do not repeat it): {context[:2000]}"})
         messages.append({"role": "user", "content": instruction})
         started = time.perf_counter()
+        extra: dict[str, Any] = {}
+        if provider == "magnitude":
+            # JevDive's own engine runs thinking models (thinking is on by default there) and the
+            # composer only wants the literal text: without this the whole budget goes on reasoning
+            extra["extra_body"] = {"reasoning": {"enabled": False}}
         try:
-            response = client.chat.completions.create(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature)
+            response = client.chat.completions.create(
+                model=model, messages=messages, max_tokens=max_tokens, temperature=temperature, **extra
+            )
         except Exception as error:  # the SDK's own errors mean nothing to fallback.classify() as they are
             raise classified(error) from error
         text = _clean(response.choices[0].message.content or "")

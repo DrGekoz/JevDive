@@ -427,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_mag = sub.add_parser("magnitude", help="the local LLM engine: status, models, recommendations, drafter")
     p_mag.add_argument("action", nargs="?", choices=["status", "models", "explore", "recommend", "pull", "drafter", "stop", "start"], default="status")
-    p_mag.add_argument("--port", type=int, help="engine port (default 10100)")
+    p_mag.add_argument("--port", type=int, help="engine port (default 10101)")
     p_mag.add_argument("model", nargs="?", help="model id (drafter, load, stop)")
     p_mag.add_argument("drafter", nargs="?", help="auto (the engine's recommended drafter) or none")
 

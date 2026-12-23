@@ -34,6 +34,8 @@ export const ENGINE_REQUESTS = [
   'magnitude.plan',
   'magnitude.pull',
   'magnitude.stop',
+  'magnitude.load',
+  'magnitude.recommend',
   'magnitude.start',
   'stt.status',
   'stt.catalog',
@@ -210,9 +212,11 @@ export interface MagnitudeStatus {
   version: string;
   engine: string;
   active_model: string;
+  loaded_id: string;
   models: number;
   address: string;
   vram_gb: number;
+  free_vram_gb: number | null;
   decision_vram_gb: number;
 }
 
@@ -229,16 +233,40 @@ export interface MagnitudeRow {
   repository: string;
   license: string;
   tok_s: number | null;
+  peak_tok_s?: number | null;
+  assessed?: boolean;
+  fits?: boolean;
+  installed?: boolean;
+  context_tokens?: number;
+  device_bytes?: number;
+  host_bytes?: number;
+  disk_bytes?: number;
+  residency?: string;
+  reasoning?: boolean;
+  vision?: boolean;
+  tools?: boolean;
 }
 
 export interface MagnitudeInstalled {
   id: string;
   name: string;
+  variant?: string;
   description: string;
   state: string;
   size_bytes: number;
   tok_s: number | null;
+  context_tokens?: number;
+  device_bytes?: number;
+  host_bytes?: number;
+  disk_bytes?: number;
+  residency?: string;
+  fits?: boolean | null;
   loaded: boolean;
+}
+
+export interface MagnitudeRecommendation {
+  recommended: MagnitudeRow[];
+  does_not_fit: number;
 }
 
 export interface SttFile {

@@ -5,7 +5,7 @@ import { applyTheme } from './theme';
 import { initDecisionTab, loadDecision, onDecisionEvent } from './decision';
 import { initLlmChain, loadLlmChain, onLlmEvent } from './llm';
 import { initVoiceTab, loadVoice, onVoiceEvent } from './voice';
-import type { EngineEvent, MagnitudeInstalled, MagnitudeRow, MagnitudeStatus, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
+import type { EngineEvent, MagnitudeInstalled, MagnitudeRecommendation, MagnitudeRow, MagnitudeStatus, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
 
 const INSTALL: Record<string, string> = {
   chatgpt: 'https://github.com/openai/codex',
@@ -64,7 +64,7 @@ function bytes(count: number): string {
   const units = ['KB', 'MB', 'GB'];
   let value = count / 1024;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
+  while (value >= 999.5 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
@@ -217,7 +217,31 @@ function magLine(text: string, tone: 'ok' | 'error' | '' = ''): void {
   line.dataset.tone = tone;
 }
 
-function magInstalledRow(model: MagnitudeInstalled): HTMLLIElement {
+function contextLabel(tokens?: number): string {
+  return tokens ? `${Math.round(tokens / 1024)}k ctx` : '';
+}
+
+/** Where a model sits while it runs: GPU, RAM (offload) and disk (streaming). */
+function placementLabel(entry: { device_bytes?: number; host_bytes?: number; disk_bytes?: number }): string {
+  const parts: string[] = [];
+  if (entry.device_bytes) parts.push(`GPU ${bytes(entry.device_bytes)}`);
+  if (entry.host_bytes) parts.push(`RAM ${bytes(entry.host_bytes)}`);
+  if (entry.disk_bytes) parts.push(`disk ${bytes(entry.disk_bytes)}`);
+  return parts.join(' + ');
+}
+
+function fitsNowBadge(entry: { device_bytes?: number; loaded?: boolean }, free: number | null): HTMLElement | null {
+  if (entry.loaded || free === null) return null;
+  const needed = (entry.device_bytes ?? 0) / 1024 ** 3;
+  if (needed <= free) return null;
+  const badge = document.createElement('span');
+  badge.className = 'badge badge--off mag__tight';
+  badge.textContent = `needs ${needed.toFixed(1)} GB, ${free.toFixed(1)} GB free`;
+  badge.title = 'Not enough free VRAM for this model right now (the local decision model or another Magnitude model is using it)';
+  return badge;
+}
+
+function magInstalledRow(model: MagnitudeInstalled, free: number | null = null): HTMLLIElement {
   const row = document.createElement('li');
   row.className = 'dp__row';
   row.dataset.id = model.id;
@@ -225,29 +249,53 @@ function magInstalledRow(model: MagnitudeInstalled): HTMLLIElement {
   head.className = 'dp__head';
   const name = document.createElement('span');
   name.className = 'dp__name';
-  name.textContent = model.name;
+  name.textContent = model.variant ? `${model.name} · ${model.variant}` : model.name;
   head.append(name);
   if (model.tok_s) {
     const speed = document.createElement('span');
-    speed.className = model.tok_s < 150 ? 'badge badge--off' : 'badge';
+    speed.className = 'badge';
     speed.textContent = `${Math.round(model.tok_s)} tok/s`;
+    speed.title = 'Estimated decode speed on this PC at about 25k tokens of context';
     head.append(speed);
   }
-  const badge = document.createElement('span');
-  badge.className = model.state === 'Ready' ? 'badge' : 'badge badge--off';
-  badge.textContent = model.state || 'Unknown';
-  head.append(badge);
-  if (model.size_bytes) {
-    const size = document.createElement('span');
-    size.className = 'dp__model';
-    size.textContent = bytes(model.size_bytes);
-    head.append(size);
+  const state = document.createElement('span');
+  state.className = model.state === 'Ready' ? 'badge' : 'badge badge--off';
+  state.textContent = model.state || 'Unknown';
+  head.append(state);
+  if (model.loaded) {
+    const loaded = document.createElement('span');
+    loaded.className = 'badge mag__loaded';
+    loaded.textContent = 'Loaded';
+    head.append(loaded);
+  } else if (model.state === 'Ready') {
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'btn btn--small';
+    use.dataset.action = 'mag-load';
+    use.dataset.id = model.id;
+    use.textContent = 'Load';
+    use.disabled = fitsNowBadge(model, free) !== null;
+    head.append(use);
   }
+  const tight = fitsNowBadge(model, free);
+  if (tight) head.append(tight);
   row.append(head);
+  const facts: string[] = [];
+  if (model.size_bytes) facts.push(bytes(model.size_bytes));
+  const where = placementLabel(model);
+  if (where) facts.push(where);
+  const ctx = contextLabel(model.context_tokens);
+  if (ctx) facts.push(ctx);
+  if (facts.length) {
+    const note = document.createElement('p');
+    note.className = 'dp__model';
+    note.textContent = facts.join(' · ');
+    row.append(note);
+  }
   return row;
 }
 
-function magCatalogRow(entry: MagnitudeRow): HTMLLIElement {
+function magCatalogRow(entry: MagnitudeRow, free: number | null = null): HTMLLIElement {
   const row = document.createElement('li');
   row.className = 'dp__row';
   row.dataset.id = entry.id;
@@ -256,41 +304,46 @@ function magCatalogRow(entry: MagnitudeRow): HTMLLIElement {
   const name = document.createElement('span');
   name.className = 'dp__name';
   name.textContent = entry.variant ? `${entry.name} · ${entry.variant}` : entry.name;
+  if (entry.description) name.title = entry.description;
   head.append(name);
-  if (entry.params_b) {
-    const params = document.createElement('span');
-    params.className = 'dp__model';
-    params.textContent = entry.active_params_b ? `${entry.active_params_b}B active / ${entry.params_b}B` : `${entry.params_b}B`;
-    head.append(params);
-  }
-  if (entry.quant) {
-    const quant = document.createElement('span');
-    quant.className = 'dp__tag';
-    quant.textContent = entry.quant;
-    head.append(quant);
-  }
   if (entry.tok_s) {
     const speed = document.createElement('span');
-    speed.className = entry.tok_s < 150 ? 'badge badge--off' : 'badge';
+    speed.className = 'badge';
     speed.textContent = `${Math.round(entry.tok_s)} tok/s`;
+    speed.title = 'Estimated decode speed on this PC at about 25k tokens of context';
     head.append(speed);
   }
-  const size = document.createElement('span');
-  size.className = 'dp__model';
-  size.textContent = bytes(entry.download_bytes);
-  head.append(size);
-  const download = document.createElement('button');
-  download.type = 'button';
-  download.className = 'btn btn--small';
-  download.dataset.action = 'mag-pull';
-  download.dataset.id = entry.id;
-  download.textContent = 'Download';
-  head.append(download);
+  const tight = fitsNowBadge(entry, free);
+  if (tight) head.append(tight);
+  if (entry.installed) {
+    const installed = document.createElement('span');
+    installed.className = 'badge badge--off';
+    installed.textContent = 'Installed';
+    head.append(installed);
+  } else {
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'btn btn--small';
+    download.dataset.action = 'mag-pull';
+    download.dataset.id = entry.id;
+    download.textContent = 'Download';
+    download.disabled = tight !== null; // it would not fit beside what is already loaded
+    download.title = tight ? 'Not enough free VRAM right now' : '';
+    head.append(download);
+  }
   row.append(head);
-  if (entry.description) {
+  const facts: string[] = [];
+  if (entry.params_b) facts.push(entry.active_params_b ? `${entry.active_params_b}B active / ${entry.params_b}B` : `${entry.params_b}B`);
+  if (entry.download_bytes) facts.push(bytes(entry.download_bytes));
+  const where = placementLabel(entry);
+  if (where) facts.push(where);
+  const ctx = contextLabel(entry.context_tokens);
+  if (ctx) facts.push(ctx);
+  if (entry.residency === 'Streamed') facts.push('streams from RAM and disk');
+  if (facts.length) {
     const note = document.createElement('p');
-    note.className = 'field__help';
-    note.textContent = entry.description;
+    note.className = 'dp__model';
+    note.textContent = facts.join(' · ');
     row.append(note);
   }
   return row;
@@ -299,26 +352,44 @@ function magCatalogRow(entry: MagnitudeRow): HTMLLIElement {
 async function loadMagnitude(): Promise<void> {
   try {
     const state = (await api.request('magnitude.status')) as MagnitudeStatus;
-    const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
-    statusLine.textContent = state.running ? `engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}` : 'not running';
-    const note = magBox.querySelector<HTMLElement>('.mag__note')!;
-    if (state.vram_gb) {
-      const free = Math.max(0, state.vram_gb - state.decision_vram_gb);
-      note.textContent =
-        `${state.vram_gb.toFixed(1)} GB VRAM` +
-        (state.decision_vram_gb
-          ? `, about ${free.toFixed(1)} GB fits alongside the local decision model (${state.decision_vram_gb} GB).`
-          : '. No local decision model is running, so all of it is free.');
-    } else note.textContent = state.installed ? '' : 'The Magnitude engine is not installed: run Setup to add magnitude-inference.';
-    const installedList = magBox.querySelector<HTMLUListElement>('.mag__installed')!;
     const installed = state.running ? ((await api.request('magnitude.installed')) as MagnitudeInstalled[]) : [];
+    const fits = state.running ? ((await api.request('magnitude.recommend')) as MagnitudeRecommendation) : { recommended: [], does_not_fit: 0 };
+    const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
+    statusLine.textContent = state.running
+      ? `engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}`
+      : 'not running';
+    const free = state.free_vram_gb ?? null;
+    const loaded = installed.find((model) => model.loaded);
+    const note = magBox.querySelector<HTMLElement>('.mag__note')!;
+    note.replaceChildren();
+    if (state.vram_gb) {
+      note.append(`${state.vram_gb.toFixed(1)} GB VRAM`);
+      if (free !== null) {
+        const badge = document.createElement('span');
+        badge.className = free < 1 ? 'badge badge--off mag__fits' : 'badge mag__fits';
+        badge.textContent = `${free.toFixed(1)} GB free right now`;
+        note.append(' · ', badge);
+      }
+      if (state.decision_vram_gb) note.append(` · local decision model using ${state.decision_vram_gb} GB`);
+      else note.append(' · no local decision model running');
+      if (loaded) note.append(` · ${loaded.name} loaded`);
+    } else if (!state.installed) note.textContent = 'The Magnitude engine is not installed: run Setup to add magnitude-inference.';
+    const installedList = magBox.querySelector<HTMLUListElement>('.mag__installed')!;
     installedList.replaceChildren(
-      ...installed.map(magInstalledRow),
+      ...installed.map((model) => magInstalledRow(model, free)),
       ...(installed.length ? [] : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'No models installed yet.' : 'Start the Magnitude engine to see its models.' })]),
     );
     const catalogList = magBox.querySelector<HTMLUListElement>('.mag__catalog')!;
-    const catalog = state.running ? ((await api.request('magnitude.explore')) as MagnitudeRow[]) : [];
-    catalogList.replaceChildren(...catalog.slice(0, 12).map(magCatalogRow));
+    catalogList.replaceChildren(
+      ...fits.recommended.map((entry) => magCatalogRow(entry, free)),
+      ...(fits.recommended.length
+        ? []
+        : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'The engine has not assessed the catalog for this PC yet.' : 'Start the Magnitude engine to see what fits this PC.' })]),
+    );
+    const count = magBox.querySelector<HTMLElement>('.mag__count')!;
+    count.textContent = fits.recommended.length
+      ? `${fits.recommended.length} fit this PC, ${fits.does_not_fit} do not · fastest first`
+      : '';
   } catch (error) {
     magLine((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
   }
@@ -654,6 +725,7 @@ document.querySelector('.themes__list')!.addEventListener('change', (event) => {
 });
 
 api.onEvent((event) => {
+  if (event.type === 'kev' && !magBox.hidden) void loadMagnitude(); // a decision model started or stopped: refit the VRAM badge
   if (onDecisionEvent(event)) return;
   if (onLlmEvent(event)) return;
   if (onVoiceEvent(event)) return;
@@ -667,7 +739,7 @@ api.onEvent((event) => {
   }
   if (event.type === 'magnitude') {
     magLine(String(event.text ?? event.state ?? ''), event.state === 'error' ? 'error' : '');
-    if (event.state === 'done') void loadMagnitude();
+    if (event.state === 'done' || event.state === 'downloaded' || event.state === 'loaded' || event.state === 'stopped') void loadMagnitude();
     return;
   }
   if (event.type !== 'preview') return;
@@ -698,6 +770,10 @@ document.addEventListener('click', (event) => {
   if (action === 'mag-pull') {
     const id = (event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? '';
     void api.request('magnitude.pull', { model_id: id }).then(() => magLine(`Downloading ${id}…`));
+  }
+  if (action === 'mag-load') {
+    const id = (event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? '';
+    void api.request('magnitude.load', { model_id: id }).then(() => magLine(`Loading ${id}…`));
   }
   if (action === 'setup-install') installComponent((event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? 'all');
 });

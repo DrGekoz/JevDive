@@ -42,7 +42,7 @@ src/jevdive/
   setup.py      managed venv + pinned llama-server (CUDA build + CUDA DLLs) and cua-driver under the app data dir
   gpu.py        the GPU-only rule: nvidia-smi detection, CUDA llama-server check, launch arguments
                 (--device CUDA0 --gpu-layers 99, flash attention, KV cache type, drafter speculation)
-  magnitude.py  the local LLM engine (Magnitude service at 127.0.0.1:10100/inference/v1 + its CLI:
+  magnitude.py  the local LLM engine (JevDive's own magnitude-inference on 127.0.0.1:10101/v1 + its API:
                 status, models, recommend, drafter pairing)
 desktop/src/
   main.ts       windows (bar, overlay, settings, beacon), tray, engine process
@@ -237,14 +237,46 @@ driver tool; only the runner types.
 
 ## Magnitude in the LLM tab
 
-`magnitude_tab.py` shapes the bundled engine's API for the panel
-(`magnitude.status`, `magnitude.installed`, `magnitude.explore`,
-`magnitude.plan`, `magnitude.pull`, `magnitude.stop`, `magnitude.start`):
-installed models with state, size and estimated tok/s when the engine reports
-it (below 150 flagged), the catalog flattened to name, params, quant, size,
-speed and download size, the engine's `load-plan` (required memory, context,
-device), and a fits-alongside note that subtracts the running local decision
-model's VRAM from this PC's total. `magnitude` is a local provider (no key).
+`magnitude_tab.py` shapes the bundled engine's API for the panel. The engine
+assesses every catalog model for this computer (`GET /api/v1/model-assessments`):
+each entry has a `Fits` or `DoesNotFit` profile, and the fitting profile carries
+its placement (`placement.deviceBytes/hostBytes/diskBytes`), the context it is
+served at and `residency.performance.samples` (estimated tokens/s at 25k, 50k,
+75k ... context). That is where the panel's numbers come from:
+
+* `recommendations()` returns `{recommended, does_not_fit}`: the `Fits` rows
+  sorted by the first speed sample (fastest first), each with its download size,
+  params, quant, context, placement bytes and whether it is installed. The
+  engine has no `recommend` endpoint; this assessment is what the desktop CLI
+  used for its own, computed here.
+* `installed_rows()` adds the assessment's speed, context and placement to the
+  engine's installed models, and marks a model `loaded` from
+  `GET /api/v1/instances` (a `Ready` lifecycle); `local_models` itself has no
+  loaded flag.
+* `status()` reports the loaded model (name and id), the installed count, the
+  GPU's total VRAM, `free_vram_gb` measured live from `nvidia-smi`, and the
+  running local decision model's usage (`Engine.magnitude_status` reads
+  `kev_supervisor().status()` and the matching spec's `min_vram_gb`). The panel
+  shows the free figure in a badge and flags every model whose
+  `device_bytes / 1 GiB` exceeds it ("needs 6.6 GB, 6.3 GB free") and disables
+  its Download/Load button; the panel reloads whenever a `kev` event arrives, so
+  starting or stopping the local decision model refits the badge.
+* `magnitude.load {model_id}` -> `POST /api/v1/instances {"modelId": ...}` (the
+  engine's `ensureModelInstance`, which blocks until the instance is `Ready` or
+  refuses with 409 `memory_shortage`); on success the engine sets `cfg.model` to
+  that id and saves, so the composer's `resolve()` and the API agree on the model.
+  `magnitude.pull` downloads (drafter `Auto`) and then loads the same way.
+* `magnitude.stop` -> `magnitude_tab.stop_instance()` stops every instance whose
+  lifecycle is not `Stopped` (`POST /api/v1/instances/{id}/stop`); the engine
+  command `magnitude.stop` is the panel's Unload model button. `save_settings`
+  also calls `unload_magnitude()` when the LLM provider changes away from
+  `magnitude`, so switching back to a cloud provider leaves no model resident.
+
+`magnitude` is a local provider (no key) whose base URL is
+`http://127.0.0.1:10101/v1`. The composer composes against it with
+`extra_body={"reasoning": {"enabled": False}}`: Magnitude's thinking models are
+on by default there, and without that flag a short literal-text request spent its
+whole budget in `reasoning_content` and returned no `content`.
 
 ## Local decision-model servers (Kev)
 
@@ -491,12 +523,14 @@ Magnitude's inference engine is a separate Rust stack, not llama-server. JevDive
 2. `magnitude.start_engine(port)` runs `magnitude-inference.exe serve --installation ... --bind
    127.0.0.1:<port> --instance-id jevdive --model-store <data>/magnitude/models --cache-root
    <data>/magnitude/cache` and waits for `/health` (`{"instanceId":"jevdive",...}`). `stop_service`
-   kills only a `magnitude-inference` process on that port. `ensure_engine` reuses whatever already
-   answers (e.g. Magnitude's own service on 10100) or starts ours.
-3. The engine serves the OpenAI-compatible API at `http://127.0.0.1:10100/inference/v1` (`/v1/models`,
+   kills only a `magnitude-inference` process on that port. `ensure_engine` reuses a Magnitude
+   inference engine that already answers (ours, or a CLI-installed one) and starts ours otherwise;
+   Magnitude's own desktop service (`magnitude-acn`) is never adopted because its `/api/v1` paths
+   answer with its web page.
+3. The engine serves the OpenAI-compatible API at `http://127.0.0.1:10101/v1` (`/v1/models`,
    `/v1/chat/completions`, `/v1/responses`) plus its own API: `/api/v1/explore` (ranked models with
    their drafter method), `/api/v1/downloads` (pull a model), `/api/v1/local-models`,
-   `/api/v1/model-assessments`, `/api/v1/hardware` (device selection), `/api/v1/candidates/drafters`.
+   `/api/v1/model-assessments`, `/api/v1/instances` (load, list, stop), `/api/v1/hardware` (device selection).
 4. `config.PRESETS["magnitude"]` points at that URL and `Config.resolve()` asks
    `magnitude.default_model()` which model is loaded when none is set.
 5. `magnitude.api()` is the one HTTP client: `explore` (catalog), `local_models`, `downloads`,

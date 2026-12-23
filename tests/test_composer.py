@@ -136,6 +136,17 @@ def test_compose_asks_the_active_provider_for_text_only_and_cleans_a_fence(monke
     assert any("Context (do not repeat it): type-text: failed" in m["content"] for m in sent["messages"])
 
 
+def test_the_magnitude_provider_composes_with_reasoning_turned_off(monkeypatch):
+    fake = FakeLLM("Delayed Invoice Update")
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: (fake, "hf:org/qwen.gguf"))
+    compose(Config(provider="magnitude", model="hf:org/qwen.gguf"), "write a subject")
+    assert fake.calls[0]["extra_body"] == {"reasoning": {"enabled": False}}
+    other = FakeLLM("Subject")
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: (other, "gpt-4.1"))
+    compose(Config(provider="openai", model="gpt-4.1"), "write a subject")
+    assert "extra_body" not in other.calls[0]  # a cloud provider's own defaults are left alone
+
+
 def test_resolve_named_reads_a_preset_and_refuses_an_unconfigured_custom_provider():
     cfg = Config(provider="openai", model="gpt-4.1")
     base, model, _ = resolve_named(cfg, "anthropic")

@@ -102,7 +102,7 @@ jevdive decide "press Seven" --provider mock                       # one decisio
 jevdive decide "press Nine" --provider kev --base-url http://127.0.0.1:8010   # same, answered by a local Kev-4B llama-server
 
 jevdive gpu                           # GPU + CUDA llama-server check (local models never run on the CPU)
-jevdive magnitude start               # start JevDive's own Magnitude engine on 127.0.0.1:10100
+jevdive magnitude start               # start JevDive's own Magnitude engine on 127.0.0.1:10101
 jevdive magnitude status              # the engine, version, loaded model, and whether it is ours
 jevdive magnitude explore             # catalog: models this GPU can run, size, and the drafter each pairs with
 jevdive magnitude pull <model-id>     # add a catalog model and download it (model + projector + drafter)
@@ -112,7 +112,8 @@ jevdive magnitude stop                # stop the engine on the port
 ```
 
 Local LLMs run on **Magnitude's inference engine, bundled with JevDive** (`provider: magnitude`,
-OpenAI-compatible at `http://127.0.0.1:10100/inference/v1`). Setup installs the engine binary
+OpenAI-compatible at `http://127.0.0.1:10101/v1`; port 10101 is JevDive's own, so the engine never
+collides with Magnitude's desktop app on 10100). Setup installs the engine binary
 (`magnitude-inference.exe` plus its NVRTC runtime and model-planning catalog, pinned by SHA-256 from
 Magnitude's GitHub release) into JevDive's own tools folder, and `jevdive magnitude start` runs it as
 JevDive's sidecar with JevDive's own model store and cache - Magnitude's desktop app and CLI are not
@@ -121,6 +122,14 @@ this GPU, pairs each model with a drafter for speculative decoding (MTP, DFlash,
 LiLiCorr) and streams experts when a model is bigger than VRAM. The local Kev decision servers run on
 llama-server's CUDA build with the same speed-ups: flash attention, continuous batching, explicit KV
 cache type and `--spec-type` with a draft model (`gpu.llama_args`).
+
+The LLM tab's Magnitude panel reads the engine's own assessment of the catalog for this PC: the models
+that fit, sorted by estimated decode speed and the context it fits at, with their download size and where
+their weights sit (GPU, RAM, disk). Picking one downloads it with its recommended drafter, loads it and
+makes it the provider's model; the composer then writes text against it (local models compose with
+thinking turned off, which is what a literal-text call wants). The panel measures free VRAM live and flags
+any model that will not fit beside the local Kev decision model, and switching the LLM away from Magnitude
+unloads its model so nothing is left holding VRAM.
 
 Desktop shell:
 
