@@ -40,8 +40,10 @@ def provider_names(cfg: Config) -> list[str]:
 def resolve_named(cfg: Config, provider: str) -> tuple[str, str, str]:
     """(base_url, model, api_key) for a named provider without changing the active one."""
     preset = PRESETS.get(provider)
+    active = provider == (cfg.provider or "").strip().lower()
     key = (
-        os.environ.get("JEVDIVE_API_KEY")
+        (cfg.api_key if active else None)  # the same order as Config.resolve()
+        or os.environ.get("JEVDIVE_API_KEY")
         or (os.environ.get(preset[2]) if preset and preset[2] else None)
         or secrets.get_key(provider)
         or "not-needed"
@@ -59,6 +61,54 @@ def resolve_named(cfg: Config, provider: str) -> tuple[str, str, str]:
     if not model:
         raise ValueError(f"Set `model` for provider {provider!r}")
     return (cfg.base_url if provider == cfg.provider and cfg.base_url else base), model, key
+
+
+def chain_choices(cfg: Config) -> list[str]:
+    """Every name the LLM chain may hold: the presets, then the active provider if it is custom."""
+    names = list(PRESETS)
+    active = (cfg.provider or "").strip().lower()
+    if active and active not in names:
+        names.append(active)
+    return names
+
+
+def set_chain(cfg: Config, names: Iterable[str]) -> list[str]:
+    """Store the composer's chain: the active provider is always first, `llm_chain` holds the rest."""
+    allowed = chain_choices(cfg)
+    active = (cfg.provider or "").strip().lower()
+    extras: list[str] = []
+    for raw in names:
+        name = str(raw or "").strip().lower()
+        if not name or name == active:
+            continue
+        if name not in allowed:
+            raise ValueError(f"unknown LLM provider {name!r}")
+        if name not in extras:
+            extras.append(name)
+    cfg.llm_chain = ",".join(extras)
+    return provider_names(cfg)
+
+
+def classified(error: BaseException) -> BaseException:
+    """Map an OpenAI SDK failure onto an error ``fallback.classify`` knows a reason for.
+
+    The SDK's exceptions are plain APIError subclasses, so without this a real
+    RateLimitError or APITimeoutError would come back unclassified and run_chain
+    would raise it instead of moving on to the next LLM in the chain.
+    """
+    from .decision.openjev import OpenJevError
+
+    kind = type(error).__name__
+    status = getattr(error, "status_code", None)
+    if kind in ("APITimeoutError", "Timeout", "TimeoutError"):
+        return OpenJevError("timeout", f"the LLM request timed out: {error}")
+    if kind in ("APIConnectionError", "ConnectionError"):
+        return ConnectionError(f"the LLM endpoint could not be reached: {error}")
+    if isinstance(status, int) and status > 0:
+        return OpenJevError("http_error", f"HTTP {status} from the LLM: {error}")
+    if kind.startswith("API") and kind.endswith("Error"):
+        return OpenJevError("invalid_response", f"the LLM call failed: {error}")
+    return error
 
 
 def make_client(cfg: Config, provider: str) -> tuple[Any, str]:
@@ -90,7 +140,10 @@ def compose(
             messages.append({"role": "user", "content": f"Context (do not repeat it): {context[:2000]}"})
         messages.append({"role": "user", "content": instruction})
         started = time.perf_counter()
-        response = client.chat.completions.create(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature)
+        try:
+            response = client.chat.completions.create(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature)
+        except Exception as error:  # the SDK's own errors mean nothing to fallback.classify() as they are
+            raise classified(error) from error
         text = _clean(response.choices[0].message.content or "")
         if not text:
             raise ValueError("the LLM returned no text")

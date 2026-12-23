@@ -3,6 +3,7 @@ import './settings.css';
 import logo from '../logo.png';
 import { applyTheme } from './theme';
 import { initDecisionTab, loadDecision, onDecisionEvent } from './decision';
+import { initLlmChain, loadLlmChain, onLlmEvent } from './llm';
 import { initVoiceTab, loadVoice, onVoiceEvent } from './voice';
 import type { EngineEvent, MagnitudeInstalled, MagnitudeRow, MagnitudeStatus, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
 
@@ -598,6 +599,7 @@ async function load(): Promise<void> {
   if (!loaded.ready) say('Pick a provider and save to get started.');
   void loadSetup();
   void loadDecision();
+  void loadLlmChain();
   void loadVoice();
 }
 
@@ -653,6 +655,7 @@ document.querySelector('.themes__list')!.addEventListener('change', (event) => {
 
 api.onEvent((event) => {
   if (onDecisionEvent(event)) return;
+  if (onLlmEvent(event)) return;
   if (onVoiceEvent(event)) return;
   if (event.type === 'setup') {
     onSetupEvent(event);
@@ -706,6 +709,7 @@ form.addEventListener('submit', (event) => {
 });
 
 initDecisionTab(say);
+initLlmChain(say);
 initVoiceTab(say);
 showTab(storedTab() ?? 'llm');
 void load().catch((error) => say(`The engine is not answering: ${(error as Error).message}`, 'error'));

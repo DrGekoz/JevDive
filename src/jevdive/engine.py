@@ -1186,6 +1186,27 @@ class Engine:
         )
         return str(result.get("text") or "")
 
+    def llm_status(self, _msg: dict) -> dict:
+        """The text composer's chain (the active provider first) and every provider it may name."""
+        from jevdive import composer
+
+        return {
+            "chain": composer.provider_names(self.cfg),
+            "choices": composer.chain_choices(self.cfg),
+            "active": (self.cfg.provider or "").strip().lower(),
+        }
+
+    def llm_chain_set(self, msg: dict) -> dict:
+        from jevdive import composer
+
+        names = msg.get("providers") or []
+        if isinstance(names, str):
+            names = names.split(",")
+        chain = composer.set_chain(self.cfg, names)
+        self.save(self.cfg)
+        self.emit({"type": "llm", "phase": "chain", "chain": chain})
+        return {"chain": chain, "choices": composer.chain_choices(self.cfg), "active": (self.cfg.provider or "").strip().lower()}
+
     def ask_text(self, text: str) -> str | None:
         """The Allow gate for composed text: show it, let the user edit it, None when denied."""
         self._confirm.clear()
@@ -1440,6 +1461,8 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "call.stop": Engine.call_stop,
     "call.status": Engine.call_status,
     "decision.status": Engine.decision_status,
+    "llm.status": Engine.llm_status,
+    "llm.chain.set": Engine.llm_chain_set,
     "decision.chain.set": Engine.decision_chain_set,
     "decision.test": Engine.decision_test,
     "key.set": Engine.key_set,

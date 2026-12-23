@@ -112,6 +112,19 @@
             <p class="field__help mag__message" role="status"></p>
           </div>
         </div>
+
+        <!-- The text composer's own fallback chain: the active provider writes first, then these in order. -->
+        <section class="llm-chain" aria-label="Text composer chain">
+          <div class="llm-chain__head">
+            <h3 class="behaviour">Text chain <span class="field__note">the first provider that answers writes the text</span></h3>
+            <div class="llm-chain__add">
+              <select class="llm-chain__pick" aria-label="Provider to add"></select>
+              <button type="button" class="btn btn--small" data-action="llm-add">Add to chain</button>
+            </div>
+          </div>
+          <ol class="dp__chain llm-chain__list" aria-label="Text composer chain"></ol>
+          <p class="field__help">A rate limit, an empty balance, a timeout or a missing key moves to the next provider. The LLM only writes the text; the decision loop types it after Allow.</p>
+        </section>
       </section>
 
       <!-- Voice & STT: the microphone, the wake word and speaking captions back. -->

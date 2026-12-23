@@ -208,7 +208,23 @@ Face search and the downloads list.
   literal text only (system prompt forbids explanations and fences) and falls
   over with `decision.fallback.run_chain` - the same classified failure rules and
   `Switch` records as the decision chain. It returns
-  `{text, provider, model, ms, switches}`.
+  `{text, provider, model, ms, switches}`. The OpenAI SDK's own exceptions are
+  plain `APIError` subclasses that `classify()` does not know, so `classified()`
+  maps them first (timeout -> `timeout`, a connection error -> `ConnectionError`,
+  an HTTP status -> `http_error` with that status, anything else `APIError` ->
+  `malformed`); without it a real 429 or timeout would raise instead of failing over.
+* The chain is configured separately from the active provider: `llm_chain` holds
+  the extras, the active provider is always first. `chain_choices(cfg)` is the
+  presets plus the active provider when it is custom; `set_chain(cfg, names)`
+  validates, deduplicates, drops the active name from the extras and stores
+  `llm_chain`. Engine commands: `llm.status` (`{chain, choices, active}`) and
+  `llm.chain.set {providers}` (saves the config, emits `{type: "llm", phase: "chain"}`).
+  `desktop/src/ui/llm.ts` draws that chain as a full-width strip at the bottom of
+  the LLM tab: add a provider, move the extras up/down, remove one.
+* `resolve_named` reads the key in the same order as `Config.resolve()` - the
+  active provider's `cfg.api_key` first, then `JEVDIVE_API_KEY`, the preset's env
+  var, the credential store, `not-needed` - and only the active provider may use
+  `cfg.api_key` or `cfg.base_url`.
 
 `DecisionRunner(compose=..., review=...)`: when `compose` is given the candidate
 table gains `type-text` ("Write the text the goal asks for with the LLM and type
