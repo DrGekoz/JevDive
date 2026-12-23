@@ -1138,10 +1138,11 @@ class Engine:
         threading.Thread(target=work, daemon=True).start()
         return {"started": True, "model": model_id}
 
-    def magnitude_recommend(self, _msg: dict) -> dict:
+    def magnitude_recommend(self, msg: dict) -> dict:
+        """The models that fit this PC; `vision` keeps only the ones that read images (LLM tab)."""
         from jevdive import magnitude_tab
 
-        return magnitude_tab.recommendations()
+        return magnitude_tab.recommendations(vision=bool(msg.get("vision")))
 
     def unload_magnitude(self) -> None:
         """Stop a Magnitude model the user would otherwise leave loaded after switching provider."""
@@ -1247,8 +1248,9 @@ class Engine:
 
         return {
             "chain": composer.provider_names(self.cfg),
-            "choices": composer.chain_choices(self.cfg),
+            "choices": self._vision_choices(),
             "active": (self.cfg.provider or "").strip().lower(),
+            "vision": self._llm_vision_state(),
         }
 
     def llm_chain_set(self, msg: dict) -> dict:
@@ -1260,7 +1262,94 @@ class Engine:
         chain = composer.set_chain(self.cfg, names)
         self.save(self.cfg)
         self.emit({"type": "llm", "phase": "chain", "chain": chain})
-        return {"chain": chain, "choices": composer.chain_choices(self.cfg), "active": (self.cfg.provider or "").strip().lower()}
+        return {
+            "chain": chain,
+            "choices": self._vision_choices(),
+            "active": (self.cfg.provider or "").strip().lower(),
+            "vision": self._llm_vision_state(),
+        }
+
+    def llm_vision(self, _msg: dict) -> dict:
+        """Whether the active LLM reads images - the LLM tab is the vision planner, so it must."""
+        return self._llm_vision_state()
+
+    def _llm_vision_state(self) -> dict:
+        """The active provider's vision verdict in the shape the LLM tab badges."""
+        from jevdive.llm import vision_state
+
+        provider = (self.cfg.provider or "").strip().lower()
+        capable, reason = vision_state(self.cfg, provider=provider, model_vision=self._loaded_model_vision())
+        return {"provider": provider, "model": self.cfg.model or "", "capable": capable, "reason": reason}
+
+    def _vision_choices(self) -> list[str]:
+        """Chain names that read images: a text-only provider is never offered for the text chain."""
+        from jevdive import composer
+        from jevdive.llm import vision_state
+
+        active = (self.cfg.provider or "").strip().lower()
+        loaded = self._loaded_model_vision()
+        kept: list[str] = []
+        for name in composer.chain_choices(self.cfg):
+            # the loaded model only speaks for the provider it is loaded under
+            capable, _reason = vision_state(self.cfg, provider=name, model_vision=(loaded if name == active else None))
+            if capable:
+                kept.append(name)
+        return kept
+
+    def _loaded_model_vision(self) -> bool | None:
+        """What the model Magnitude has loaded says about vision; None when nothing is loaded."""
+        from jevdive import magnitude, magnitude_tab
+
+        try:
+            items = magnitude.instances()
+            loaded = [str(item.get("modelId") or "") for item in items if isinstance(item, dict)]
+            if not loaded:
+                return None
+            row = magnitude_tab.assessments_by_id().get(loaded[0]) or {}
+        except Exception:  # the engine being down is not a reason to fail a status query
+            return None
+        return bool(row.get("vision")) if row else None
+
+    def llm_compose(self, msg: dict) -> dict:
+        """System 2 from a picture: the LLM chain reads the image and writes the plan text."""
+        from jevdive import composer
+
+        instruction = str(msg.get("instruction") or "").strip()
+        if not instruction:
+            raise ValueError("instruction is required")
+        context = str(msg.get("context") or "")
+        image = str(msg.get("image") or "") or None  # a data URL; the capability is checked before sending
+        max_tokens = int(msg.get("max_tokens") or 400)
+
+        def work() -> None:
+            self.emit({"type": "llm", "phase": "composing", "vision": bool(image)})
+            try:
+                result = composer.compose(
+                    self.cfg,
+                    instruction,
+                    context=context,
+                    image=image,
+                    max_tokens=max_tokens,
+                    model_vision=self._loaded_model_vision(),
+                    on_switch=lambda switch: self.emit({"type": "llm", "phase": "switched", **switch.to_wire()}),
+                )
+            except Exception as error:  # a text-only provider lands here with its name in the message
+                self.emit({"type": "llm", "phase": "compose_error", "text": str(error)[:300]})
+                return
+            self.emit(
+                {
+                    "type": "llm",
+                    "phase": "composed",
+                    "text": result["text"],
+                    "provider": result["provider"],
+                    "model": result["model"],
+                    "ms": result["ms"],
+                    "switches": result["switches"],
+                }
+            )
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"started": True}
 
     def ask_text(self, text: str) -> str | None:
         """The Allow gate for composed text: show it, let the user edit it, None when denied."""
@@ -1520,6 +1609,8 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "decision.status": Engine.decision_status,
     "llm.status": Engine.llm_status,
     "llm.chain.set": Engine.llm_chain_set,
+    "llm.vision": Engine.llm_vision,
+    "llm.compose": Engine.llm_compose,
     "decision.chain.set": Engine.decision_chain_set,
     "decision.test": Engine.decision_test,
     "key.set": Engine.key_set,

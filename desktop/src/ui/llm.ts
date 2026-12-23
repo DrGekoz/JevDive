@@ -3,10 +3,18 @@
 
 import type { EngineEvent, JevDiveApi } from '../shared/ipc';
 
+interface LlmVision {
+  provider: string;
+  model: string;
+  capable: boolean;
+  reason: string;
+}
+
 interface LlmChainStatus {
   chain: string[];
   choices: string[];
   active: string;
+  vision?: LlmVision;
 }
 
 const api = window.jevdive as JevDiveApi;
@@ -14,6 +22,7 @@ let say: (text: string, tone?: 'ok' | 'error' | '') => void = () => undefined;
 let chain: string[] = [];
 let choices: string[] = [];
 let active = '';
+let vision: LlmVision | undefined;
 
 const LABEL: Record<string, string> = {
   openai: 'OpenAI',
@@ -44,6 +53,26 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 
 function name(id: string): string {
   return LABEL[id] ?? id.replace(/(^|[-_])([a-z])/g, (_, __, letter: string) => ` ${letter.toUpperCase()}`).trim();
+}
+
+/** The vision verdict line, made in JS so the HTML template keeps its shape. */
+function renderVision(): void {
+  const block = $<HTMLElement>('.llm-chain');
+  let line = block.querySelector<HTMLParagraphElement>('.llm-chain__vision');
+  if (!line) {
+    line = el('p', 'field__help mag__message llm-chain__vision');
+    line.setAttribute('role', 'status');
+    const list = $<HTMLOListElement>('.llm-chain__list');
+    list.before(line);
+  }
+  if (!vision) {
+    line.hidden = true;
+    return;
+  }
+  line.hidden = false;
+  const who = vision.model || name(vision.provider);
+  line.textContent = vision.capable ? `Vision: ${who} reads images` : vision.reason;
+  line.dataset.tone = vision.capable ? '' : 'error';
 }
 
 function render(): void {
@@ -92,6 +121,7 @@ function render(): void {
   pick.disabled = rest.length === 0;
   const add = $<HTMLButtonElement>('[data-action="llm-add"]');
   add.disabled = rest.length === 0;
+  renderVision();
 }
 
 async function setChain(next: string[]): Promise<void> {
@@ -100,6 +130,7 @@ async function setChain(next: string[]): Promise<void> {
     chain = result.chain;
     choices = result.choices;
     active = result.active;
+    vision = result.vision ?? vision;
     render();
     say(`Text chain: ${chain.map(name).join(' → ')}`, 'ok');
   } catch (error) {
@@ -113,6 +144,7 @@ export async function loadLlmChain(): Promise<void> {
     chain = result.chain;
     choices = result.choices;
     active = result.active;
+    vision = result.vision ?? vision;
     render();
   } catch {
     // the tab still works without the chain block; nothing to say here
@@ -121,7 +153,19 @@ export async function loadLlmChain(): Promise<void> {
 
 export function onLlmEvent(event: EngineEvent): boolean {
   if (event.type !== 'llm') return false;
-  if (event.phase === 'chain') void loadLlmChain();
+  const phase = String(event.phase ?? '');
+  if (phase === 'chain') void loadLlmChain();
+  if (phase === 'composed') {
+    // the vision planner wrote the text: surface it through the same notify line as the rest of the tab
+    const text = String(event.text ?? '').trim();
+    if (text) say(text, 'ok');
+    return true;
+  }
+  if (phase === 'compose_error') {
+    const text = String(event.text ?? '').trim();
+    say(text || 'the LLM chain could not read the image', 'error');
+    return true;
+  }
   return true;
 }
 

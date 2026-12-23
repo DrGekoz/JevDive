@@ -175,18 +175,33 @@ def catalog() -> list[dict]:
     return rows
 
 
-def recommendations() -> dict:
-    """The models Magnitude says fit this computer, best estimated decode speed first."""
+def vision_only(rows: list[dict]) -> list[dict]:
+    """The rows whose model reads images: the LLM tab plans from pictures, so it offers only these."""
+    return [row for row in rows if row.get("vision")]
+
+
+def recommendations(vision: bool = False) -> dict:
+    """The models Magnitude says fit this computer, best estimated decode speed first.
+
+    `vision` keeps only the models that read images, for the LLM tab.
+    """
     rows = catalog()
     fitting = [row for row in rows if row.get("fits")]
+    if vision:
+        fitting = vision_only(fitting)
     fitting.sort(key=lambda row: (-(row.get("tok_s") or 0), row.get("download_bytes") or 0, row["name"]))
     others = sum(1 for row in rows if row.get("assessed") and not row.get("fits"))
     return {"recommended": fitting, "does_not_fit": others}
 
 
-def explore_rows() -> list[dict]:
-    """The engine's catalog, biggest estimated decode speed first when it says."""
+def explore_rows(vision: bool = False) -> list[dict]:
+    """The engine's catalog, biggest estimated decode speed first when it says.
+
+    `vision` keeps only the models that read images, for the LLM tab.
+    """
     rows = [catalog_row(entry) for entry in magnitude.explore()]
+    if vision:  # a raw catalog row carries no assessment, and the assessment is where `vision` lives
+        rows = vision_only([{**row, **assessments_by_id().get(row["id"], {})} for row in rows])
     rows.sort(key=lambda row: (-(row["tok_s"] or 0), row["download_bytes"] or 1 << 60, row["name"]))
     return rows
 

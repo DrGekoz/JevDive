@@ -6,33 +6,123 @@
 
 <p align="center">
   <b>Tell your computer what to do. Watch it happen.</b><br>
-  A desktop agent driven by a <i>System One decision model</i> through CUA Driver: it sees your screen, clicks, types and draws on top of your apps.<br>
-  Windows · Jev, Kev, Drex, Cua-S1 decision models · voice call mode
+  A Windows desktop agent driven by a <i>System One decision model</i> through CUA Driver: it reads your screen, clicks, types, speaks and draws on top of your apps.<br>
+  Windows · Jev, Kev, Drex, Cua-S1 decision models · local or cloud · voice call mode
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
-  <img alt="status v0.5.3" src="https://img.shields.io/badge/status-v0.5.3-12100e">
+  <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
+  <img alt="status v0.6.0" src="https://img.shields.io/badge/status-v0.6.0-12100e">
 </p>
 
 ---
 
-**Built on top of** [Handy](https://github.com/cjpais/handy) (MIT) · [cua / cua-driver](https://github.com/trycua/cua) (MIT) · [Kev](https://github.com/jaredpalmer/kev) (MIT) · [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) · [Magnitude](https://github.com/magnitudedev/magnitude) (Apache 2.0) · [Hugging Face hub](https://github.com/huggingface/huggingface_hub) (Apache 2.0) · [HuggingFaceModelDownloader](https://github.com/bodaay/HuggingFaceModelDownloader) (Apache 2.0) · [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) (Apache 2.0) · [Kev-4B Artemis GGUF](https://huggingface.co/turintech/Kev-4B-Artemis-GGUF). Full attributions in [NOTICE](NOTICE).
+**Built on top of** [Handy](https://github.com/cjpais/handy) (MIT) · [cua / cua-driver](https://github.com/trycua/cua) (MIT) · [Kev](https://github.com/jaredpalmer/kev) (MIT) · [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) · [Magnitude](https://github.com/magnitudedev/magnitude) (Apache 2.0) · [Hugging Face hub](https://github.com/huggingface/huggingface_hub) (Apache 2.0) · [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) (MIT) · [uv](https://github.com/astral-sh/uv) (Apache 2.0) · [Kev-4B Artemis GGUF](https://huggingface.co/turintech/Kev-4B-Artemis-GGUF). Full attributions in [NOTICE](NOTICE).
 
 ## What JevDive is
 
-The desktop shell (Electron UI, overlays, hotkeys, safety gate, Python engine) runs on a decision model: instead of a vision LLM guessing clicks, a **System One decision model** answers a closed-choice question each step, and **cua-driver** performs the action and shows its cursor on screen.
+An Electron shell, a transparent overlay, a safety gate and a Python engine over three models, each with one job:
 
-Three models, three jobs:
+| Role | Who does it | What it does | Where it runs |
+| --- | --- | --- | --- |
+| Decision model | Jev (TypeSafe), OpenJev-compatible, nace.ai Drex, local Kev (0.5B-27B), Cua-S1-4B | Picks the next action from a **closed candidate table**. Drives the computer. | Cloud or GPU |
+| LLM (System 2) | Any OpenAI-compatible **vision** provider, or local vision models through a bundled Magnitude engine | Reads the screenshot and composes text to type ("write a good prompt about X"). Never clicks. | Cloud or GPU |
+| STT | Handy's 84-model catalog (Whisper, Parakeet, streaming models) | Turns speech into text; streaming models steer the goal mid-sentence. | CPU |
+| TTS | Kokoro v1.0 (28 voices, optional) | Says captions out loud. | CPU |
 
-| Role | Who does it | What it does |
-| --- | --- | --- |
-| Decision model | Jev (TypeSafe), OpenJev-compatible, nace.ai Drex, local Kev (0.5B-27B), Cua-S1-4B | Picks the next action from a closed candidate table. Drives the computer. |
-| LLM | Any OpenAI-compatible provider, or local models through Magnitude | Only composes text to type ("write a good prompt about X"). Never clicks. |
-| STT | Handy's models (Whisper, Parakeet, streaming models) | Turns speech into text. Streaming models feed partials to the decision model immediately. |
+The point of the split: a decision model asked a closed choice cannot hallucinate a coordinate. Every click is one of the candidates built from the focused window's own controls, then validated, gated behind Allow if it is risky, performed by cua-driver and verified from a fresh observation.
 
-Both the decision model and the LLM have **ordered fallback chains** (default: Jev -> local Kev-4B -> Kev-0.8B): a quota, timeout or transport error moves to the next provider mid-task and the task carries on.
+Both the decision model and the LLM have **ordered fallback chains** (default `Jev -> local Kev-4B -> Kev-0.8B`): a quota, 402/429, timeout, transport error or malformed answer moves to the next provider mid-task and the goal and history carry on.
+
+## Use cases
+
+- **Write into anything.** A floating bar over whatever app is in front: hold the key, say it, and the text lands in the field you were already in - including apps with no API and no accessibility support worth the name.
+- **"Write me a good prompt about ..."** The type-text candidate asks the LLM chain for the literal text, shows it in an editable Allow gate, and types exactly what you approved. With a screenshot attached the LLM is looking at the same thing you are.
+- **Repetitive, exact, multi-step clicking.** A form, a table, a settings tree: the model re-observes after every action, so a screen that changed under it is re-read instead of guessed at.
+- **Point at what you mean.** Circle, box, arrow, label or caption over the live screen - for explaining something, for a demo, or for a standup.
+- **Hands-free.** Call mode keeps one goal and one CUA history open across many utterances; the context gate drops the side conversation and only acts on what was meant for it.
+- **Local, offline, no account.** GPU-only local decision models, a bundled Magnitude engine for local vision LLMs, local STT and Kokoro - the only thing that ever needs cloud keys is the cloud provider you add yourself.
+- **When it is about to do something irreversible** (send, post, pay, submit, delete) it stops and waits for Allow, by click or by saying "granted".
+
+## Stats
+
+**JevDive itself** (v0.6.0, `git rev-list --count HEAD` = 49 commits, 11 tagged releases):
+
+| | |
+| --- | --- |
+| Engine | 12,624 lines of Python across 35 modules (`src/jevdive/`) |
+| Desktop shell | 3,194 lines of TypeScript (`desktop/src/`, Electron + electron-forge) |
+| STT sidecar | a fork of Handy: 39,358 lines of Rust under `stt/`, shipped as `jevdive-stt.exe` |
+| Tests | **692** collected by pytest (32 files), plus a Linux CI runner for the engine and a Windows release job |
+| Platforms | Windows 10/11 installers built in CI (`npm run make`), engine frozen by `packaging/build_engine.ps1` |
+| Licence | MIT, upstream credits in [NOTICE](NOTICE) |
+
+**Upstream projects it is built from** (live `gh api` figures at v0.6.0):
+
+| Upstream | What JevDive uses | Stars | Language | Licence |
+| --- | --- | --- | --- | --- |
+| [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | CUDA `llama-server` `b13599` for every local Kev GGUF | 140,299 | C++ | MIT |
+| [astral-sh/uv](https://github.com/astral-sh/uv) | the managed private venv in Setup | 93,658 | Rust | Apache 2.0 |
+| [cjpais/Handy](https://github.com/cjpais/handy) | fork: headless streaming STT, built as `jevdive-stt.exe` | 43,560 | Rust | MIT |
+| [trycua/cua](https://github.com/trycua/cua) | `cua-driver-rs v0.84.0`: the hands (click, type, scroll, drag) | 36,846 | Rust | MIT |
+| [magnitudedev/magnitude](https://github.com/magnitudedev/magnitude) | `magnitude-inference` bundled as JevDive's own engine (port 10101) | 24,436 | Rust | Apache 2.0 |
+| [thewh1teagle/kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) | Kokoro v1.0 speech out (onnxruntime, no PyTorch) | 3,006 | Python | MIT |
+
+**Models shipped or offered by default:**
+
+| Model | Where | Downloads | Likes |
+| --- | --- | --- | --- |
+| [Kev-0.8B](https://huggingface.co/jaredpalmer/kev-0.8b) - the fallback decision model | Hugging Face | 8,826 | 70 |
+| [Kev-4B](https://huggingface.co/jaredpalmer/kev-4b) - the default local decision model | Hugging Face | 8,638 | 218 |
+| Kev-4B Artemis Q4_K_M - 3.2 GB, fits an 8 GB GPU | GGUF, pinned | - | - |
+| Speech models - Whisper, Parakeet, Canary, Qwen3-ASR, Voxtral | Handy's catalog, 84 entries | - | - |
+| Kokoro v1.0 voices | bundled with kokoro-onnx, 28 voices | - | - |
+
+## Capabilities
+
+**The loop**
+
+- Clicks, double-clicks, drags, scrolls, types and presses shortcuts in whatever app is in front.
+- Reads the controls of the app in front through Windows UI Automation (password fields excluded) and builds the closed candidate table from them.
+- Verifies each action from a fresh observation instead of assuming it landed.
+- Draws on a transparent overlay: circles, boxes, arrows, labels, captions.
+- Picks up the active window and selected text when summoned.
+- Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**.
+- Stop any time: the shortcut again, Esc twice, or **Stop**.
+- Keys are kept in Windows Credential Manager, never in `config.json`.
+- Ordered fallback chain across decision providers (`decision_fallback`): a timeout, 402/429, quota, transport, malformed answer or setup error moves to the next provider mid-task; abstain, reobserve and low confidence stay put; every switch is logged with from/to/reason/time.
+
+**Models**
+
+- Decision Model tab: provider rows with keys (in the credential store) and live status, a chain editor, a Test button that sends a fixed choice and shows the pick, confidence and latency, the local Kev models with a fits-your-GPU badge, and a Hugging Face GGUF search with resumable sha256-checked downloads.
+- Local Kev servers: one supervised server at a time (Kev-4B/9B/27B on the CUDA llama-server, Kev-0.8B via `kev.serve`, Cua-S1-4B), switched by model with a VRAM wait, one restart after a crash then unhealthy, and no orphan left on exit.
+- GPU-only local inference: the managed llama-server is the CUDA build, `jevdive gpu` and `jevdive doctor` verify the GPU and the build, and every launch goes through `gpu.llama_args` (`--device CUDA0 --gpu-layers 99`, flash attention, `--spec-type` with a drafter). There is no CPU fallback.
+- A GGUF is checked before anything runs: header, metadata and every tensor description are read (weights never are), and a stub, a half-written download or an HTML page saved as a model is refused with the exact bytes missing instead of llama-server's silent "failed to load model". The drafter is checked the same way and `jevdive doctor` reports every local model file.
+- Local LLMs through a **bundled** Magnitude engine: Setup installs `magnitude-inference` from Magnitude's release, `jevdive magnitude start` runs it as JevDive's sidecar with its own model store and cache, `explore`/`pull` download through the engine's own API with drafter pairing, and `provider: magnitude` talks to it over the OpenAI-compatible API - no Magnitude app or CLI needed.
+- Magnitude panel in the LLM tab: engine status, installed models with estimated tok/s, the catalog with downloads, unload, and a fits-alongside-VRAM note that accounts for the local decision model.
+- LLM text composer: the decision loop's `type-text` candidate asks the LLM chain for the literal text and shows it in an editable Allow gate; the LLM never dispatches actions.
+- Text chain in the LLM tab: the active provider writes first, then its own ordered chain (add, reorder, remove) fails over on a timeout, a 429, an empty balance or a missing key.
+- **Vision-only LLM tab**: the tab is System 2, so it offers only providers and models that read images - presets whose default model is a vision-language model count by name, a local or custom endpoint counts when its loaded model reports vision or when Vision is ticked for it. One status line (`Vision: <model> reads images`, or the reason it cannot), and an image request is refused by name rather than answered from text alone.
+
+**Voice**
+
+- STT sidecar `jevdive-stt` (Handy fork, `stt/`): headless `--stream-jsonl` partials/finals over stdout, `stop` and `select-model` on stdin, batch `--transcribe-file` fallback; CPU-only transcribe.cpp build script (`stt/build.ps1`).
+- Live partials: a partial steers the decision loop's goal before the sentence ends (one `transcript` history marker, the final replaces it in place); non-streaming models use the batch path.
+- Voice & STT tab: Handy's bundled catalog (84 models, curated picks first, size, quant, speed, languages, streaming or batch), resumable sha256-checked downloads, the sidecar with Start/Stop and model switching, live partial/final text and a microphone level bar.
+- Speech models from anywhere on Hugging Face: every file is read at its header over HTTP first - `general.architecture` must be one transcribe.cpp loads (whisper, parakeet, canary, qwen3_asr, voxtral ...), shown as a Compatible/Incompatible badge, and an incompatible file is refused before any bytes move.
+- Spoken captions through Kokoro v1.0 via kokoro-onnx (onnxruntime, no PyTorch; models download on first use), off by default: tick "Say captions out loud" and pick one of the 28 voices.
+- Context gate: with wake-word mode off, speech is classified command / side-conversation / unclear before anything acts ("Jev" forces command; below 0.6 confidence asks "Did you mean me?"; ignored speech stays in the rolling context, dimmed in the bar).
+- Call mode: Ctrl+Shift+Space opens a call that stays open - each utterance continues the same goal and CUA history, the mic button becomes Stop, and the keybind, Esc-Esc or Stop ends it; silence never ends it.
+- Voice Allow gate: while an Allow prompt waits, saying "granted" (or your own words, editable in Voice & STT) approves it and "no" refuses; speech that began before the prompt never counts.
+
+**Settings and setup**
+
+- Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart.
+- General: call toggle (default Ctrl+Shift+Space), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once.
+- Setup under General → This PC: one folder holds JevDive's own Python environment plus pinned, checksum-verified llama-server and cua-driver, with live download progress, resume and retry.
+- CLI for everything the UI does, so a task can be scripted: `jevdive decide`, `setup`, `gpu`, `magnitude`, `doctor`.
 
 ## Roadmap
 
@@ -45,45 +135,27 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | **v0.5.0** | Conversational context gate: ignores side conversations, asks when unsure, name override |
 | **v0.5.1** | Context gate confidence threshold in Settings (default 0.6) |
 | **v0.5.2** | Kokoro is the only speaking engine: the Pocket TTS path and PyTorch are gone, `speak` installs kokoro-onnx, a config from the Pocket era still loads |
-| **v0.5.3** | Speech models from Hugging Face: the GGUF header is read over HTTP and only a transcribe.cpp architecture can be downloaded (an incompatible file is refused); the sidecar's stderr is drained; the sidecar model and the API transcription model are separate settings |
-| **v0.5.4** | The Decision Model tab is live: Hugging Face model search and checksum-verified downloads, the default chain Jev -> local Kev-4B -> Kev-0.8B, a watchdog that restarts a crashed Kev server once, falls back to Kev-0.8B, then reports it unhealthy, and Test against the real providers |
-| **v0.5.5** | The Magnitude panel works against JevDive's own engine: recommendations come from the engine's assessment of the catalog for this GPU (sorted by estimated decode speed, with size, context and GPU/RAM/disk placement), loaded state from its instances, download-then-load in one action, free VRAM measured live so a model that will not fit the local decision model is refused up front, and the LLM switching away unloads it |
-| **v0.5.6** (this release) | A local decision-model GGUF is read at its header before llama-server is handed it: a stub, a half-written download or an HTML error page (which llama-server only calls "failed to load model", minutes later, with its stderr hidden) is refused up front with the exact bytes missing, the drafter is checked the same way, and `jevdive doctor` reports every local model file |
+| **v0.5.3** | Speech models from Hugging Face: the GGUF header is read over HTTP and only a transcribe.cpp architecture can be downloaded; the sidecar's stderr is drained; sidecar model and API transcription model are separate settings |
+| **v0.5.4** | The Decision Model tab goes live: Hugging Face model search and checksum-verified downloads, the default chain Jev -> local Kev-4B -> Kev-0.8B, a watchdog that restarts a crashed Kev server once then falls back, and Test against the real providers |
+| **v0.5.5** | The Magnitude panel works against JevDive's own engine: recommendations from the engine's assessment for this GPU, loaded state from its instances, download-then-load in one action, live free-VRAM warns, unload when the LLM switches away |
+| **v0.5.6** | A local decision-model GGUF is read at its header before llama-server gets it - a stub, a half-written download or an HTML error page is refused up front with the exact bytes missing; the drafter is checked the same way and `jevdive doctor` reports every local model file |
+| **v0.6.0** (this release) | The LLM tab becomes the vision planner: only image-capable providers and models are offered, the tab states whether the active model reads images and why not, `llm.vision` and `llm.compose` answer capability and composed text against a screenshot, and an image request is refused by name instead of answered from text |
 
-v0.5.0 completed the first design pass: every feature in the design spec now ships.
+## Future Updates
 
-The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs/ultrapowers/specs/2026-12-22-jevdive-design.md).
+Recorded gaps, in the order they matter (each is small, none is blocked on a redesign):
 
-## What works today
+1. **A trigger for image compose.** `llm.compose` accepts a screenshot today but nothing in the desktop sends one - the engine path exists and the UI cannot reach it. Next: a "Plan this screen" action in the LLM tab, and the `type-text` candidate attaching the screenshot when the instruction refers to what is on screen.
+2. **Tests for the vision paths.** `vision_state`, `require_vision`, `compose(..., image=...)`, the vision-filtered chain choices, `llm.vision` and `llm.compose` have no coverage yet; the suite passes because those branches are untouched, not because they are proven.
+3. **A reference-image candidate table for creative apps.** The decision model gets a closed table of Blender/Python actions so a picture can be turned into geometry step by step (being written separately, then wired in as a provider).
+4. **CLI parity.** `jevdive vision` should print the vision state and compose text against a saved screenshot, so the System 2 path is scriptable without the shell.
+5. **Signed installers.** CI builds the Windows installers unsigned; signing and an update check are not in yet.
+6. **Provider coverage.** OpenRouter and friends are chat-completions only and cannot serve a System One decision call, so the decision chain stays Jev / OpenJev-compatible / Drex / local Kev / Cua-S1.
+7. **Always-listening without a keybind**, with the wake-word mode finished rather than half a setting.
+8. **macOS and Linux installers** - out of scope in the current design spec, cross-platform where free in the code.
+9. **Overlay on more than one monitor**, and overlay annotations that persist across a task for teaching and demos.
 
-- Clicks, double-clicks, drags, scrolls, types and presses shortcuts in whatever app is in front
-- Reads the controls of the app in front through Windows UI Automation (password fields excluded)
-- Draws on a transparent overlay: circles, boxes, arrows, labels, captions
-- Picks up the active window and selected text when summoned
-- Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**
-- Stop any time: the shortcut again, Esc twice, or **Stop**
-- Keys in Windows Credential Manager, never in `config.json`
-- GPU-only local inference: the managed llama-server is the CUDA build, `jevdive gpu` and `jevdive doctor` verify the GPU and the CUDA build, and any launch goes through `gpu.llama_args` (`--device CUDA0 --gpu-layers 99`, flash attention on, drafter speculation when given) - there is no CPU fallback
-- Local LLMs through a bundled Magnitude engine: Setup installs `magnitude-inference` from Magnitude's release, `jevdive magnitude start` runs it as JevDive's sidecar (own model store and cache), `jevdive magnitude explore`/`pull` download models through the engine's own API (with drafter pairing), and `provider: magnitude` talks to it over the OpenAI-compatible API - no Magnitude app or CLI needed
-- Decision loop: reads the focused window through cua-driver, builds a closed candidate table from its controls, asks a decision model (deterministic mock, a local Kev-4B llama-server over `/v1/systemone`, nace.ai Drex or TypeSafe Jev), validates the answer, gates risky clicks behind Allow, clicks through the driver and verifies the change from a fresh observation
-- Decision Model tab: provider rows with keys (in the credential store) and live status, a chain editor (↑/↓), a Test button that sends a fixed choice and shows the pick, confidence and latency, the local Kev models with a fits-your-GPU badge, and a Hugging Face GGUF search with resumable sha256-checked downloads
-- LLM text composer: the decision loop's `type-text` candidate asks the LLM chain for the literal text, shows it in an editable Allow gate and types it through cua-driver; the LLM never dispatches actions
-- Text chain in the LLM tab: the active provider writes first, then its own ordered chain (add, reorder, remove) fails over on a timeout, a 429, an empty balance or a missing key
-- Magnitude panel in the LLM tab: engine status, installed models with estimated tok/s, the catalog with downloads, unload, and a fits-alongside VRAM note that accounts for the local decision model
-- STT sidecar `jevdive-stt` (Handy fork, `stt/`): headless `--stream-jsonl` partials/finals over stdout, `stop` and `select-model` on stdin, batch `--transcribe-file` fallback; CPU-only transcribe.cpp build script (`stt/build.ps1`)
-- Spoken captions through Kokoro v1.0 via kokoro-onnx (onnxruntime, no PyTorch; models download on first use), off by default: tick "Say captions out loud" and pick one of the 28 voices in the Voice & STT tab, click to hear it
-- Context gate: with wake-word mode off, speech is classified command / side-conversation / unclear before anything acts ("Jev" forces command; below 0.6 confidence asks "Did you mean me?"; ignored speech stays in the rolling context, dimmed in the bar)
-- Call mode: Ctrl+Shift+Space opens a call that stays open — each utterance continues the same goal and CUA history, the mic button becomes Stop, and the keybind, Esc-Esc or Stop ends it; silence never ends it
-- Voice Allow gate: while an Allow prompt waits, saying "granted" (or your own words, editable in Voice & STT) approves it and "no" refuses; speech that began before the prompt never counts
-- Live partials: a partial from jevdive-stt steers the decision loop's goal before the sentence ends (one `transcript` history marker, the final replaces it in place); non-streaming models use the batch path
-- Voice & STT tab: Handy's bundled speech-model catalog (84 models, curated picks first, size, quant, speed, languages, streaming or batch), resumable sha256-checked model downloads, the jevdive-stt sidecar with Start/Stop and model switching, live partial/final text and a microphone level bar
-- Speech models from anywhere on Hugging Face: search the GGUF speech repos, and every file is read at its header over HTTP first - `general.architecture` must be one transcribe.cpp loads (whisper, parakeet, canary, qwen3_asr, voxtral ...), shown as a Compatible/Incompatible badge with the architecture, and an incompatible file is refused before any bytes move (an LLM's `qwen3` or `llama` GGUF, or NeMo's `asr`, never downloads). A model the catalog does not know is listed under its file name and can be started like any other
-- Local Kev servers: one supervised local decision-model server at a time (Kev-4B/9B/27B on the CUDA llama-server, Kev-0.8B via kev.serve, Cua-S1-4B), switched by model with a VRAM wait, one restart after a crash then unhealthy, and no orphan left on exit
-- A GGUF is checked before anything runs: its header, metadata and every tensor description are read (the weights never are), the exact length the file must be is compared with what is on disk, and a stub, a half-written download or an HTML page saved as a model is refused with the bytes missing instead of llama-server's silent "failed to load model"; the drafter is checked the same way and `jevdive doctor` reports every local model file
-- Ordered fallback chain across decision providers (`decision_fallback`): a timeout, 402/429, quota, transport, malformed answer or setup error moves to the next provider mid-task and the goal and history carry on; abstain, reobserve and low confidence stay put; switches are logged with from/to/reason/time
-- Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart
-- General: call toggle (default Ctrl+Shift+Space; press it again to stop), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once
-- Setup under General → This PC: one folder holds JevDive's own Python environment plus pinned, checksum-verified llama-server and cua-driver, with live download progress, resume and retry
+The first design pass completed at v0.5.0 - every feature in the spec then shipped. The full design is in [docs/ultrapowers/specs/2026-12-22-jevdive-design.md](docs/ultrapowers/specs/2026-12-22-jevdive-design.md), and each release's detail is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start (from source)
 
@@ -96,7 +168,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
 pip install -e ".[dev,typesafe]"   # dev = pytest; typesafe = the TypeSafe Jev SDK (the default cloud decision provider)
 
-jevdive init --provider openai        # provider setup (LLM tab lands in v0.2)
+jevdive init --provider openai        # provider setup
 jevdive doctor --ping                 # checks screen capture, input, key, model
 jevdive setup                         # shows the managed environment (venv, llama-server, cua-driver)
 jevdive setup install                 # installs or repairs it in %LOCALAPPDATA%\JevDive
@@ -115,24 +187,14 @@ jevdive magnitude stop                # stop the engine on the port
 ```
 
 Local LLMs run on **Magnitude's inference engine, bundled with JevDive** (`provider: magnitude`,
-OpenAI-compatible at `http://127.0.0.1:10101/v1`; port 10101 is JevDive's own, so the engine never
-collides with Magnitude's desktop app on 10100). Setup installs the engine binary
-(`magnitude-inference.exe` plus its NVRTC runtime and model-planning catalog, pinned by SHA-256 from
-Magnitude's GitHub release) into JevDive's own tools folder, and `jevdive magnitude start` runs it as
-JevDive's sidecar with JevDive's own model store and cache - Magnitude's desktop app and CLI are not
-needed. The engine is its own Rust inference stack, not llama-server: it picks the quant that fits
-this GPU, pairs each model with a drafter for speculative decoding (MTP, DFlash, DSpark, DFlash2,
-LiLiCorr) and streams experts when a model is bigger than VRAM. The local Kev decision servers run on
-llama-server's CUDA build with the same speed-ups: flash attention, continuous batching, explicit KV
-cache type and `--spec-type` with a draft model (`gpu.llama_args`).
-
-The LLM tab's Magnitude panel reads the engine's own assessment of the catalog for this PC: the models
-that fit, sorted by estimated decode speed and the context it fits at, with their download size and where
-their weights sit (GPU, RAM, disk). Picking one downloads it with its recommended drafter, loads it and
-makes it the provider's model; the composer then writes text against it (local models compose with
-thinking turned off, which is what a literal-text call wants). The panel measures free VRAM live and flags
-any model that will not fit beside the local Kev decision model, and switching the LLM away from Magnitude
-unloads its model so nothing is left holding VRAM.
+OpenAI-compatible at `http://127.0.0.1:10101/v1`; port 10101 is JevDive's own, so it never collides
+with Magnitude's desktop app on 10100). Setup installs the engine binary (`magnitude-inference.exe`
+plus its NVRTC runtime and model-planning catalog, pinned by SHA-256 from Magnitude's GitHub release)
+into JevDive's own tools folder. The engine is its own Rust inference stack, not llama-server: it
+picks the quant that fits this GPU, pairs each model with a drafter for speculative decoding (MTP,
+DFlash, DSpark, DFlash2, LiLiCorr) and streams experts when a model is bigger than VRAM. The local
+Kev decision servers run on llama-server's CUDA build with the same speed-ups: flash attention,
+continuous batching, explicit KV cache type and `--spec-type` with a draft model (`gpu.llama_args`).
 
 Desktop shell:
 
@@ -148,7 +210,7 @@ The engine lives in `.venv`; set `JEVDIVE_PYTHON` to use another interpreter.
 
 ## How it fits together
 
-`desktop/` is the Electron shell (bar, overlay, settings, tray) and speaks JSON lines to `jevdive engine` over stdin/stdout. The engine holds the decision loop, provider chain, local model servers and (from v0.3) the STT sidecar. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`desktop/` is the Electron shell (bar, overlay, settings, tray) and speaks JSON lines to `jevdive engine` over stdin/stdout. The engine holds the decision loop, provider chains, local model servers and the STT sidecar. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## License
 

@@ -127,18 +127,49 @@ def compose(
     on_switch: Callable[[Switch], None] | None = None,
     max_tokens: int = 400,
     temperature: float = 0.4,
+    image: str | None = None,
+    model_vision: bool | None = None,
 ) -> dict:
-    """Ask the LLM chain for the literal text; fail over when a provider fails."""
+    """Ask the LLM chain for the literal text; fail over when a provider fails.
+
+    `image` is a data URL (Screenshot.data_url()): the instruction is then sent as content parts so
+    the model reads the picture. Every provider in the chain re-checks the capability, so an image
+    request never silently becomes a text-only question.
+    """
     names = list(chain) if chain else provider_names(cfg)
     if not names:
         raise ValueError("no LLM provider is configured")
+    if image:
+        from jevdive.llm import require_vision, vision_state
+
+        active = (cfg.provider or "").strip().lower()
+
+        def sees(name: str) -> bool:
+            # `model_vision` describes the model that is actually loaded, so it only answers for the active provider
+            return vision_state(cfg, provider=name, model_vision=model_vision if name == active else None)[0]
+
+        blind = [name for name in names if not sees(name)]
+        names = [name for name in names if name not in blind]
+        if not names:  # nothing in the chain can see the image: name the provider it would have used
+            require_vision(cfg, provider=blind[0] if blind else None, model_vision=model_vision)
+
+    def turn(text: str) -> dict:
+        if image:
+            return {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": text},
+                    {"type": "image_url", "image_url": {"url": image}},
+                ],
+            }
+        return {"role": "user", "content": text}
 
     def attempt(provider: str) -> dict:
         client, model = make_client(cfg, provider)
-        messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM}]
         if context:
             messages.append({"role": "user", "content": f"Context (do not repeat it): {context[:2000]}"})
-        messages.append({"role": "user", "content": instruction})
+        messages.append(turn(instruction))
         started = time.perf_counter()
         extra: dict[str, Any] = {}
         if provider == "magnitude":

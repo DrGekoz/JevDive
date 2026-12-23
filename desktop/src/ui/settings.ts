@@ -353,7 +353,7 @@ async function loadMagnitude(): Promise<void> {
   try {
     const state = (await api.request('magnitude.status')) as MagnitudeStatus;
     const installed = state.running ? ((await api.request('magnitude.installed')) as MagnitudeInstalled[]) : [];
-    const fits = state.running ? ((await api.request('magnitude.recommend')) as MagnitudeRecommendation) : { recommended: [], does_not_fit: 0 };
+    const fits = state.running ? ((await api.request('magnitude.recommend', { vision: true })) as MagnitudeRecommendation) : { recommended: [], does_not_fit: 0 };
     const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
     statusLine.textContent = state.running
       ? `engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}`

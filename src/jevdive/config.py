@@ -53,6 +53,12 @@ FREE_TIER_HINT = {
 }
 
 
+# Providers whose PRESET default model reads images: the LLM tab is System 2 (the vision planner),
+# so a text-only model there is a bug, not a choice. Magnitude, ollama and lmstudio are absent on
+# purpose - their vision depends on which model the user loaded, so it is decided per model.
+VISION_PRESETS: frozenset[str] = frozenset(
+    {"openai", "anthropic", "gemini", "xai", "groq", "together", "openrouter", "fireworks", "deepinfra", "github", "nvidia"}
+)
 # Models that give positions from 0 to 1000 across the screenshot, whatever they are told.
 RELATIVE_MODELS = re.compile(r"qwen-?3-?vl", re.I)
 
@@ -72,6 +78,7 @@ class Config:
     decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
     decision_model: str = "kev"
     llm_chain: str = ""  # comma-separated LLM providers tried in order when composing text (empty: the active one)
+    llm_vision: bool = False  # a custom / hub-endpoint provider only reads images when the user says it does
     call_key: str = "<ctrl>+<shift>+<space>"  # starts and ends a call (an open session)
     voice_allow_words: str = ""  # extra words that approve a pending Allow prompt (comma-separated)
     voice_deny_words: str = ""  # extra words that refuse a pending Allow prompt (comma-separated)

@@ -217,8 +217,10 @@ Face search and the downloads list.
   the extras, the active provider is always first. `chain_choices(cfg)` is the
   presets plus the active provider when it is custom; `set_chain(cfg, names)`
   validates, deduplicates, drops the active name from the extras and stores
-  `llm_chain`. Engine commands: `llm.status` (`{chain, choices, active}`) and
-  `llm.chain.set {providers}` (saves the config, emits `{type: "llm", phase: "chain"}`).
+  `llm_chain`. Engine commands: `llm.status` (`{chain, choices, active, vision}`),
+  `llm.chain.set {providers}` (saves the config, emits `{type: "llm", phase: "chain"}`),
+  `llm.vision` (the active provider's verdict) and `llm.compose {instruction, context, image}`
+  (the vision planner, below).
   `desktop/src/ui/llm.ts` draws that chain as a full-width strip at the bottom of
   the LLM tab: add a provider, move the extras up/down, remove one.
 * `resolve_named` reads the key in the same order as `Config.resolve()` - the
@@ -234,6 +236,40 @@ editable Allow gate (`ask_text`, `confirm` event with `editable` + `draft`, the
 bar shows a textarea and sends the edited text back) - then types it with the
 driver's `type_text` tool and verifies the window changed. The LLM never gets a
 driver tool; only the runner types.
+
+## The LLM tab is the vision planner
+
+The LLM is System 2: the decision model (System 1) picks actions from a closed
+candidate table, and the LLM reads the screen and writes what to type, or plans
+a step. A text-blind model there is a bug, not a preference, so the tab and the
+chain only offer models that read images.
+
+* `config.VISION_PRESETS` lists the providers whose preset default model is a
+  vision-language model (openai, anthropic, gemini, xai, groq, together,
+  openrouter, fireworks, deepinfra, github, nvidia). A vendor CLI backend also
+  counts - `bridges.py` passes the image as a file argument.
+* Everything else (Magnitude, ollama, lmstudio, a custom or hub endpoint) is
+  decided per model: `llm.vision_state(cfg, provider=..., model_vision=...)`
+  answers `(capable, reason)`, where `model_vision` is what the loaded model
+  reports (the engine reads Magnitude's own assessment of its loaded instance)
+  and `Config.llm_vision` is the user's tick for a model the engine cannot
+  describe. `llm.require_vision` raises with the provider named.
+* `composer.compose(..., image=...)` takes a data URL, checks every provider in
+  the chain, drops the blind ones, sends the instruction as OpenAI content
+  parts (`text` + `image_url`) and raises naming the provider when nothing in
+  the chain can see the picture - it never quietly answers from text alone.
+  `model_vision` only speaks for the active provider.
+* Engine commands: `llm.vision` returns `{provider, model, capable, reason}`
+  (`llm.status` and `llm.chain.set` carry the same block as `vision`, and their
+  `choices` are filtered to image-capable providers); `llm.compose
+  {instruction, context, image?, max_tokens?}` runs in a thread and emits
+  `{type: "llm", phase: "composing"}` then `composed` (`text, provider, model,
+  ms, switches`) or `compose_error` (`text`).
+* `magnitude_tab.recommendations(vision=True)` and `explore_rows(vision=True)`
+  keep only catalog models that read images, for the tab's picker.
+* `desktop/src/ui/llm.ts` keeps the chain block's shape and inserts one status
+  line above the list: `Vision: <model> reads images`, or the reason in the
+  error tone. A `composed` event says the text in the tab's notify line.
 
 ## Magnitude in the LLM tab
 

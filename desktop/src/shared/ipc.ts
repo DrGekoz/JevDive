@@ -19,6 +19,8 @@ export const ENGINE_REQUESTS = [
   'decision.chain.set',
   'llm.status',
   'llm.chain.set',
+  'llm.vision',
+  'llm.compose',
   'decision.test',
   'kev.models',
   'kev.status',
