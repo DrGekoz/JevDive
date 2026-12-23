@@ -25,7 +25,7 @@ from .decision.fallback import classify
 from .decision.models import DecisionRequest, ModelScores, choose
 from .decision.request import validate_request
 
-KEY_NAMES = {"typesafe": "typesafe", "drex": "nace", "openjev": "openjev"}
+KEY_NAMES = {"typesafe": "typesafe", "drex": "nace", "openjev": "openjev", "huggingface": "huggingface"}
 
 PROVIDER_LABELS = {
     "typesafe": ("TypeSafe Jev", "api", "jev"),
@@ -121,8 +121,14 @@ def provider_rows(cfg, supervisor=None) -> list[dict]:
                 row["status"] = "rate_limited"
                 row["detail"] = last.get("detail", "")
             elif reason == "setup":
-                row["status"] = "missing_key" if "not set" in last.get("detail", "") or "API_KEY" in last.get("detail", "") else "unreachable"
-                row["detail"] = last.get("detail", "")
+                detail = last.get("detail", "")
+                if "not installed" in detail:
+                    row["status"] = "missing_sdk"
+                elif "not set" in detail or "API_KEY" in detail:
+                    row["status"] = "missing_key"
+                else:
+                    row["status"] = "unreachable"
+                row["detail"] = detail
             elif reason == "transport":
                 row["status"] = "unreachable"
                 row["detail"] = last.get("detail", "")
@@ -256,7 +262,7 @@ def _hf_api():
     try:
         from huggingface_hub import HfApi
     except ImportError as error:
-        raise RuntimeError('Searching and downloading models needs huggingface_hub: pip install "jevdive[models]"') from error
+        raise RuntimeError("Searching models needs huggingface_hub: pip install huggingface_hub") from error
     token = os.environ.get("HF_TOKEN") or secrets.get_key("huggingface")
     return HfApi(token=token) if token else HfApi()
 

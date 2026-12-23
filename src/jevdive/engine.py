@@ -529,7 +529,26 @@ class Engine:
             sup = KevSupervisor(models_dir=models_dir, python=python, on_state=self._on_kev_state)
             self._kev = sup
             atexit.register(sup.shutdown)
+            threading.Thread(target=self._kev_watch, daemon=True, name="kev-watch").start()
         return sup
+
+    def _kev_tick(self) -> None:
+        """One watchdog tick: a local server that should be running and died is restarted once."""
+        sup = getattr(self, "_kev", None)
+        if sup is None:
+            return
+        state = sup.current
+        if state.state == "running" and state.process is not None:
+            sup.check()
+
+    def _kev_watch(self) -> None:
+        """Ask the supervisor once a second, so a killed server shows as restarting/unhealthy."""
+        while True:
+            time.sleep(1.0)
+            try:
+                self._kev_tick()
+            except Exception:  # a failed tick must never stop the watchdog
+                log.exception("the local decision server watchdog tick failed")
 
     def kev_select(self, msg: dict) -> dict:
         """Start the local decision model asked for (stopping the one that runs)."""

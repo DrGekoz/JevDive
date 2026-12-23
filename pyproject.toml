@@ -25,12 +25,14 @@ dependencies = [
   "pyperclip>=1.8",
   "pynput>=1.7.6",
   "keyring>=24",
+  "huggingface_hub>=0.24",  # model search and file lists in the Decision Model tab
   "comtypes>=1.4; sys_platform == 'win32'",  # UI Automation: the controls on screen
 ]
 
 [project.optional-dependencies]
 voice = ["sounddevice>=0.4.6", "numpy>=1.24", "faster-whisper>=1.0", "onnx-asr==0.13.0"]
 speak = ["kokoro-onnx>=0.4", "sounddevice>=0.4.6", "numpy>=1.24"]  # says captions out loud, on onnxruntime
+typesafe = ["typesafe_sdk>=0.7; python_version >= '3.11'"]  # the TypeSafe Jev SDK, the default cloud decision provider
 dev = ["pytest>=8", "numpy>=1.24"]  # the voice tests build audio with numpy
 
 [project.scripts]

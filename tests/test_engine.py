@@ -924,3 +924,70 @@ def test_the_kev_server_state_records_its_port_in_the_config():
     shell.engine._on_kev_state({"state": "stopped", "model": "", "port": 0, "restarts": 0, "error": ""})
     assert shell.engine.cfg.kev_port == 0 and len(shell.saved) == 2
     assert shell.next("kev")["state"] == "starting"
+
+
+def test_the_watchdog_ticks_only_while_a_local_server_should_be_running():
+    shell = Shell()
+    ticks = []
+
+    class Sup:
+        def __init__(self, state, process):
+            self.current = type("S", (), {"state": state, "process": process})()
+
+        def check(self):
+            ticks.append(self.current.state)
+            return {}
+
+    shell.engine._kev = Sup("running", object())
+    shell.engine._kev_tick()
+    shell.engine._kev = Sup("stopped", None)
+    shell.engine._kev_tick()
+    shell.engine._kev = Sup("starting", object())
+    shell.engine._kev_tick()
+    assert ticks == ["running"]
+
+
+def test_a_killed_local_server_is_restarted_once_then_reported_unhealthy(monkeypatch, tmp_path):
+    from jevdive import kev_servers
+
+    popped = []
+
+    class FakeProc:
+        def __init__(self):
+            self.returncode = None
+            self.alive = True
+
+        def poll(self):
+            return None if self.alive else self.returncode
+
+        def terminate(self):
+            self.alive = False
+
+        def kill(self):
+            self.alive = False
+
+        def wait(self, timeout=None):
+            return 0
+
+    def popen(argv, **kwargs):
+        proc = FakeProc()
+        proc.argv = argv
+        popped.append(proc)
+        return proc
+
+    spec = kev_servers.LocalDecisionModel(id="m", label="M", kind="llama", filename="m.gguf", port=8010)
+    (tmp_path / "m.gguf").write_bytes(b"x")
+    sup = kev_servers.KevSupervisor(models=[spec], models_dir=tmp_path, health=lambda port: len(popped) - 1 >= 0 and popped[-1].alive, popen=popen, sleep=lambda s: None, clock=lambda: 0.0, vram_free_mb=lambda: 0, start_timeout=1.0)
+    sup.argv = lambda spec, path: ["llama-server"]
+    sup.select(spec.id)
+    assert sup.status()["state"] == "running"
+
+    popped[-1].alive = False
+    popped[-1].returncode = 3
+    restarted = sup.check()
+    assert restarted["state"] == "running" and restarted["restarts"] == 1 and len(popped) == 2
+
+    popped[-1].alive = False
+    popped[-1].returncode = 3
+    dead = sup.check()
+    assert dead["state"] == "unhealthy" and "again" in dead["error"] and len(popped) == 2

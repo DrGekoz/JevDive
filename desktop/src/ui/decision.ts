@@ -16,6 +16,7 @@ import type {
 const STATUS_LABEL: Record<string, string> = {
   ready: 'Ready',
   missing_key: 'Missing key',
+  missing_sdk: 'SDK not installed',
   unreachable: 'Unreachable',
   out_of_credits: 'Out of credits',
   rate_limited: 'Rate limited',
