@@ -15,16 +15,85 @@
     </header>
 
     <nav class="tabs" role="tablist" aria-label="Settings sections">
-      <button type="button" role="tab" class="tab" id="tab-decision" data-tab="decision" aria-controls="panel-decision" aria-selected="true">Decision Model</button>
+      <button type="button" role="tab" class="tab" id="tab-general" data-tab="general" aria-controls="panel-general" aria-selected="true">General</button>
+      <button type="button" role="tab" class="tab" id="tab-decision" data-tab="decision" aria-controls="panel-decision" aria-selected="false" tabindex="-1">Decision Model</button>
       <button type="button" role="tab" class="tab" id="tab-llm" data-tab="llm" aria-controls="panel-llm" aria-selected="false" tabindex="-1">LLM</button>
       <button type="button" role="tab" class="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="false" tabindex="-1">Voice &amp; STT</button>
-      <button type="button" role="tab" class="tab" id="tab-general" data-tab="general" aria-controls="panel-general" aria-selected="false" tabindex="-1">General</button>
     </nav>
 
     <form class="layout" novalidate>
+      <!-- General: keybinds, behaviour, instructions, appearance and the tools kept on this PC. -->
+      <section class="panel panel--page" id="panel-general" role="tabpanel" aria-labelledby="tab-general">
+        <div class="page">
+          <h2 class="detail__title">General</h2>
+          <p class="detail__lead">Keys, behaviour, appearance and the tools JevDive keeps on this PC.</p>
+
+          <h3 class="section-title">Keys</h3>
+          <label class="field">
+            <span class="field__label">Call toggle</span>
+            <input id="hotkey" class="shortcut" readonly autocomplete="off" />
+            <span class="field__help">Click the box, then press the keys you want. Press it once to open JevDive, and again while it works to stop it.</span>
+          </label>
+          <label class="field">
+            <span class="field__label">Stop key <span class="field__note">pressed twice</span></span>
+            <input id="stop_key" class="shortcut shortcut--key" readonly autocomplete="off" />
+            <span class="field__help">Click the box, then press one key: Esc, an F-key, a letter or a digit. Press it twice quickly while a task runs to stop JevDive.</span>
+          </label>
+
+          <h3 class="behaviour">While it works</h3>
+          <label class="field">
+            <span class="field__label">Cursor speed <output id="speed_out"></output></span>
+            <input id="mouse_speed" type="range" min="0" max="1" step="0.05" />
+          </label>
+          <label class="check"><input id="confirm_all_actions" type="checkbox" /> Ask before every click and keystroke</label>
+          <label class="check"><input id="grab_selection" type="checkbox" /> Send selected text along with the task</label>
+
+          <h3 class="behaviour">Your instructions</h3>
+          <label class="field">
+            <span class="field__label">Rules JevDive follows on every task</span>
+            <textarea id="instructions" rows="4" maxlength="4000" spellcheck="true" placeholder="For example: answer in Hindi. Use Chrome for anything on the web."></textarea>
+          </label>
+          <div class="memory">
+            <span class="field__help">JevDive remembers the conversation until you start a new one.</span>
+            <button type="button" class="btn btn--small" data-action="forget">Forget the conversation</button>
+          </div>
+
+          <h3 class="behaviour">Appearance</h3>
+          <fieldset class="themes">
+            <legend class="field__label">Theme</legend>
+            <div class="themes__list">
+              <label class="theme" data-theme-choice="paper">
+                <input type="radio" name="theme" value="paper" />
+                <span class="theme__swatch" data-swatch="paper" aria-hidden="true"></span>
+                <span class="theme__name">Paper</span>
+              </label>
+              <label class="theme" data-theme-choice="night">
+                <input type="radio" name="theme" value="night" />
+                <span class="theme__swatch" data-swatch="night" aria-hidden="true"></span>
+                <span class="theme__name">Night</span>
+              </label>
+              <label class="theme" data-theme-choice="system">
+                <input type="radio" name="theme" value="system" />
+                <span class="theme__swatch" data-swatch="system" aria-hidden="true"></span>
+                <span class="theme__name">Follow Windows</span>
+              </label>
+            </div>
+            <span class="field__help">Picking one changes JevDive right away. Save to keep it.</span>
+          </fieldset>
+
+          <h3 class="behaviour">This PC</h3>
+          <p class="field__help setup__lead">JevDive keeps its own Python environment, llama-server and cua-driver in one folder. Nothing is installed system-wide.</p>
+          <div class="setup__foot setup__top">
+            <button type="button" class="btn btn--primary" data-action="setup-all">Install everything</button>
+            <p class="setup__total"></p>
+          </div>
+          <ul class="setup__list"></ul>
+        </div>
+      </section>
+
       <!-- Decision Model: the model that picks every action. Provider rows with keys and status,
            the ordered fallback chain, the Test button, the local Kev models and a GGUF finder. -->
-      <section class="panel panel--page" id="panel-decision" role="tabpanel" aria-labelledby="tab-decision">
+      <section class="panel panel--page" id="panel-decision" role="tabpanel" aria-labelledby="tab-decision" hidden>
         <div class="page">
           <h2 class="detail__title">Decision model</h2>
           <p class="detail__lead">The decision model picks each action JevDive takes: it looks at the screen, reads the candidate actions and chooses one. It never writes long text; the LLM does that.</p>
@@ -209,76 +278,18 @@
         </div>
       </section>
 
-      <!-- General: keybinds, behaviour, instructions, appearance and the tools kept on this PC. -->
-      <section class="panel panel--page" id="panel-general" role="tabpanel" aria-labelledby="tab-general" hidden>
-        <div class="page">
-          <h2 class="detail__title">General</h2>
-          <p class="detail__lead">Keys, behaviour, appearance and the tools JevDive keeps on this PC.</p>
-
-          <h3 class="section-title">Keys</h3>
-          <label class="field">
-            <span class="field__label">Call toggle</span>
-            <input id="hotkey" class="shortcut" readonly autocomplete="off" />
-            <span class="field__help">Click the box, then press the keys you want. Press it once to open JevDive, and again while it works to stop it.</span>
-          </label>
-          <label class="field">
-            <span class="field__label">Stop key <span class="field__note">pressed twice</span></span>
-            <input id="stop_key" class="shortcut shortcut--key" readonly autocomplete="off" />
-            <span class="field__help">Click the box, then press one key: Esc, an F-key, a letter or a digit. Press it twice quickly while a task runs to stop JevDive.</span>
-          </label>
-
-          <h3 class="behaviour">While it works</h3>
-          <label class="field">
-            <span class="field__label">Cursor speed <output id="speed_out"></output></span>
-            <input id="mouse_speed" type="range" min="0" max="1" step="0.05" />
-          </label>
-          <label class="check"><input id="confirm_all_actions" type="checkbox" /> Ask before every click and keystroke</label>
-          <label class="check"><input id="grab_selection" type="checkbox" /> Send selected text along with the task</label>
-
-          <h3 class="behaviour">Your instructions</h3>
-          <label class="field">
-            <span class="field__label">Rules JevDive follows on every task</span>
-            <textarea id="instructions" rows="4" maxlength="4000" spellcheck="true" placeholder="For example: answer in Hindi. Use Chrome for anything on the web."></textarea>
-          </label>
-          <div class="memory">
-            <span class="field__help">JevDive remembers the conversation until you start a new one.</span>
-            <button type="button" class="btn btn--small" data-action="forget">Forget the conversation</button>
-          </div>
-
-          <h3 class="behaviour">Appearance</h3>
-          <fieldset class="themes">
-            <legend class="field__label">Theme</legend>
-            <div class="themes__list">
-              <label class="theme" data-theme-choice="paper">
-                <input type="radio" name="theme" value="paper" />
-                <span class="theme__swatch" data-swatch="paper" aria-hidden="true"></span>
-                <span class="theme__name">Paper</span>
-              </label>
-              <label class="theme" data-theme-choice="night">
-                <input type="radio" name="theme" value="night" />
-                <span class="theme__swatch" data-swatch="night" aria-hidden="true"></span>
-                <span class="theme__name">Night</span>
-              </label>
-              <label class="theme" data-theme-choice="system">
-                <input type="radio" name="theme" value="system" />
-                <span class="theme__swatch" data-swatch="system" aria-hidden="true"></span>
-                <span class="theme__name">Follow Windows</span>
-              </label>
-            </div>
-            <span class="field__help">Picking one changes JevDive right away. Save to keep it.</span>
-          </fieldset>
-
-          <h3 class="behaviour">This PC</h3>
-          <p class="field__help setup__lead">JevDive keeps its own Python environment, llama-server and cua-driver in one folder. Nothing is installed system-wide.</p>
-          <div class="setup__foot setup__top">
-            <button type="button" class="btn btn--primary" data-action="setup-all">Install everything</button>
-            <p class="setup__total"></p>
-          </div>
-          <ul class="setup__list"></ul>
-        </div>
-      </section>
-
       <footer class="actions">
+        <button
+          type="button"
+          class="chip"
+          id="update-chip"
+          data-action="update-chip"
+          aria-haspopup="dialog"
+          title="Updates and changelogs"
+        >
+          <span class="chip__version" id="update_chip_version"></span>
+          <span class="chip__state" id="update_chip_state">Checking for updates…</span>
+        </button>
         <p class="message" role="status"></p>
         <button type="button" class="btn" data-action="close">Close</button>
         <button type="submit" class="btn btn--primary">Save</button>

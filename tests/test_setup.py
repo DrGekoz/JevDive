@@ -239,7 +239,38 @@ def test_install_async_rejects_an_unknown_or_later_component(tmp_path):
     with pytest.raises(ValueError):
         setup.install_async("nope", lambda e: None)
     with pytest.raises(ValueError, match="not available yet"):
-        setup.install_async("jevdive-stt", lambda e: None)
+        setup.install_async("torch", lambda e: None)
+
+
+def test_bundled_component_copies_the_sidecar_from_beside_the_engine(tmp_path, monkeypatch):
+    fake = tmp_path / "src" / "jevdive" / "setup.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("")
+    monkeypatch.setattr("jevdive.setup.__file__", str(fake))
+    engine = tmp_path / "dist" / "jevdive-engine"
+    engine.mkdir(parents=True)
+    (engine / "jevdive-stt.exe").write_bytes(b"sidecar")
+    c = Component("jevdive-stt", "Speech to text", "0.8.0", kind="bundled", binary="jevdive-stt.exe")
+    setup = Setup(tmp_path / "data", (c,))
+    assert setup.status()["components"][0]["state"] == "missing"
+    assert setup.install(["jevdive-stt"]) == [{"id": "jevdive-stt", "ok": True}]
+    installed = tmp_path / "data" / "tools" / "jevdive-stt" / "jevdive-stt.exe"
+    assert installed.read_bytes() == b"sidecar"
+    row = setup.status()["components"][0]
+    assert (row["state"], row["version"], row["installed_version"]) == ("installed", "0.8.0", "0.8.0")
+
+
+def test_a_bundled_component_without_its_file_names_the_missing_binary(tmp_path, monkeypatch):
+    fake = tmp_path / "src" / "jevdive" / "setup.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("")
+    monkeypatch.setattr("jevdive.setup.__file__", str(fake))
+    c = Component("jevdive-stt", "Speech to text", "0.8.0", kind="bundled", binary="missing-sidecar.exe")
+    setup = Setup(tmp_path / "data", (c,))
+    results = setup.install(["jevdive-stt"])
+    assert results[0]["id"] == "jevdive-stt" and results[0]["ok"] is False
+    assert "missing-sidecar.exe" in results[0]["error"]
+    assert setup.status()["components"][0]["state"] == "error"
 
 
 class FakeRunner:

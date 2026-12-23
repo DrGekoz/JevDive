@@ -76,6 +76,7 @@ function handler(type) {
   if (type === 'kev.models') return [];
   if (type === 'models.downloads') return [];
   if (type === 'hf.search' || type === 'hf.files') return [];
+  if (type === 'updates.status') return { supported: true, current: '0.8.0', latest: '0.8.0', available: false, never: false, checked_at: '2026-12-23T09:00:00Z', releases: [], state: 'idle', error: '', done: 0, total: 0, text: '' };
   return {};
 }
 
@@ -87,14 +88,14 @@ async function main() {
   ipcMain.handle('check:request', (_event, type) => handler(type));
   const win = new BrowserWindow({
     width: SIZE.width, height: SIZE.height, useContentSize: true, frame: false, focusable: false, skipTaskbar: true,
-    backgroundColor: '#fbf8f1', webPreferences: { preload, contextIsolation: true, sandbox: true },
+    backgroundColor: '#fbf8f1', webPreferences: { preload, contextIsolation: true, sandbox: true, offscreen: true },
   });
   win.setOpacity(Number(process.env.CAPTURE_OPACITY ?? '0'));
   await win.loadFile(path.join(pages, 'settings.html'));
   await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
   await settle(600);
 
-  for (const [tab, scroll] of [['llm', 'top'], ['voice', 'top'], ['voice', 'speak']]) {
+  for (const [tab, scroll] of [['general', 'top'], ['decision', 'top'], ['llm', 'top'], ['voice', 'top'], ['voice', 'speak']]) {
     await win.webContents.executeJavaScript(`document.querySelector('[data-tab="${tab}"]').click()`);
     await settle(700);
     if (scroll === 'speak') {

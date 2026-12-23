@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.6.0" src="https://img.shields.io/badge/status-v0.6.0-12100e">
+  <img alt="status v0.8.0" src="https://img.shields.io/badge/status-v0.8.0-12100e">
 </p>
 
 ---
@@ -140,7 +140,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 | **v0.5.5** | The Magnitude panel works against JevDive's own engine: recommendations from the engine's assessment for this GPU, loaded state from its instances, download-then-load in one action, live free-VRAM warns, unload when the LLM switches away |
 | **v0.5.6** | A local decision-model GGUF is read at its header before llama-server gets it - a stub, a half-written download or an HTML error page is refused up front with the exact bytes missing; the drafter is checked the same way and `jevdive doctor` reports every local model file |
 | **v0.6.0** | The LLM tab becomes the vision planner: only image-capable providers and models are offered, the tab states whether the active model reads images and why not, `llm.vision` and `llm.compose` answer capability and composed text against a screenshot, and an image request is refused by name instead of answered from text |
-| **v0.7.0** (this release) | JevDive updates itself: it watches GitHub releases, shows "Update available — v0.7.0" in the tray, opens a window with every release's changelog, and on an installed Windows copy downloads the setup, checks its SHA-256, installs it and reopens the new version |
+| **v0.7.0** | JevDive updates itself: it watches GitHub releases, shows "Update available — v0.7.0" in the tray, opens a window with every release's changelog, and on an installed Windows copy downloads the setup, checks its SHA-256, installs it and reopens the new version |
+| **v0.8.0** (this release) | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 
 ## Future Updates
 

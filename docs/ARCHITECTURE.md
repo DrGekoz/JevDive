@@ -371,7 +371,10 @@ protocol:
   support (`--transcribe-file <wav> --model <id> --jsonl`) and returns the
   `final` text;
 * `binary()` finds jevdive-stt in the Setup folder (component `jevdive-stt`),
-  then `JEVDIVE_STT_BIN`, then PATH.
+  then `JEVDIVE_STT_BIN`, then PATH. `jevdive-stt` is a `bundled` Setup
+  component: `packaging/build_engine.ps1` copies `stt/bin/jevdive-stt.exe` next
+  to the engine (and builds the `jevdive-<version>` wheel there too), and Setup
+  copies the sidecar into `tools/jevdive-stt/` - nothing is downloaded for it.
 
 Engine commands: `stt.status` (installed, running, model, exit code, downloaded
 models), `stt.catalog {query, limit}`, `stt.download {model_id, quant}` (resumable
@@ -486,8 +489,10 @@ SDK, no DLLs), `build.rs` reads tray strings from `stt/locales/`, the Windows
 tauri config drops the `transcribe-libs` bundle resource, and `dist/` is a
 placeholder. `stt/build.ps1` is the Windows build (cmake from `.venv/Scripts`,
 `CMAKE_POLICY_VERSION_MINIMUM=3.5`, `cargo build --release --locked --bin
-jevdive-stt`, copies to `stt/bin/jevdive-stt.exe`). Built on this machine:
-jevdive-stt.exe 9,371,136 bytes, handy.exe 36,039,168 bytes.
+jevdive-stt`, copies to `stt/bin/jevdive-stt.exe`; cmake comes from
+`.venv/Scripts` when present, otherwise from PATH, which is how the Release
+workflow runs it). Built on this machine: jevdive-stt.exe 9,371,136 bytes,
+handy.exe 36,039,168 bytes.
 `stt/tests/stream_jsonl.md` has the WAV-through harness commands.
 
 ## One speaking engine: Kokoro

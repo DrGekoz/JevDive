@@ -157,7 +157,7 @@ function render(): void {
     state === 'download' || state === 'install' ? 'Updating…' : 'Update now';
   page.href =
     status.releases[0]?.url ?? 'https://github.com/DrGekoz/JevDive/releases';
-  page.hidden = !available;
+  page.hidden = false; // the GitHub link stays whether or not there is something to install
   progress.hidden = !status.text;
   progress.textContent = status.text;
   if (status.state === 'download' && status.total) {

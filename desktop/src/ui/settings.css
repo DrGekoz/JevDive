@@ -517,6 +517,37 @@ summary {
   background: var(--card);
 }
 
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chip:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.chip__version {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.chip__state[data-tone='available'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .message {
   flex: 1;
   margin: 0;

@@ -362,7 +362,10 @@ const updater = new Updater({
   current: app.getVersion(),
   dir: () => app.getPath('userData'),
   canInstall: process.platform === 'win32' && installed,
-  emit: (status) => deliver(updatesWindow, { type: 'updates', ...status }),
+  emit: (status) => {
+    deliver(updatesWindow, { type: 'updates', ...status });
+    deliver(settings, { type: 'updates', ...status }); // the footer chip follows every check and install step
+  },
   open: () => openUpdates(),
   quit: () => {
     quitting = true; // the installer takes over: windows close for real this time

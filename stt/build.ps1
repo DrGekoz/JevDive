@@ -18,10 +18,11 @@ $repo = Split-Path -Parent $here                              # ...\JevDive
 $venvScripts = Join-Path $repo ".venv\Scripts"
 $cmake = Join-Path $venvScripts "cmake.exe"
 
-if (-not (Test-Path -LiteralPath $cmake)) {
-    throw "cmake not found at $cmake - create the JevDive venv first (see docs/ARCHITECTURE.md)"
+if (Test-Path -LiteralPath $cmake) {
+    $env:PATH = "$venvScripts;$env:PATH"
+} elseif (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    throw "cmake not found at $cmake or on PATH - create the JevDive venv first (see docs/ARCHITECTURE.md)"
 }
-$env:PATH = "$venvScripts;$env:PATH"
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 
 # cargo lives in %USERPROFILE%\.cargo\bin; make sure it is reachable even when
@@ -35,7 +36,7 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     }
 }
 
-Write-Host "cmake: $(& $cmake --version | Select-Object -First 1)"
+Write-Host "cmake: $(& cmake --version | Select-Object -First 1)"
 Write-Host "cargo: $(& cargo --version)"
 
 Push-Location -LiteralPath $here

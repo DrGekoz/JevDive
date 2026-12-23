@@ -5,7 +5,7 @@ import { applyTheme } from './theme';
 import { initDecisionTab, loadDecision, onDecisionEvent } from './decision';
 import { initLlmChain, loadLlmChain, onLlmEvent } from './llm';
 import { initVoiceTab, loadVoice, onVoiceEvent } from './voice';
-import type { EngineEvent, MagnitudeInstalled, MagnitudeRecommendation, MagnitudeRow, MagnitudeStatus, Provider, Settings, SetupComponent, SetupStatus } from '../shared/ipc';
+import type { EngineEvent, MagnitudeInstalled, MagnitudeRecommendation, MagnitudeRow, MagnitudeStatus, Provider, Settings, SetupComponent, SetupStatus, UpdateStatus } from '../shared/ipc';
 
 const INSTALL: Record<string, string> = {
   chatgpt: 'https://github.com/openai/codex',
@@ -22,7 +22,7 @@ const GROUPS: [Provider['kind'], string][] = [
   ['local', 'On this PC'],
   ['api', 'API key'],
 ];
-const TABS = ['decision', 'llm', 'voice', 'general'] as const;
+const TABS = ['general', 'decision', 'llm', 'voice'] as const;
 type Tab = (typeof TABS)[number];
 const TAB_KEY = 'jevdive.settings.tab';
 
@@ -43,6 +43,9 @@ const magBox = $<HTMLElement>('.mag');
 const setupList = $<HTMLUListElement>('.setup__list');
 const setupTotal = $<HTMLElement>('.setup__total');
 const setupAll = $<HTMLButtonElement>('[data-action="setup-all"]');
+const updateChip = $<HTMLButtonElement>('#update-chip');
+const updateChipVersion = $('#update_chip_version');
+const updateChipState = $('#update_chip_state');
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>('.tab')];
 const panels = [...document.querySelectorAll<HTMLElement>('.panel')];
 $<HTMLImageElement>('.top__logo').src = logo;
@@ -84,6 +87,26 @@ function speedLabel(value: number): string {
 /** bill_boerst -> Bill Boerst */
 const voiceLabel = (name: string) => name.replace(/(^|_)(\w)/g, (_, gap: string, letter: string) => (gap && ' ') + letter.toUpperCase());
 export { voiceLabel };
+
+// -- the update chip in the footer ----------------------------------------------
+
+/** The bottom-left chip: this build's version and whether a newer release is on GitHub. */
+function renderUpdateChip(status: UpdateStatus): void {
+  updateChipVersion.textContent = `v${status.current}`;
+  if (status.available && status.latest) {
+    updateChipState.textContent = `Update available — v${status.latest}`;
+    updateChipState.dataset.tone = 'available';
+  } else if (status.state === 'checking' && !status.checked_at) {
+    updateChipState.textContent = 'Checking for updates…';
+    updateChipState.dataset.tone = '';
+  } else {
+    updateChipState.textContent = 'Up to date';
+    updateChipState.dataset.tone = '';
+  }
+  updateChip.title = status.available
+    ? `JevDive ${status.latest} is ready to install — click to update`
+    : 'Up to date — click for the release changelogs';
+}
 
 // -- tabs ---------------------------------------------------------------------
 
@@ -718,6 +741,10 @@ document.querySelector('.themes__list')!.addEventListener('change', (event) => {
 });
 
 api.onEvent((event) => {
+  if (event.type === 'updates') {
+    renderUpdateChip(event as unknown as UpdateStatus);
+    return;
+  }
   if (event.type === 'kev' && !magBox.hidden) void loadMagnitude(); // a decision model started or stopped: refit the VRAM badge
   if (onDecisionEvent(event)) return;
   if (onLlmEvent(event)) return;
@@ -748,9 +775,10 @@ nav.addEventListener('click', (event) => {
 
 document.addEventListener('click', (event) => {
   const action = (event.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
-  if (!settings && action !== 'close') return;
+  if (!settings && action !== 'close' && action !== 'update-chip') return;
   if (action === 'fetch') void fetchModels();
   if (action === 'close') api.ui('settings:close');
+  if (action === 'update-chip') api.ui('updates:open'); // the update window: the update itself, or the changelogs when up to date
   if (action === 'forget') {
     api.command('chat.new');
     say('Forgotten. The next task starts a new conversation.', 'ok');
@@ -784,5 +812,9 @@ form.addEventListener('submit', (event) => {
 initDecisionTab(say);
 initLlmChain(say);
 initVoiceTab(say);
-showTab(storedTab() ?? 'llm');
+showTab(storedTab() ?? 'general');
+void api
+  .request('updates.status')
+  .then((answer) => renderUpdateChip(answer as UpdateStatus))
+  .catch(() => undefined);
 void load().catch((error) => say(`The engine is not answering: ${(error as Error).message}`, 'error'));

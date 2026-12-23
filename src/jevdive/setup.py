@@ -59,7 +59,7 @@ class Component:
     sha256: str = ""
     size: int = 0  # bytes of the download
     binary: str = ""  # the file that must exist once installed (relative to its folder)
-    kind: str = "zip"  # "zip": download + unpack | "venv": uv venv + engine | "later": not yet offered
+    kind: str = "zip"  # "zip": download + unpack | "venv": uv venv + engine | "bundled": copied from the app itself | "later": not yet offered
     needs: tuple[str, ...] = ()
     # companion archives (url, sha256, size) unpacked into the same folder, e.g. the CUDA runtime DLLs
     extra: tuple[tuple[str, str, int], ...] = ()
@@ -137,9 +137,10 @@ MANIFEST: tuple[Component, ...] = (
     Component(
         "jevdive-stt",
         "Speech to text (jevdive-stt)",
-        "0.3.0",
-        what="Streams your voice into JevDive. Arrives with v0.3.",
-        kind="later",
+        __version__,
+        what="Streams your voice into JevDive: live partials and finals from the microphone.",
+        kind="bundled",
+        binary="jevdive-stt.exe",
     ),
     Component(
         "torch",
@@ -201,10 +202,10 @@ class Setup:
         raise ValueError(f"unknown component {cid!r}")
 
     def folder(self, c: Component) -> Path:
-        return self.root / "tools" / c.id if c.kind == "zip" else self.root / c.id
+        return self.root / "tools" / c.id if c.kind in ("zip", "bundled") else self.root / c.id
 
     def binary(self, c: Component) -> Path | None:
-        if c.kind == "zip":
+        if c.kind in ("zip", "bundled"):
             return self.folder(c) / c.binary
         if c.kind == "venv":
             return self.folder(c) / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
@@ -354,6 +355,8 @@ class Setup:
             try:
                 if c.kind == "zip":
                     self._install_zip(c, progress)
+                elif c.kind == "bundled":
+                    self._install_bundled(c, progress)
                 elif c.kind == "venv":
                     self._install_venv(c, progress)
                 else:
@@ -374,6 +377,37 @@ class Setup:
                 return [{"id": c.id, "ok": False, "error": message}]
             finally:
                 self._busy = None
+
+    # -- a file that ships with the app -----------------------------------------------
+
+    def _install_bundled(self, c: Component, progress: Progress) -> None:
+        """Copy a file that rides inside the app (jevdive-stt.exe) into tools/<id>/."""
+        source = self._bundled_file(c.binary)
+        if source is None:
+            raise SetupError(
+                f"{c.label} ships with the installer but {c.binary} is not beside the engine in this copy"
+            )
+        progress(state="installing", done=1, total=1, text="Copying…")
+        tools = self.root / "tools"
+        staging = tools / f".{c.id}.new"
+        old = tools / f".{c.id}.old"
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+        staging.mkdir(parents=True)
+        try:
+            shutil.copy2(source, staging / c.binary)
+            destination = tools / c.id
+            if destination.exists():
+                destination.replace(old)
+            staging.replace(destination)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            if old.exists() and not (tools / c.id).exists():
+                old.replace(tools / c.id)  # put the previous copy back
+            raise
+        finally:
+            shutil.rmtree(old, ignore_errors=True)
+            shutil.rmtree(staging, ignore_errors=True)
 
     # -- a zip download ----------------------------------------------------------
 
@@ -532,10 +566,12 @@ class Setup:
         raise SetupError("uv is not installed yet")
 
     def _engine_target(self) -> list[str]:
-        """Install this checkout when there is one, otherwise the published package.
+        """Install this checkout when there is one, the wheel shipped with the app, or PyPI.
 
         The typesafe extra brings the TypeSafe Jev SDK, the default cloud decision provider, so a
         fresh install's default chain (Jev -> the local Kev server) works without a pip command.
+        JevDive is not on PyPI: the release carries its own wheel beside the frozen engine
+        (packaging/build_engine.ps1), so an installed copy installs that exact version offline.
         """
         repo = Path(__file__).resolve().parents[2]
         pyproject = repo / "pyproject.toml"
@@ -544,7 +580,39 @@ class Setup:
                 return ["-e", f"{repo}[typesafe]"]
         except OSError:
             pass
+        wheel = self._bundled_wheel()
+        if wheel is not None:
+            return [f"{wheel}[typesafe]"]
         return [f"jevdive[typesafe]=={__version__}"]
+
+    def _bundled_roots(self) -> list[Path]:
+        """Folders that carry the files shipped beside the engine: resources/jevdive-engine in an
+        installed copy, dist/jevdive-engine in a checkout, stt/bin for a dev build of the sidecar."""
+        roots: list[Path] = []
+        if getattr(sys, "frozen", False):
+            roots.append(Path(sys.executable).resolve().parent)  # dist/jevdive-engine, resources/jevdive-engine
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                inner = Path(meipass)
+                roots.extend([inner, inner.parent, inner.parent.parent])
+        repo = Path(__file__).resolve().parents[2]  # a checkout: tests and dev runs never sit inside the app
+        roots.extend([repo / "dist" / "jevdive-engine", repo / "stt" / "bin"])
+        return roots
+
+    def _bundled_file(self, name: str) -> Path | None:
+        """A file that ships with the app itself (the jevdive wheel, jevdive-stt.exe), if this copy has it."""
+        for root in self._bundled_roots():
+            candidate = root / name
+            try:
+                if candidate.is_file():
+                    return candidate
+            except OSError:
+                continue
+        return None
+
+    def _bundled_wheel(self) -> Path | None:
+        """The jevdive wheel of this exact version that ships beside the frozen engine, if any."""
+        return self._bundled_file(f"jevdive-{__version__}-py3-none-any.whl")
 
     def _install_venv(self, c: Component, progress: Progress) -> None:
         uv = self._uv()

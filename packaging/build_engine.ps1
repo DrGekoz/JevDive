@@ -61,4 +61,18 @@ VSVersionInfo(
   "$root\packaging\launcher.py"
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
+# Two files ride beside the engine in resources\jevdive-engine: the STT sidecar, which Setup copies
+# into tools\jevdive-stt, and the jevdive wheel this version is built from. JevDive is not on PyPI,
+# so the wheel is how an installed copy creates its venv without the network for the engine itself.
+$engine = Join-Path $root "dist\jevdive-engine"
+$sidecar = Join-Path $root "stt\bin\jevdive-stt.exe"
+if (-not (Test-Path -LiteralPath $sidecar)) {
+  throw "stt\bin\jevdive-stt.exe is missing - build the sidecar first: stt\build.ps1"
+}
+Copy-Item -Force -LiteralPath $sidecar -Destination (Join-Path $engine "jevdive-stt.exe")
+& $python -m pip wheel --no-deps --wheel-dir $engine $root
+if ($LASTEXITCODE -ne 0) { throw "the jevdive wheel failed to build" }
+
 Write-Host "Engine: dist\jevdive-engine\jevdive-engine.exe"
+Write-Host "Sidecar: dist\jevdive-engine\jevdive-stt.exe"
+Write-Host "Wheel: dist\jevdive-engine\jevdive-$version-py3-none-any.whl"

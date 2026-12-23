@@ -27,6 +27,13 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Build the STT sidecar
+        shell: pwsh
+        run: |
+          python -m pip install cmake
+          $scripts = (python -c "import sysconfig; print(sysconfig.get_path('scripts'))").Trim()
+          $env:PATH = "$scripts;$env:PATH"
+          ./stt/build.ps1
       - name: Build the engine
         shell: pwsh
         run: ./packaging/build_engine.ps1

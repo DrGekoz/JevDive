@@ -3,6 +3,30 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.8.0 - 2026-12-23
+
+### Added
+
+* Setup installs the speech-to-text sidecar. `jevdive-stt.exe` ships beside the engine in the
+  app's own resources (a `bundled` Setup component, copied to `tools/jevdive-stt/jevdive-stt.exe`),
+  so a fresh install resolves `stt_sidecar.binary()` without `JEVDIVE_STT_BIN` or a PATH entry and
+  the Voice & STT tab starts the sidecar straight away. The Release workflow builds the sidecar
+  (cargo + cmake) before it builds the engine.
+* Settings opens on the General tab; the tabs read General, Decision Model, LLM, Voice & STT.
+* A version chip in the Settings footer, bottom left: `v0.8.0` and `Up to date`, or
+  `Update available — v0.9.0` in the accent colour. It follows every check and install step and
+  opens the update window: the update itself when one is ready, the changelogs of every release
+  when this copy is current.
+* `packaging/build_engine.ps1` builds the `jevdive-<version>-py3-none-any.whl` that rides beside
+  the engine, and `Setup._bundled_wheel()` creates the venv from that wheel.
+
+### Fixed
+
+* A fresh install's Python environment failed with "there is no version of
+  jevdive[typesafe]==0.7.0": Setup asked PyPI for a package JevDive never published there. It now
+  installs the bundled wheel of this exact version, offline, with the `typesafe` extra.
+* The update window's View on GitHub link no longer disappears when the copy is up to date.
+
 ## 0.7.0 - 2026-12-23
 
 ### Added
