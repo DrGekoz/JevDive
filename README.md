@@ -64,6 +64,10 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
   <img src="docs/screenshots/settings-general.png" width="49%" alt="General tab: hotkey, cursor speed and instructions">
   <img src="docs/screenshots/settings-general-setup.png" width="49%" alt="General tab: the Setup component list and its versions">
 </p>
+<p align="center">
+  <img src="docs/screenshots/settings-voice-active.png" width="49%" alt="Speaking back: Active once Say captions out loud is ticked and the voice is loaded">
+  <img src="docs/screenshots/settings-voice-available.png" width="49%" alt="Speaking back: Available when the voice is downloaded but captions are not ticked">
+</p>
 
 ## Stats
 

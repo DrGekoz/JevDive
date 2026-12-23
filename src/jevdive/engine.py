@@ -343,6 +343,7 @@ class Engine:
             raise ValueError('"stt" is reserved for speech-to-text credentials')
         cfg = self.cfg
         old_microphone = cfg.microphone
+        old_speech = (cfg.speak_captions, cfg.speaker_voice)
         old_provider = (cfg.provider or "").strip().lower()
         changes = {  # every field is checked before any of them changes
             "provider": provider,
@@ -377,6 +378,9 @@ class Engine:
         if old_provider == "magnitude" and provider != "magnitude":
             self.unload_magnitude()  # no Magnitude model left holding VRAM for a provider that is no longer used
         self.emit({"type": "theme", "theme": cfg.theme})
+        if (cfg.speak_captions, cfg.speaker_voice) != old_speech:
+            live = self.speaker is not None and cfg.speak_captions
+            self.emit({"type": "speech", "state": "active" if live else "available", "voice": cfg.speaker_voice})
         self.on_saved(self.cfg)
         if cfg.microphone != old_microphone and self.recording and not self.muted:
             self._end_listening()  # reopen on the newly chosen microphone, no restart needed

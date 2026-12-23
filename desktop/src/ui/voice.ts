@@ -281,24 +281,39 @@ async function downloadSttHf(repo: string, file: string, sha: string, size: numb
 function renderSpeech(): void {
   const badge = $<HTMLElement>('.speech__badge');
   const install = $<HTMLButtonElement>('[data-action="speech-install"]');
-  const state = speech?.state ?? 'missing';
-  const working = Boolean(speech && speech.ready && state === 'active');
-  badge.textContent = working ? 'Active' : speech?.ready ? 'Installed, not loaded' : 'Not installed';
-  badge.className = working ? 'badge' : 'badge badge--off';
+  const downloaded = Boolean(speech?.ready);
+  const loaded = speech?.state === 'active';
+  const hushed = Boolean(speech?.hushed);
+  const live = downloaded && loaded && !hushed;
+  // Not installed -> Install. Downloaded -> Available until "Say captions out loud" is ticked
+  // and the model is loaded, then Active.
+  badge.textContent = !downloaded ? 'Not installed' : live ? 'Active' : 'Available';
+  badge.classList.toggle('badge--off', !live); // never rewrite className: it would drop speech__badge
   $<HTMLElement>('.speech__model').textContent = speech?.model || 'Kokoro v1.0 (small)';
   $<HTMLElement>('.speech__note').textContent = speech?.note || '';
   $<HTMLElement>('.speech__hardware').textContent = speech
     ? `${speech.hardware} · ${speech.ready ? bytes(speech.bytes) : bytes(speech.total)} on disk · ${speech.dir}`
     : '';
-  install.hidden = Boolean(speech?.ready);
-  install.disabled = Boolean(speech?.ready);
-  install.textContent = 'Install';
+  // The Install button downloads Kokoro; once the files are here but the voice is not loaded
+  // (or failed to load) it becomes "Load voice" and starts it from the same button.
+  install.hidden = downloaded && loaded;
+  install.disabled = false;
+  install.textContent = downloaded ? 'Load voice' : 'Install';
+  install.title = downloaded ? 'Load the voice into the engine now' : '';
   const bar = document.querySelector<HTMLProgressElement>('.speech__bar');
-  if (bar && speech?.ready) bar.hidden = true;
+  if (bar && downloaded) bar.hidden = true;
   const caption = $<HTMLInputElement>('#speak_captions');
-  caption.disabled = !speech?.ready;
-  $<HTMLElement>('#speak_missing').hidden = Boolean(speech?.ready);
-  $<HTMLElement>('.speech__state').textContent = working ? 'the voice is live' : '';
+  caption.disabled = !downloaded;
+  $<HTMLElement>('#speak_missing').hidden = downloaded;
+  $<HTMLElement>('.speech__state').textContent = live
+    ? 'the voice is live'
+    : downloaded && hushed
+      ? 'downloaded - tick "Say captions out loud" to speak'
+      : downloaded
+        ? loaded
+          ? ''
+          : `downloaded, not loaded${speech?.error ? ` (${speech.error})` : ''}`
+        : '';
   renderVoices();
 }
 
@@ -476,8 +491,9 @@ export function onVoiceEvent(event: EngineEvent): boolean {
   if (event.type === 'speech') {
     const state = String(event.state ?? '');
     const label = $<HTMLElement>('.speech__state');
-    label.textContent = state === 'restarting' ? 'restarting…' : state === 'active' ? 'the voice is live' : 'the voice failed to load';
-    if (state === 'active') void loadSpeech();
+    if (state === 'restarting') label.textContent = 'restarting…';
+    else if (state !== 'available') label.textContent = state === 'active' ? 'the voice is live' : 'the voice failed to load';
+    if (state === 'active' || state === 'available') void loadSpeech();
     return true;
   }
   if (event.type === 'preview') {

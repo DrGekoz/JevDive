@@ -34,8 +34,17 @@ Newest first. Anything older than the first entry here lives in the GitHub relea
   `jevdive[typesafe]` into the app venv, so the `speak` extra (kokoro-onnx, onnxruntime) was
   missing and the speaker never loaded. The bundled wheelhouse and the venv install now use
   `jevdive[typesafe,speak]`.
-* Voice & STT tab: the listening half of the panel is loaded separately from Speaking back, and
-  a missing element is reported to the console instead of blanking the whole tab.
+* "The voice tab could not load: Cannot set properties of null (setting 'textContent')": the
+  Speaking back badge rewrote its whole `className` (dropping `speech__badge`), so the first
+  refresh went through and every later one looked up an element that no longer matched and threw.
+  It now toggles `badge--off` and keeps its hook class. The listening half of the panel is also
+  loaded separately from Speaking back, and a missing element is reported to the console instead
+  of blanking the whole tab.
+* Speaking back now reads Not installed / Available / Active: Available once Kokoro is
+  downloaded but "Say captions out loud" is not ticked (or the voice is not loaded yet), Active
+  when the tick is on and the voice is loaded. The button says Install while the files are
+  missing and "Load voice" once they are here, and starts the voice from there. Saving the tick
+  or the voice in Settings announces the change, so the badge updates without reopening the tab.
 
 ## 0.9.1 - 2026-12-23
 
