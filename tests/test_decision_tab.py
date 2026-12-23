@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import time
 
 import pytest
 
@@ -278,11 +279,16 @@ def test_the_model_download_command_reports_a_bad_checksum_as_an_error(monkeypat
     shell = Shell(cfg=cfg)
     shell.send(type="models.download", id=1, repo="org/repo", filename="model.gguf", sha256="0" * 64)
     shell.reply_to(1)
-    for _ in range(20):
-        event = shell.next("download", timeout=2)
-        if event["state"] == "error":
-            break
-    assert event["state"] == "error" and "sha256 mismatch" in event["error"]
+    # Wait on the download itself, not on the event stream: the worker thread can emit its one
+    # progress event and its final event before the reply is pulled, and reply_to() discards them
+    # on the way to the reply (that made this test fail on a loaded Linux runner).
+    download = shell.engine.downloads["org/repo/model.gguf"]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and download.state not in ("error", "done", "cancelled"):
+        time.sleep(0.02)
+    assert download.state == "error" and "sha256 mismatch" in download.error
+    finals = [event for event in shell.drain() if event["type"] == "download" and event["state"] == "error"]
+    assert finals and "sha256 mismatch" in finals[-1]["error"]  # the shell was told, even if the reply drained it
     assert list(tmp_path.iterdir()) == []
 
 

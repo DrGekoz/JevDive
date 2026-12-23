@@ -16,6 +16,7 @@ class Shell:
 
     def __init__(self, replies=(), cfg=None, confirm_all=False):
         self.events = queue.Queue()
+        self.seen = []  # every event the shell pulled, so a test can look at what arrived before the reply
         self.executor = FakeExecutor()
         self.client = FakeClient(replies)
         self.saved = []
@@ -38,8 +39,18 @@ class Shell:
                 event = self.events.get(timeout=timeout)
             except queue.Empty:
                 raise AssertionError(f"engine sent no {type_!r} event") from None
+            self.seen.append(event)
             if event["type"] == type_:
                 return event
+
+    def drain(self, timeout=0.5):
+        """Pull whatever is still waiting in the queue into seen (an action's last events can arrive after its reply)."""
+        while True:
+            try:
+                event = self.events.get(timeout=timeout)
+            except queue.Empty:
+                return self.seen
+            self.seen.append(event)
 
     def reply_to(self, id_):
         event = self.next("reply")
