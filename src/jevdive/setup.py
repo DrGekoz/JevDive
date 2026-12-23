@@ -532,15 +532,19 @@ class Setup:
         raise SetupError("uv is not installed yet")
 
     def _engine_target(self) -> list[str]:
-        """Install this checkout when there is one, otherwise the published package."""
+        """Install this checkout when there is one, otherwise the published package.
+
+        The typesafe extra brings the TypeSafe Jev SDK, the default cloud decision provider, so a
+        fresh install's default chain (Jev -> the local Kev server) works without a pip command.
+        """
         repo = Path(__file__).resolve().parents[2]
         pyproject = repo / "pyproject.toml"
         try:
             if pyproject.exists() and 'name = "jevdive"' in pyproject.read_text(encoding="utf-8"):
-                return ["-e", str(repo)]
+                return ["-e", f"{repo}[typesafe]"]
         except OSError:
             pass
-        return [f"jevdive=={__version__}"]
+        return [f"jevdive=={__version__}[typesafe]"]
 
     def _install_venv(self, c: Component, progress: Progress) -> None:
         uv = self._uv()

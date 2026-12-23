@@ -45,7 +45,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | **v0.5.0** | Conversational context gate: ignores side conversations, asks when unsure, name override |
 | **v0.5.1** | Context gate confidence threshold in Settings (default 0.6) |
 | **v0.5.2** | Kokoro is the only speaking engine: the Pocket TTS path and PyTorch are gone, `speak` installs kokoro-onnx, a config from the Pocket era still loads |
-| **v0.5.3** (this release) | Speech models from Hugging Face: the GGUF header is read over HTTP and only a transcribe.cpp architecture can be downloaded (an incompatible file is refused); the sidecar's stderr is drained; the sidecar model and the API transcription model are separate settings |
+| **v0.5.3** | Speech models from Hugging Face: the GGUF header is read over HTTP and only a transcribe.cpp architecture can be downloaded (an incompatible file is refused); the sidecar's stderr is drained; the sidecar model and the API transcription model are separate settings |
+| **v0.5.4** (this release) | The Decision Model tab is live: Hugging Face model search and checksum-verified downloads, the default chain Jev -> local Kev-4B -> Kev-0.8B, a watchdog that restarts a crashed Kev server once, falls back to Kev-0.8B, then reports it unhealthy, and Test against the real providers |
 
 v0.5.0 completed the first design pass: every feature in the design spec now ships.
 
@@ -89,7 +90,7 @@ git clone https://github.com/DrGekoz/JevDive.git
 cd JevDive
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,typesafe]"   # dev = pytest; typesafe = the TypeSafe Jev SDK (the default cloud decision provider)
 
 jevdive init --provider openai        # provider setup (LLM tab lands in v0.2)
 jevdive doctor --ping                 # checks screen capture, input, key, model

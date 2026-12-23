@@ -426,10 +426,12 @@ def test_provider_names_are_ordered_and_deduplicated():
 
 
 def test_build_decision_model_returns_the_single_provider_or_a_chain():
-    single = build_decision_model(Config(decision_provider="mock"))
+    single = build_decision_model(Config(decision_provider="mock", decision_fallback=""))
     assert isinstance(single, MockDecisionModel)
     chained = build_decision_model(Config(decision_provider="mock", decision_fallback="kev"))
     assert isinstance(chained, FallbackChain) and [type(p).__name__ for p in chained.providers] == ["MockDecisionModel", "OpenJevDecisionModel"]
+    default = build_decision_model(Config())  # the default chain: Jev (TypeSafe) -> the local Kev server
+    assert isinstance(default, FallbackChain) and [type(p).__name__ for p in default.providers] == ["TypeSafeDecisionModel", "OpenJevDecisionModel"]
 
 
 def test_build_provider_refuses_an_unknown_name():

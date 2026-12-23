@@ -16,8 +16,10 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
+from .. import __version__
+
 PROTOCOL_VERSION = "2025-06-18"
-CLIENT = {"name": "jevdive", "version": "0.5.3"}
+CLIENT = {"name": "jevdive", "version": __version__}  # follows the package, never drifts
 
 
 class DriverError(RuntimeError):

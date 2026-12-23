@@ -74,6 +74,9 @@ DEFAULT_MODELS: tuple[LocalDecisionModel, ...] = (
     ),
 )
 
+# The small local model a crashed one falls back to (Kev-4B -> Kev-0.8B).
+FALLBACK_MODEL_ID = "kev-0.8b"
+
 
 @dataclass
 class ServerState:
@@ -296,7 +299,7 @@ class KevSupervisor:
     # -- the watchdog --------------------------------------------------------------
 
     def check(self) -> dict:
-        """One watchdog tick: restart a crashed server once, then mark it unhealthy."""
+        """One watchdog tick: restart a crashed server once, then the small model, then unhealthy."""
         state = self.current
         proc = state.process
         if proc is None or state.state not in ("running", "restarting", "starting"):
@@ -313,8 +316,32 @@ class KevSupervisor:
             except Exception as error:  # the restart failed too: unhealthy, the chain falls over
                 self._set(state="unhealthy", last_error=str(error))
                 return self.status()
+        fallback = self._fallback_model(state.model)
+        if fallback is not None:  # Kev-4B -> Kev-0.8B: the last local step of the default chain
+            note = f"the server exited with code {code} again; fell back to {fallback.label}"
+            self.current.restarts = 0
+            self._set(state="restarting", last_error=note)
+            try:
+                self.start(fallback.id)
+            except Exception as error:
+                self._set(state="unhealthy", last_error=str(error))
+                return self.status()
+            self.current.last_error = note  # the reason stays visible on the row once it is up
+            return self.status()
         self._set(state="unhealthy", last_error=f"the server exited with code {code} again; marked unhealthy")
         return self.status()
+
+    def _fallback_model(self, model: LocalDecisionModel | None) -> LocalDecisionModel | None:
+        """The small model a failed server falls back to, when it is not already that model."""
+        if model is None or model.id == FALLBACK_MODEL_ID:
+            return None
+        try:
+            spec = self.spec(FALLBACK_MODEL_ID)
+        except ValueError:
+            return None
+        if spec.kind == "llama" and spec.filename and self.models_dir is not None and not (self.models_dir / spec.filename).exists():
+            return None  # the small GGUF is not downloaded: nothing to fall back to
+        return spec
 
     def shutdown(self) -> None:
         """Stop whatever is running (called when the app exits)."""

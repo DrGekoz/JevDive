@@ -160,6 +160,7 @@ def test_selecting_the_running_model_again_does_not_restart_it(tmp_path, monkeyp
 def test_a_crash_is_restarted_once_then_the_provider_goes_unhealthy(tmp_path, monkeypatch):
     gguf(tmp_path)
     supervisor, launched, procs, _clock = make_supervisor(tmp_path, monkeypatch)
+    supervisor.models = tuple(m for m in supervisor.models if m.id == "kev-4b")  # no small model to fall back to
     supervisor.start("kev-4b")
     procs[0].returncode = 1  # the server died
     after_restart = supervisor.check()
@@ -171,9 +172,40 @@ def test_a_crash_is_restarted_once_then_the_provider_goes_unhealthy(tmp_path, mo
     assert len(launched) == 2  # no second restart
 
 
+def test_a_server_with_no_small_model_to_fall_back_to_goes_unhealthy(tmp_path, monkeypatch):
+    gguf(tmp_path)
+    supervisor, launched, procs, _clock = make_supervisor(tmp_path, monkeypatch)
+    supervisor.models = tuple(m for m in supervisor.models if m.id == "kev-4b")
+    supervisor.start("kev-4b")
+    procs[0].returncode = 1
+    supervisor.check()
+    procs[1].returncode = 1
+    status = supervisor.check()
+    assert status["state"] == "unhealthy" and len(launched) == 2
+
+
+def test_a_server_that_crashes_twice_falls_back_to_kev_0_8b(tmp_path, monkeypatch):
+    gguf(tmp_path)
+    supervisor, launched, procs, _clock = make_supervisor(tmp_path, monkeypatch)
+    supervisor.start("kev-4b")
+    procs[0].returncode = 1
+    supervisor.check()
+    procs[1].returncode = 1
+    small = supervisor.check()
+    assert small["state"] == "running" and small["model"] == "kev-0.8b" and small["restarts"] == 0
+    assert "kev.serve" in " ".join(launched[-1]) and "fell back to Kev-0.8B" in small["error"]
+    assert supervisor.provider()["model"] == "kev-0.8b"
+    procs[2].returncode = 1  # the small model gets its own single restart
+    assert supervisor.check()["state"] == "running"
+    procs[3].returncode = 1
+    dead = supervisor.check()
+    assert dead["state"] == "unhealthy" and "marked unhealthy" in dead["error"]
+
+
 def test_an_explicit_start_after_unhealthy_gets_a_new_restart_budget(tmp_path, monkeypatch):
     gguf(tmp_path)
     supervisor, _launched, procs, _clock = make_supervisor(tmp_path, monkeypatch)
+    supervisor.models = tuple(m for m in supervisor.models if m.id == "kev-4b")
     supervisor.start("kev-4b")
     procs[0].returncode = 1
     supervisor.check()

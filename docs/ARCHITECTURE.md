@@ -160,6 +160,13 @@ calls the active provider directly and validates its scores with the vendored
   provider for the rest of the task; the goal and history carry over because
   they live in each request.
 
+The default chain is Jev then the local Kev server: `decision_provider = "typesafe"`
+and `decision_fallback = "kev"` (the extra `typesafe` installs the SDK; Setup installs
+it with the engine). Inside that one Kev entry the supervisor supplies the last step
+itself: a crashed server is restarted once, then `KevSupervisor.check()` starts the
+small `kev-0.8b` model (`kev.serve`, no GGUF to download) and only then goes
+unhealthy. So the default chain reads Jev -> local Kev-4B -> Kev-0.8B.
+
 ## The Decision Model tab
 
 `decision_tab.py` is what the tab asks the engine for (engine commands in brackets):

@@ -276,6 +276,13 @@ def test_venv_installs_uv_first_then_creates_the_environment_and_installs_the_en
     assert state["components"][1]["state"] == "installed"
 
 
+def test_the_engine_install_asks_for_the_typesafe_extra(tmp_path):
+    setup = Setup(tmp_path, ())
+    target = setup._engine_target()
+    assert target[-1].endswith("[typesafe]")  # the SDK the default Jev decision provider needs
+    assert target[0] == "-e" or target[-1].startswith("jevdive==")
+
+
 def test_a_failing_install_command_is_reported_as_the_component_error(tmp_path, server):
     uv = component(server, make_zip(name="uv.exe", content=b"uv"), id="uv", name="uv", label="uv", binary="uv.exe")
     venv = Component("venv", "Python environment", "0.1.0", kind="venv", needs=("uv",))
