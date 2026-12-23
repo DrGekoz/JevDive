@@ -82,7 +82,7 @@ def main() -> int:
     if not wheel.is_file():
         raise SystemExit(f"{wheel} is missing - build the jevdive wheel into the engine folder first")
     wheels = engine / WHEELHOUSE
-    print(f"Building the wheelhouse ({WHEELHOUSE}) for jevdive[typesafe]=={__version__}:")
+    print(f"Building the wheelhouse ({WHEELHOUSE}) for jevdive[typesafe,speak]=={__version__}:")
     shutil.rmtree(wheels, ignore_errors=True)
     wheels.mkdir(parents=True)
     # The wheelhouse is for the interpreter the bundle ships (CPython 3.11), so this script must
@@ -99,7 +99,7 @@ def main() -> int:
         str(engine),
         "--wheel-dir",
         str(wheels),
-        f"jevdive[typesafe]=={__version__}",
+        f"jevdive[typesafe,speak]=={__version__}",
     ]
     result = subprocess.run(command, env={**os.environ, "PIP_DISABLE_PIP_VERSION_CHECK": "1"})
     if result.returncode != 0:

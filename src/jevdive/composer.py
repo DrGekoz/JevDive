@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
 from . import secrets
@@ -27,18 +28,54 @@ SYSTEM = (
 MAX_TEXT = 4000
 
 
+@dataclass(frozen=True)
+class ChainEntry:
+    """One chain step: the provider and the model its Model field showed when it was added."""
+
+    provider: str
+    model: str = ""
+
+    @property
+    def name(self) -> str:  # fallback.Switch names a step by .name
+        return self.provider
+
+
+def parse_entry(raw: Any) -> ChainEntry:
+    """'provider' or 'provider=model' (the model may be empty) as a ChainEntry."""
+    provider, _, model = str(raw or "").partition("=")
+    return ChainEntry(provider.strip().lower(), model.strip())
+
+
+def chain_entries(cfg: Config) -> list[ChainEntry]:
+    """The active provider first with its configured model, then llm_chain in order, one per provider."""
+    entries: list[ChainEntry] = []
+    seen: set[str] = set()
+    active = (cfg.provider or "").strip().lower()
+    if active:
+        entries.append(ChainEntry(active, str(cfg.model or "").strip()))
+        seen.add(active)
+    extra = [part.strip() for part in (getattr(cfg, "llm_chain", "") or "").split(",") if part.strip()]
+    for raw in extra:
+        step = parse_entry(raw)
+        if not step.provider or step.provider in seen:
+            continue
+        seen.add(step.provider)
+        entries.append(step)
+    return entries
+
+
 def provider_names(cfg: Config) -> list[str]:
     """The active LLM provider first, then any llm_chain entries, deduplicated."""
-    extra = [name.strip().lower() for name in (getattr(cfg, "llm_chain", "") or "").split(",") if name.strip()]
-    names: list[str] = []
-    for name in [(cfg.provider or "").strip().lower(), *extra]:
-        if name and name not in names:
-            names.append(name)
-    return names
+    return [step.provider for step in chain_entries(cfg)]
 
 
-def resolve_named(cfg: Config, provider: str) -> tuple[str, str, str]:
-    """(base_url, model, api_key) for a named provider without changing the active one."""
+def resolve_named(cfg: Config, provider: str, model: str = "") -> tuple[str, str, str]:
+    """(base_url, model, api_key) for a named provider without changing the active one.
+
+    `model` is the model chosen on that provider's page (a chain entry); empty falls back to
+    the active provider's config model, the preset's default, or the loaded Magnitude model.
+    """
+    chosen = str(model or "").strip()
     preset = PRESETS.get(provider)
     active = provider == (cfg.provider or "").strip().lower()
     key = (
@@ -49,11 +86,11 @@ def resolve_named(cfg: Config, provider: str) -> tuple[str, str, str]:
         or "not-needed"
     )
     if preset is None:
-        if provider != cfg.provider or not cfg.base_url or not cfg.model:
+        if provider != cfg.provider or not cfg.base_url or not (chosen or cfg.model):
             raise ValueError(f"provider {provider!r} is not set up for composing text")
-        return cfg.base_url, cfg.model, key
+        return cfg.base_url, chosen or cfg.model, key
     base, default_model, _ = preset
-    model = (cfg.model if provider == cfg.provider else "") or default_model
+    model = chosen or (cfg.model if provider == cfg.provider else "") or default_model
     if not model and provider == "magnitude":
         from .magnitude import default_model as loaded
 
@@ -77,14 +114,15 @@ def set_chain(cfg: Config, names: Iterable[str]) -> list[str]:
     allowed = chain_choices(cfg)
     active = (cfg.provider or "").strip().lower()
     extras: list[str] = []
+    seen: set[str] = set()
     for raw in names:
-        name = str(raw or "").strip().lower()
-        if not name or name == active:
+        step = parse_entry(raw)
+        if not step.provider or step.provider == active or step.provider in seen:
             continue
-        if name not in allowed:
-            raise ValueError(f"unknown LLM provider {name!r}")
-        if name not in extras:
-            extras.append(name)
+        if step.provider not in allowed:
+            raise ValueError(f"unknown LLM provider {step.provider!r}")
+        seen.add(step.provider)
+        extras.append(f"{step.provider}={step.model}" if step.model else step.provider)
     cfg.llm_chain = ",".join(extras)
     return provider_names(cfg)
 
@@ -111,11 +149,11 @@ def classified(error: BaseException) -> BaseException:
     return error
 
 
-def make_client(cfg: Config, provider: str) -> tuple[Any, str]:
+def make_client(cfg: Config, provider: str, model: str = "") -> tuple[Any, str]:
     from openai import OpenAI
 
-    base, model, key = resolve_named(cfg, provider)
-    return OpenAI(base_url=base, api_key=key, timeout=60), model
+    base, chosen, key = resolve_named(cfg, provider, model)
+    return OpenAI(base_url=base, api_key=key, timeout=60), chosen
 
 
 def compose(
@@ -136,8 +174,9 @@ def compose(
     the model reads the picture. Every provider in the chain re-checks the capability, so an image
     request never silently becomes a text-only question.
     """
-    names = list(chain) if chain else provider_names(cfg)
-    if not names:
+    steps = [parse_entry(raw) for raw in chain] if chain else chain_entries(cfg)
+    steps = [step for step in steps if step.provider]
+    if not steps:
         raise ValueError("no LLM provider is configured")
     if image:
         from jevdive.llm import require_vision, vision_state
@@ -148,9 +187,9 @@ def compose(
             # `model_vision` describes the model that is actually loaded, so it only answers for the active provider
             return vision_state(cfg, provider=name, model_vision=model_vision if name == active else None)[0]
 
-        blind = [name for name in names if not sees(name)]
-        names = [name for name in names if name not in blind]
-        if not names:  # nothing in the chain can see the image: name the provider it would have used
+        blind = [step.provider for step in steps if not sees(step.provider)]
+        steps = [step for step in steps if sees(step.provider)]
+        if not steps:  # nothing in the chain can see the image: name the provider it would have used
             require_vision(cfg, provider=blind[0] if blind else None, model_vision=model_vision)
 
     def turn(text: str) -> dict:
@@ -164,8 +203,9 @@ def compose(
             }
         return {"role": "user", "content": text}
 
-    def attempt(provider: str) -> dict:
-        client, model = make_client(cfg, provider)
+    def attempt(step: ChainEntry) -> dict:
+        provider, model = step.provider, step.model
+        client, model = make_client(cfg, provider, model)
         messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM}]
         if context:
             messages.append({"role": "user", "content": f"Context (do not repeat it): {context[:2000]}"})
@@ -199,7 +239,7 @@ def compose(
         if on_switch is not None:
             on_switch(switch)
 
-    result = run_chain(names, attempt, on_switch=switched)
+    result = run_chain(steps, attempt, on_switch=switched)
     result["switches"] = [switch.to_wire() for switch in switches]
     return result
 

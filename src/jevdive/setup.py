@@ -656,7 +656,7 @@ class Setup:
         The typesafe extra brings the TypeSafe Jev SDK, the default cloud decision provider, so a
         fresh install's default chain (Jev -> the local Kev server) works without a pip command.
         JevDive is not on PyPI: a release carries the whole wheelhouse beside the frozen engine
-        (packaging/bundle.py: every wheel jevdive[typesafe] needs plus this version's own), so an
+        (packaging/bundle.py: every wheel jevdive[typesafe,speak] needs plus this version's own), so an
         installed copy installs that exact version with ``--offline --no-index``; a release without
         the wheelhouse still gets the single bundled wheel.
         """
@@ -665,7 +665,7 @@ class Setup:
             pyproject = repo / "pyproject.toml"
             try:
                 if pyproject.exists() and 'name = "jevdive"' in pyproject.read_text(encoding="utf-8"):
-                    return ["-e", f"{repo}[typesafe]"]
+                    return ["-e", f"{repo}[typesafe,speak]"]
             except OSError:
                 pass
         wheelhouse = self._bundled_dir(WHEELHOUSE)
@@ -675,12 +675,12 @@ class Setup:
                 "--no-index",
                 "--find-links",
                 str(wheelhouse),
-                f"jevdive[typesafe]=={__version__}",
+                f"jevdive[typesafe,speak]=={__version__}",
             ]
         wheel = self._bundled_wheel()
         if wheel is not None:
-            return [f"{wheel}[typesafe]"]
-        return [f"jevdive[typesafe]=={__version__}"]
+            return [f"{wheel}[typesafe,speak]"]
+        return [f"jevdive[typesafe,speak]=={__version__}"]
 
     def _bundled_roots(self) -> list[Path]:
         """Folders that carry the files shipped beside the engine: resources/jevdive-engine in an

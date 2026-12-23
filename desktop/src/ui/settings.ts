@@ -3,7 +3,7 @@ import './settings.css';
 import logo from '../logo.png';
 import { applyTheme } from './theme';
 import { initDecisionTab, loadDecision, onDecisionEvent } from './decision';
-import { initLlmChain, loadLlmChain, onLlmEvent } from './llm';
+import { addChainEntry, initLlmChain, loadLlmChain, onLlmEvent, setChainProvider } from './llm';
 import { initVoiceTab, loadVoice, onVoiceEvent } from './voice';
 import type { EngineEvent, MagnitudeInstalled, MagnitudeRecommendation, MagnitudeRow, MagnitudeStatus, Provider, Settings, SetupComponent, SetupStatus, UpdateStatus } from '../shared/ipc';
 
@@ -53,6 +53,7 @@ $<HTMLImageElement>('.top__logo').src = logo;
 let settings: Settings | null = null;
 let setup: SetupStatus | null = null;
 let selected: Provider;
+let baseModels: string[] = []; // models downloaded through JevDive Inference: the default Model list
 
 const STATE_LABEL: Record<SetupComponent['state'], string> = {
   installed: 'Installed',
@@ -180,6 +181,57 @@ function renderNav(): void {
   }
 }
 
+/** True when the Base URL box holds something other than this provider's own endpoint. */
+function isCustomEndpoint(provider: Provider): boolean {
+  const value = baseInput.value.trim().replace(/\/+$/, '');
+  const preset = (provider.base_url || '').trim().replace(/\/+$/, '');
+  return Boolean(value) && (!preset || value !== preset);
+}
+
+function setModelOptions(ids: string[]): void {
+  const list = $<HTMLDataListElement>('#models');
+  list.replaceChildren(...ids.map((id) => Object.assign(document.createElement('option'), { value: id })));
+}
+
+function modelNote(text: string): void {
+  const note = $<HTMLElement>('#model_note');
+  note.textContent = text;
+  note.hidden = !text;
+}
+
+/** The Model list without a custom endpoint: what JevDive Inference has downloaded on this PC. */
+async function loadDownloadedModels(provider: Provider): Promise<void> {
+  if (provider.id !== 'magnitude') {
+    baseModels = [];
+    setModelOptions([]);
+    modelNote('');
+    return;
+  }
+  try {
+    const state = (await api.request('magnitude.status')) as MagnitudeStatus;
+    if (state.running) {
+      const installed = (await api.request('magnitude.installed')) as MagnitudeInstalled[];
+      baseModels = installed.map((model) => model.id);
+    } else {
+      baseModels = [];
+    }
+  } catch {
+    baseModels = [];
+  }
+  if (selected.id === provider.id && !isCustomEndpoint(provider)) {
+    setModelOptions(baseModels);
+    modelNote(
+      baseModels.length
+        ? `${baseModels.length} model${baseModels.length === 1 ? '' : 's'} downloaded in JevDive Inference - pick one.`
+        : stateHint(),
+    );
+  }
+}
+
+function stateHint(): string {
+  return 'No models downloaded yet: download one under JevDive Inference above, or type a model name.';
+}
+
 function select(provider: Provider): void {
   selected = provider;
   const current = provider.id === settings?.config.provider;
@@ -192,7 +244,8 @@ function select(provider: Provider): void {
   baseInput.placeholder = provider.base_url || 'https://';
   keyInput.value = '';
   keyInput.placeholder = provider.has_key ? 'Saved in your credential store. Paste a new key to replace it.' : 'Paste your key';
-  $<HTMLDataListElement>('#models').replaceChildren();
+  modelNote('');
+  setModelOptions([]);
 
   const help = providerDetail.querySelector<HTMLElement>('.key-help')!;
   help.replaceChildren();
@@ -214,7 +267,9 @@ function select(provider: Provider): void {
     providerDetail.querySelector<HTMLElement>('.sign-in')!.textContent = provider.sign_in;
   }
   magBox.hidden = provider.id !== 'magnitude';
+  setChainProvider(provider.id);
   if (provider.id === 'magnitude') void loadMagnitude();
+  else void loadDownloadedModels(provider);
   renderNav();
   say('');
 }
@@ -251,7 +306,68 @@ function fitsNowBadge(entry: { device_bytes?: number; loaded?: boolean }, free: 
   return badge;
 }
 
-function magInstalledRow(model: MagnitudeInstalled, free: number | null = null): HTMLLIElement {
+interface MagPeaks {
+  size: number;
+  speed: number;
+  context: number;
+  params: number;
+}
+
+/** One dot-point stat: label, a bar at value/peak of the page's best, and the value. */
+function statRow(label: string, value: string, share: number | null): HTMLLIElement {
+  const item = document.createElement('li');
+  item.className = share === null ? 'stat stat--plain' : 'stat';
+  const name = document.createElement('span');
+  name.className = 'stat__label';
+  name.textContent = label;
+  item.append(name);
+  if (share !== null) {
+    const track = document.createElement('span');
+    track.className = 'stat__track';
+    const fill = document.createElement('span');
+    fill.className = 'stat__fill';
+    fill.style.width = `${Math.max(4, Math.min(100, Math.round(share * 100)))}%`;
+    track.append(fill);
+    item.append(track);
+  }
+  const worth = document.createElement('span');
+  worth.className = 'stat__value';
+  worth.textContent = value;
+  item.append(worth);
+  return item;
+}
+
+function shareOf(value: number | null | undefined, peak: number): number | null {
+  const amount = Number(value || 0);
+  return peak > 0 && amount > 0 ? amount / peak : null;
+}
+
+/** How the bytes of a model sit: VRAM, RAM, SSD - each a share of the model's own bytes. */
+function placementStats(item: { device_bytes?: number; host_bytes?: number; disk_bytes?: number }): HTMLLIElement[] {
+  const vram = Number(item.device_bytes || 0);
+  const ram = Number(item.host_bytes || 0);
+  const ssd = Number(item.disk_bytes || 0);
+  const total = vram + ram + ssd;
+  if (!total) return [];
+  const rows: [string, number][] = [
+    ['VRAM', vram],
+    ['RAM', ram],
+    ['SSD', ssd],
+  ];
+  return rows
+    .filter(([, bytesHere]) => bytesHere > 0)
+    .map(([label, bytesHere]) => statRow(label, `${bytes(bytesHere)} · ${Math.round((bytesHere / total) * 100)}%`, bytesHere / total));
+}
+
+function statList(items: HTMLLIElement[]): HTMLUListElement | null {
+  if (!items.length) return null;
+  const list = document.createElement('ul');
+  list.className = 'stats';
+  list.append(...items);
+  return list;
+}
+
+function magInstalledRow(model: MagnitudeInstalled, free: number | null = null, peaks: MagPeaks | null = null): HTMLLIElement {
   const row = document.createElement('li');
   row.className = 'dp__row';
   row.dataset.id = model.id;
@@ -290,22 +406,17 @@ function magInstalledRow(model: MagnitudeInstalled, free: number | null = null):
   const tight = fitsNowBadge(model, free);
   if (tight) head.append(tight);
   row.append(head);
-  const facts: string[] = [];
-  if (model.size_bytes) facts.push(bytes(model.size_bytes));
-  const where = placementLabel(model);
-  if (where) facts.push(where);
-  const ctx = contextLabel(model.context_tokens);
-  if (ctx) facts.push(ctx);
-  if (facts.length) {
-    const note = document.createElement('p');
-    note.className = 'dp__model';
-    note.textContent = facts.join(' · ');
-    row.append(note);
-  }
+  const stats = statList([
+    ...(model.size_bytes ? [statRow('Size', bytes(model.size_bytes), shareOf(model.size_bytes, peaks?.size ?? 0))] : []),
+    ...(model.tok_s ? [statRow('Speed', `${Math.round(model.tok_s)} tok/s`, shareOf(model.tok_s, peaks?.speed ?? 0))] : []),
+    ...(model.context_tokens ? [statRow('Context', contextLabel(model.context_tokens), shareOf(model.context_tokens, peaks?.context ?? 0))] : []),
+    ...placementStats(model),
+  ]);
+  if (stats) row.append(stats);
   return row;
 }
 
-function magCatalogRow(entry: MagnitudeRow, free: number | null = null): HTMLLIElement {
+function magCatalogRow(entry: MagnitudeRow, free: number | null = null, peaks: MagPeaks | null = null): HTMLLIElement {
   const row = document.createElement('li');
   row.className = 'dp__row';
   row.dataset.id = entry.id;
@@ -342,21 +453,42 @@ function magCatalogRow(entry: MagnitudeRow, free: number | null = null): HTMLLIE
     head.append(download);
   }
   row.append(head);
-  const facts: string[] = [];
-  if (entry.params_b) facts.push(entry.active_params_b ? `${entry.active_params_b}B active / ${entry.params_b}B` : `${entry.params_b}B`);
-  if (entry.download_bytes) facts.push(bytes(entry.download_bytes));
-  const where = placementLabel(entry);
-  if (where) facts.push(where);
-  const ctx = contextLabel(entry.context_tokens);
-  if (ctx) facts.push(ctx);
-  if (entry.residency === 'Streamed') facts.push('streams from RAM and disk');
-  if (facts.length) {
-    const note = document.createElement('p');
-    note.className = 'dp__model';
-    note.textContent = facts.join(' · ');
-    row.append(note);
-  }
+  const stats = statList([
+    ...(entry.params_b
+      ? [statRow('Params', entry.active_params_b ? `${entry.active_params_b}B active / ${entry.params_b}B` : `${entry.params_b}B`, shareOf(entry.params_b, peaks?.params ?? 0))]
+      : []),
+    ...(entry.download_bytes ? [statRow('Size', bytes(entry.download_bytes), shareOf(entry.download_bytes, peaks?.size ?? 0))] : []),
+    ...(entry.tok_s ? [statRow('Speed', `${Math.round(entry.tok_s)} tok/s`, shareOf(entry.tok_s, peaks?.speed ?? 0))] : []),
+    ...(entry.context_tokens ? [statRow('Context', contextLabel(entry.context_tokens), shareOf(entry.context_tokens, peaks?.context ?? 0))] : []),
+    ...placementStats(entry),
+    ...(entry.quant ? [statRow('Quant', entry.quant, null)] : []),
+    ...(entry.license ? [statRow('License', entry.license, null)] : []),
+    ...(entry.residency === 'Streamed' ? [statRow('Residency', 'streams from RAM and SSD', null)] : []),
+  ]);
+  if (stats) row.append(stats);
   return row;
+}
+
+/** A running JevDive Inference download: its own card gets the bar and the percentage. */
+function showMagDownload(id: string, done: number, total: number): void {
+  const rows = [...magBox.querySelectorAll<HTMLElement>('.mag__catalog li[data-id], .mag__installed li[data-id]')];
+  const row = rows.find((item) => item.dataset.id === id);
+  if (!row) return;
+  let bar = row.querySelector<HTMLProgressElement>('.mag__bar');
+  let text = row.querySelector<HTMLElement>('.mag__pct');
+  if (!bar) {
+    bar = document.createElement('progress');
+    bar.className = 'dp__bar mag__bar';
+    bar.max = 100;
+    row.append(bar);
+    text = document.createElement('p');
+    text.className = 'field__help mag__pct';
+    row.append(text);
+  }
+  const share = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  bar.hidden = !total;
+  bar.value = share;
+  if (text) text.textContent = total ? `${share}% — ${bytes(done)} of ${bytes(total)}` : bytes(done);
 }
 
 async function loadMagnitude(): Promise<void> {
@@ -365,9 +497,22 @@ async function loadMagnitude(): Promise<void> {
     const installed = state.running ? ((await api.request('magnitude.installed')) as MagnitudeInstalled[]) : [];
     const fits = state.running ? ((await api.request('magnitude.recommend', { vision: true })) as MagnitudeRecommendation) : { recommended: [], does_not_fit: 0 };
     const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
-    statusLine.textContent = state.running
-      ? `engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}`
-      : 'not running';
+    const starting = statusLine.dataset.state === 'starting';
+    if (!starting) statusLine.dataset.state = state.running ? 'active' : '';
+    statusLine.textContent = starting
+      ? 'starting…'
+      : state.running
+        ? `Active · engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}`
+        : 'not running';
+    if (selected.id === 'magnitude') {
+      baseModels = installed.map((model) => model.id);
+      if (!isCustomEndpoint(selected)) {
+        setModelOptions(baseModels);
+        modelNote(
+          baseModels.length ? `${baseModels.length} downloaded in JevDive Inference - pick one.` : 'No models downloaded yet: download one above, or type a model name.',
+        );
+      }
+    }
     const free = state.free_vram_gb ?? null;
     const loaded = installed.find((model) => model.loaded);
     const note = magBox.querySelector<HTMLElement>('.mag__note')!;
@@ -384,14 +529,20 @@ async function loadMagnitude(): Promise<void> {
       else note.append(' · no local decision model running');
       if (loaded) note.append(` · ${loaded.name} loaded`);
     } else if (!state.installed) note.textContent = 'JevDive Inference is not installed yet: run Setup to add it.';
+    const peaks: MagPeaks = {
+      size: Math.max(0, ...installed.map((m) => m.size_bytes || 0), ...fits.recommended.map((r) => r.download_bytes || 0)),
+      speed: Math.max(0, ...installed.map((m) => m.tok_s || 0), ...fits.recommended.map((r) => r.tok_s || 0)),
+      context: Math.max(0, ...installed.map((m) => m.context_tokens || 0), ...fits.recommended.map((r) => r.context_tokens || 0)),
+      params: Math.max(0, ...fits.recommended.map((r) => r.params_b || 0)),
+    };
     const installedList = magBox.querySelector<HTMLUListElement>('.mag__installed')!;
     installedList.replaceChildren(
-      ...installed.map((model) => magInstalledRow(model, free)),
+      ...installed.map((model) => magInstalledRow(model, free, peaks)),
       ...(installed.length ? [] : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'No models installed yet.' : 'Start the engine to see its models.' })]),
     );
     const catalogList = magBox.querySelector<HTMLUListElement>('.mag__catalog')!;
     catalogList.replaceChildren(
-      ...fits.recommended.map((entry) => magCatalogRow(entry, free)),
+      ...fits.recommended.map((entry) => magCatalogRow(entry, free, peaks)),
       ...(fits.recommended.length
         ? []
         : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'The engine has not assessed the catalog for this PC yet.' : 'Start the engine to see what fits this PC.' })]),
@@ -402,6 +553,44 @@ async function loadMagnitude(): Promise<void> {
       : '';
   } catch (error) {
     magLine((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+  }
+}
+
+async function startMagnitude(): Promise<void> {
+  const button = magBox.querySelector<HTMLButtonElement>('[data-action="mag-start"]')!;
+  const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
+  if (button.disabled) return;
+  const label = button.textContent ?? 'Start engine';
+  button.disabled = true;
+  button.classList.add('btn--busy');
+  button.textContent = 'Starting…';
+  button.setAttribute('aria-busy', 'true');
+  statusLine.dataset.state = 'starting';
+  statusLine.textContent = 'starting…';
+  magLine('Starting the engine…');
+  say('Starting the JevDive Inference engine…');
+  try {
+    const result = (await api.request('magnitude.start')) as { ok?: boolean; error?: string };
+    statusLine.dataset.state = '';
+    if (!result?.ok) throw new Error(result?.error || 'the engine did not start');
+    await loadMagnitude();
+    const state = (await api.request('magnitude.status')) as MagnitudeStatus;
+    if (!state.running) throw new Error('the engine started but is not answering yet');
+    statusLine.dataset.state = 'active';
+    statusLine.textContent = `Active · engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}`;
+    await loadMagnitude(); // recommendations for this PC, filled as soon as the engine answers
+    magLine(state.active_model ? 'Active. Models recommended for this PC are below.' : 'Active. Pick a model below to load.', 'ok');
+    say(`JevDive Inference is Active${state.vram_gb ? ` - ${state.vram_gb.toFixed(0)} GB VRAM` : ''}. Recommended models are below.`, 'ok');
+  } catch (error) {
+    statusLine.dataset.state = '';
+    statusLine.textContent = 'not running';
+    magLine((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+    say((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+  } finally {
+    button.disabled = false;
+    button.classList.remove('btn--busy');
+    button.removeAttribute('aria-busy');
+    button.textContent = label;
   }
 }
 
@@ -492,16 +681,19 @@ function onSetupEvent(event: EngineEvent): void {
   if (state === 'downloading') {
     const total = Number(event.total) || 0;
     const done = Number(event.done) || 0;
+    const share = total ? Math.floor((done * 100) / total) : 0;
     row.dataset.state = 'busy';
-    badge.textContent = total ? `${Math.floor((done * 100) / total)}%` : 'Downloading';
+    badge.textContent = total ? `${share}%` : 'Downloading';
     bar.hidden = false;
-    bar.value = total ? (done * 100) / total : 0;
-    detail.textContent = total ? `${bytes(done)} of ${bytes(total)}` : '';
+    bar.value = share;
+    detail.textContent = total ? `${share}% — ${bytes(done)} of ${bytes(total)}` : bytes(done);
+    say(`${id}: ${total ? `${share}% — ${bytes(done)} of ${bytes(total)}` : bytes(done)}`);
   } else if (state === 'verifying' || state === 'extracting' || state === 'installing' || state === 'starting') {
     row.dataset.state = 'busy';
     badge.textContent = state[0].toUpperCase() + state.slice(1);
     bar.hidden = true;
     detail.textContent = String(event.text ?? '');
+    say(`${id}: ${state}…`);
   } else if (state === 'done' || state === 'installed') {
     row.dataset.state = 'installed';
     badge.className = 'badge';
@@ -648,8 +840,8 @@ async function fetchModels(): Promise<void> {
       api_key: keyInput.value,
       base_url: baseInput.value,
     })) as string[];
-    const list = $<HTMLDataListElement>('#models');
-    list.replaceChildren(...models.map((id) => Object.assign(document.createElement('option'), { value: id })));
+    setModelOptions(models);
+    modelNote(models.length ? `${models.length} model${models.length === 1 ? '' : 's'} from this endpoint - pick one.` : 'The endpoint listed no models.');
     say(models.length ? `${models.length} models. Start typing to pick one.` : 'The provider listed no models.', models.length ? 'ok' : '');
   } catch (error) {
     say(`Could not list models: ${(error as Error).message}`, 'error');
@@ -678,6 +870,7 @@ async function load(): Promise<void> {
   $<HTMLInputElement>('#voice_allow_words').value = config.voice_allow_words ?? '';
   $<HTMLInputElement>('#voice_deny_words').value = config.voice_deny_words ?? '';
   $<HTMLInputElement>('#gate_threshold').value = String(config.gate_threshold ?? 0.6);
+  $<HTMLInputElement>('#llm_vision').checked = Boolean(config.llm_vision);
   await loadMicrophones(config.microphone ?? '');
   setHotkey(loaded.hotkey);
   setStopKey(config.stop_key);
@@ -708,6 +901,7 @@ async function save(): Promise<void> {
       grab_selection: $<HTMLInputElement>('#grab_selection').checked,
       wake_word: $<HTMLInputElement>('#wake_word').checked,
       speak_captions: $<HTMLInputElement>('#speak_captions').checked,
+      llm_vision: $<HTMLInputElement>('#llm_vision').checked,
       speaker_voice: document.querySelector<HTMLInputElement>('input[name="voice"]:checked')?.value ?? settings!.config.speaker_voice,
       instructions: $<HTMLTextAreaElement>('#instructions').value,
       microphone: microphone.value,
@@ -759,6 +953,15 @@ api.onEvent((event) => {
   }
   if (event.type === 'magnitude') {
     magLine(String(event.text ?? event.state ?? ''), event.state === 'error' ? 'error' : '');
+    if (event.state === 'downloading') {
+      const id = String(event.model ?? '');
+      const done = Number(event.done ?? 0);
+      const total = Number(event.total ?? 0);
+      showMagDownload(id, done, total);
+      const share = total ? ` ${Math.min(100, Math.round((done / total) * 100))}%` : '';
+      const leaf = id.split('/').pop() || id;
+      say(`Downloading ${leaf}${share}${total ? ` — ${bytes(done)} of ${bytes(total)}` : ''}`);
+    }
     if (event.state === 'done' || event.state === 'downloaded' || event.state === 'loaded' || event.state === 'stopped') void loadMagnitude();
     return;
   }
@@ -789,7 +992,15 @@ document.addEventListener('click', (event) => {
     // The button is at the top: bring the rows and their progress into view.
     setupList.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
-  if (action === 'mag-start') void api.request('magnitude.start').then(() => loadMagnitude());
+  if (action === 'mag-start') void startMagnitude();
+  if (action === 'llm-add-current') {
+    const model = modelInput.value.trim();
+    if (!model) {
+      say('Pick a model first: choose one in the Model field (or press Fetch models), then Add to chain.', 'error');
+      return;
+    }
+    void addChainEntry(selected.id, model);
+  }
   if (action === 'mag-stop') void api.request('magnitude.stop').then(() => loadMagnitude());
   if (action === 'mag-refresh') void loadMagnitude();
   if (action === 'mag-pull') {
@@ -801,6 +1012,11 @@ document.addEventListener('click', (event) => {
     void api.request('magnitude.load', { model_id: id }).then(() => magLine(`Loading ${id}…`));
   }
   if (action === 'setup-install') installComponent((event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? 'all');
+});
+
+baseInput.addEventListener('input', () => {
+  if (selected?.id !== 'magnitude') return;
+  if (!isCustomEndpoint(selected)) void loadDownloadedModels(selected);
 });
 
 speed.addEventListener('input', () => ($('#speed_out').textContent = speedLabel(Number(speed.value))));

@@ -994,3 +994,102 @@ summary {
 .voices__count:empty {
   display: none;
 }
+
+/* A button that is doing something (starting the engine): a small spinner beside its label. */
+.btn--busy {
+  position: relative;
+  padding-left: 28px;
+}
+
+.btn--busy::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.75;
+  animation: btn-spin 0.7s linear infinite;
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Model cards: one dot point per stat, each with a bar scaled to the best model on the page. */
+.stats {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stat {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.stat__label {
+  color: var(--ink-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stat__label::before {
+  content: '•';
+  margin-right: 5px;
+  color: var(--accent);
+}
+
+.stat__track {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--rule);
+  overflow: hidden;
+}
+
+.stat__fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.stat--plain .stat__label::before {
+  color: var(--muted);
+}
+
+.stat__value {
+  color: var(--ink-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.setup__bar.speech__bar {
+  margin-top: 2px;
+}
+
+.model-row .btn--small {
+  white-space: nowrap;
+}
+
+.stat--plain {
+  grid-template-columns: 86px minmax(0, 1fr);
+}
+
+.stat--plain .stat__value {
+  text-align: left;
+}

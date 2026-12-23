@@ -1,5 +1,6 @@
 // The LLM tab's text chain: the active provider writes the text first, then these in order.
-// Reordering changes only who composes text; the LLM never clicks or dispatches anything.
+// Each step is a provider plus the model its Model field held when "Add to chain" was pressed
+// on that provider's page. Reordering changes only who composes text; the LLM never clicks.
 
 import type { EngineEvent, JevDiveApi } from '../shared/ipc';
 
@@ -10,8 +11,14 @@ interface LlmVision {
   reason: string;
 }
 
+interface LlmEntry {
+  provider: string;
+  model: string;
+}
+
 interface LlmChainStatus {
   chain: string[];
+  entries?: LlmEntry[];
   choices: string[];
   active: string;
   vision?: LlmVision;
@@ -19,7 +26,7 @@ interface LlmChainStatus {
 
 const api = window.jevdive as JevDiveApi;
 let say: (text: string, tone?: 'ok' | 'error' | '') => void = () => undefined;
-let chain: string[] = [];
+let entries: LlmEntry[] = [];
 let choices: string[] = [];
 let active = '';
 let vision: LlmVision | undefined;
@@ -55,6 +62,17 @@ function name(id: string): string {
   return LABEL[id] ?? id.replace(/(^|[-_])([a-z])/g, (_, __, letter: string) => ` ${letter.toUpperCase()}`).trim();
 }
 
+function shortModel(model: string): string {
+  if (!model) return '';
+  const leaf = model.split(/[/\\]/).pop() ?? model;
+  return leaf.length > 34 ? `${leaf.slice(0, 31)}…` : leaf;
+}
+
+/** "provider" or "provider=model": the same spelling composer.set_chain reads. */
+function wire(list: LlmEntry[]): string {
+  return list.map((entry) => (entry.model ? `${entry.provider}=${entry.model}` : entry.provider)).join(',');
+}
+
 /** The vision verdict line, made in JS so the HTML template keeps its shape. */
 function renderVision(): void {
   const block = $<HTMLElement>('.llm-chain');
@@ -78,11 +96,16 @@ function renderVision(): void {
 function render(): void {
   const list = $<HTMLOListElement>('.llm-chain__list');
   list.replaceChildren(
-    ...chain.map((id, index) => {
+    ...entries.map((entry, index) => {
+      const id = entry.provider;
       const row = el('li', 'dp__link');
       row.dataset.id = id;
       const position = el('span', 'dp__pos', String(index + 1));
-      const label = el('span', 'dp__name', index === 0 && id === active ? `${name(id)} (active)` : name(id));
+      const parts = [name(id)];
+      if (entry.model) parts.push(shortModel(entry.model));
+      if (index === 0 && id === active) parts.push('(active)');
+      const label = el('span', 'dp__name', parts.join(' · '));
+      if (entry.model) label.title = `${name(id)} writes with ${entry.model}`;
       row.append(position, label);
       if (index > 0) {
         const actions = el('span', 'dp__actions');
@@ -96,7 +119,7 @@ function render(): void {
         down.type = 'button';
         down.dataset.action = 'llm-down';
         down.dataset.id = id;
-        down.disabled = index === chain.length - 1;
+        down.disabled = index === entries.length - 1;
         down.setAttribute('aria-label', `Write with ${name(id)} later`);
         const remove = el('button', 'btn btn--small', 'Remove');
         remove.type = 'button';
@@ -109,42 +132,67 @@ function render(): void {
       return row;
     }),
   );
-
-  const pick = $<HTMLSelectElement>('.llm-chain__pick');
-  const rest = choices.filter((id) => !chain.includes(id));
-  pick.replaceChildren(
-    ...(rest.length ? rest.map((id) => el('option', undefined, name(id))) : [el('option', undefined, 'Every provider is in the chain')]),
-  );
-  rest.forEach((id, index) => {
-    pick.options[index].value = id;
-  });
-  pick.disabled = rest.length === 0;
-  const add = $<HTMLButtonElement>('[data-action="llm-add"]');
-  add.disabled = rest.length === 0;
   renderVision();
+  syncAddButton();
 }
 
-async function setChain(next: string[]): Promise<void> {
+/** The "Add to chain" button beside Fetch models: off when this provider is already a step. */
+function syncAddButton(): void {
+  const add = document.querySelector<HTMLButtonElement>('[data-action="llm-add-current"]');
+  if (!add) return;
+  const current = String(add.dataset.provider ?? '');
+  add.hidden = false;
+  add.disabled = Boolean(current) && entries.some((entry) => entry.provider === current);
+  add.title = add.disabled ? `${name(current)} is already in the text chain` : 'Add the model in the Model field to the text chain';
+}
+
+/** Settings tells this module which provider page is open so the Add to chain button knows. */
+export function setChainProvider(provider: string): void {
+  const add = document.querySelector<HTMLButtonElement>('[data-action="llm-add-current"]');
+  if (!add) return;
+  add.dataset.provider = provider;
+  syncAddButton();
+}
+
+/** "Add to chain" on a provider page: adds that provider with the model its Model field holds. */
+export async function addChainEntry(provider: string, model: string): Promise<void> {
+  if (!provider) return;
+  if (provider === active) {
+    say(`${name(provider)} is the active provider - it is always first in the chain.`, 'ok');
+    return;
+  }
+  if (entries.some((entry) => entry.provider === provider)) {
+    say(`${name(provider)} is already in the chain - remove it first to change its model.`, 'error');
+    return;
+  }
+  await setChain([...entries, { provider, model }]);
+}
+
+async function setChain(next: LlmEntry[]): Promise<void> {
   try {
-    const result = (await api.request('llm.chain.set', { providers: next.join(',') })) as LlmChainStatus;
-    chain = result.chain;
-    choices = result.choices;
-    active = result.active;
-    vision = result.vision ?? vision;
+    const result = (await api.request('llm.chain.set', { providers: wire(next) })) as LlmChainStatus;
+    apply(result);
     render();
-    say(`Text chain: ${chain.map(name).join(' → ')}`, 'ok');
+    say(
+      `Text chain: ${entries.map((entry) => (entry.model ? `${name(entry.provider)} (${shortModel(entry.model)})` : name(entry.provider))).join(' → ')}`,
+      'ok',
+    );
   } catch (error) {
     say((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
   }
 }
 
+function apply(result: LlmChainStatus): void {
+  choices = result.choices ?? choices;
+  active = result.active;
+  vision = result.vision ?? vision;
+  entries = result.entries ?? result.chain.map((provider) => ({ provider, model: '' }));
+}
+
 export async function loadLlmChain(): Promise<void> {
   try {
     const result = (await api.request('llm.status', {})) as LlmChainStatus;
-    chain = result.chain;
-    choices = result.choices;
-    active = result.active;
-    vision = result.vision ?? vision;
+    apply(result);
     render();
   } catch {
     // the tab still works without the chain block; nothing to say here
@@ -177,20 +225,15 @@ export function initLlmChain(notify: (text: string, tone?: 'ok' | 'error' | '') 
     if (!button) return;
     const action = button.dataset.action;
     const id = button.dataset.id ?? '';
-    if (action === 'llm-add') {
-      const pick = $<HTMLSelectElement>('.llm-chain__pick');
-      if (pick.value) void setChain([...chain, pick.value]);
-      return;
-    }
-    const index = chain.indexOf(id);
+    const index = entries.findIndex((entry) => entry.provider === id);
     if (index < 1) return;
     if (action === 'llm-remove') {
-      void setChain(chain.filter((name_) => name_ !== id));
+      void setChain(entries.filter((entry) => entry.provider !== id));
       return;
     }
     const swap = action === 'llm-up' ? index - 1 : action === 'llm-down' ? index + 1 : -1;
-    if (swap < 1 || swap >= chain.length) return;
-    const next = [...chain];
+    if (swap < 1 || swap >= entries.length) return;
+    const next = [...entries];
     [next[index], next[swap]] = [next[swap], next[index]];
     void setChain(next);
   });

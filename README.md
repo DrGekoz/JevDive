@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.1-12100e">
+  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.2-12100e">
 </p>
 
 ---
@@ -144,7 +144,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 | **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 | **v0.9.0** | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
-| **v0.9.1** (this release) | A real one-file installer: the 0.9.0 Setup.exe lost its payload because Squirrel embeds it with a 32-bit helper that fails silently over about a gigabyte; `packaging/make_setup.ps1` now wraps Update.exe, the nupkg and RELEASES in a 64-bit 1.4 GB Setup stub that installs offline exactly as Squirrel did |
+| **v0.9.2** (this release) | Speaking back works in an installed copy (`jevdive[typesafe,speak]` in the bundled venv), the LLM tab has the Vision tick the warning asked for, Start engine spins to "Active" and fills the recommended list, the Model list comes from models downloaded in JevDive Inference until a custom endpoint's Fetch replaces it, "Add to chain" sits beside Fetch models and adds the model shown on that provider's page, every download shows a card progress bar and percentage, and model cards show dot-point stats with bars scaled to the best model on the page |
+| **v0.9.1** | A real one-file installer: the 0.9.0 Setup.exe lost its payload because Squirrel embeds it with a 32-bit helper that fails silently over about a gigabyte; `packaging/make_setup.ps1` now wraps Update.exe, the nupkg and RELEASES in a 64-bit 1.4 GB Setup stub that installs offline exactly as Squirrel did |
 
 ## Future Updates
 

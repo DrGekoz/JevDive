@@ -352,11 +352,14 @@ function renderDownloads(): void {
       head.append(badge);
       row.append(head);
       if (item.state === 'downloading' || item.state === 'starting') {
+        const share = item.total ? Math.min(100, Math.round((item.done * 100) / item.total)) : 0;
         const bar = el('progress', 'dp__bar');
         bar.max = 100;
-        bar.value = item.total ? (item.done * 100) / item.total : 0;
+        bar.value = share;
         row.append(bar);
-        row.append(el('p', 'field__help', item.total ? `${bytes(item.done)} of ${bytes(item.total)}` : bytes(item.done)));
+        row.append(
+          el('p', 'field__help dp__pct', item.total ? `${share}% — ${bytes(item.done)} of ${bytes(item.total)}` : `${bytes(item.done)} downloaded`),
+        );
       } else if (item.state === 'error') {
         row.append(el('p', 'field__help', item.error || 'The download failed.'));
       }
@@ -397,7 +400,11 @@ export function onDecisionEvent(event: EngineEvent): boolean {
     const key = `${state.repo}/${state.filename}`;
     downloads = [...downloads.filter((d) => `${d.repo}/${d.filename}` !== key), state];
     renderDownloads();
-    if (state.state === 'done') {
+    const leafName = state.filename.split('/').pop() ?? state.filename;
+    if (state.state === 'downloading' || state.state === 'starting') {
+      const share = state.total ? ` ${Math.min(100, Math.round((state.done * 100) / state.total))}%` : '';
+      say(`Downloading ${leafName}${share}${state.total ? ` — ${bytes(state.done)} of ${bytes(state.total)}` : ''}`);
+    } else if (state.state === 'done') {
       say(`${state.filename.split('/').pop()} is ready.`, 'ok');
       void refresh();
     } else if (state.state === 'error') {

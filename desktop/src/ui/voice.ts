@@ -51,7 +51,11 @@ function installedIds(): Set<string> {
 }
 
 function renderStatus(): void {
-  const badge = $<HTMLElement>('.stt__badge');
+  const badge = document.querySelector<HTMLElement>('.stt__badge');
+  if (!badge) {
+    console.error('voice tab: .stt__badge is missing from the Voice & STT panel');
+    return;
+  }
   const running = Boolean(status?.running);
   badge.textContent = running ? 'Listening' : status?.installed === false ? 'Sidecar not installed' : 'Stopped';
   badge.className = running ? 'badge' : 'badge badge--off';
@@ -67,9 +71,47 @@ function renderStatus(): void {
   else note.textContent = running ? 'Partials stream while you speak; a final lands at the pause.' : 'Start the sidecar to hear your voice.';
 }
 
-function modelRow(model: SttModel): HTMLLIElement {
+/** Rough size order of a quant so the bars compare like with like: Q8_0 -> 8, F16 -> 16. */
+function quantRank(quant: string | undefined): number {
+  const q = String(quant ?? '').toUpperCase();
+  if (!q) return 0;
+  const match = /(?:Q|IQ)(\d+)/.exec(q);
+  if (match) return Number(match[1]);
+  if (/F16|BF16/.test(q)) return 16;
+  if (/F32/.test(q)) return 32;
+  return 0;
+}
+
+interface StatPeaks {
+  size: number;
+  speed: number;
+  languages: number;
+  quant: number;
+}
+
+/** One dot-point stat: a label, a bar at value/peak of the page's best, and the value. */
+function statRow(label: string, value: string, share: number | null): HTMLLIElement {
+  const item = el('li', share === null ? 'stat stat--plain' : 'stat');
+  item.append(el('span', 'stat__label', label));
+  if (share !== null) {
+    const track = el('span', 'stat__track');
+    const fill = el('span', 'stat__fill');
+    fill.style.width = `${Math.max(4, Math.min(100, Math.round(share * 100)))}%`;
+    track.append(fill);
+    item.append(track);
+  }
+  item.append(el('span', 'stat__value', value));
+  return item;
+}
+
+function shareOf(value: number, peak: number): number | null {
+  return peak > 0 && value > 0 ? value / peak : null;
+}
+
+function modelRow(model: SttModel, peaks: StatPeaks): HTMLLIElement {
   const row = el('li', 'dp__row');
   row.dataset.id = model.id;
+  if (model.file?.filename) row.dataset.file = model.file.filename;
   const head = el('div', 'dp__head');
   head.append(el('span', 'dp__name', model.name));
   if (model.parameters) head.append(el('span', 'dp__model', model.parameters));
@@ -79,18 +121,20 @@ function modelRow(model: SttModel): HTMLLIElement {
   if (status?.running && status.model === model.id) head.append(el('span', 'badge', 'Running'));
   row.append(head);
 
-  const meta = el('p', 'field__help');
-  const speed = model.speed?.accelerated || model.speed?.cpu;
-  const parts = [
-    model.file ? bytes(model.file.size) : '',
-    model.quant ? model.quant : '',
-    speed ? `${speed.toFixed(1)}× realtime` : '',
-    model.languages.length ? `${model.languages.length} language${model.languages.length === 1 ? '' : 's'}` : '',
-    model.license || '',
-  ].filter(Boolean);
-  meta.textContent = parts.join(' · ');
-  if (model.description) meta.textContent = `${model.description} — ${meta.textContent}`;
-  row.append(meta);
+  if (model.description) row.append(el('p', 'field__help', model.description));
+  const stats = el('ul', 'stats');
+  const languages = model.languages ?? [];
+  const speed = model.speed?.accelerated || model.speed?.cpu || 0;
+  if (model.file) stats.append(statRow('Size', bytes(model.file.size), shareOf(model.file.size, peaks.size)));
+  if (model.quant) stats.append(statRow('Quant', model.quant, shareOf(quantRank(model.quant), peaks.quant)));
+  if (speed) stats.append(statRow('Speed', `${speed.toFixed(1)}× realtime`, shareOf(speed, peaks.speed)));
+  if (languages.length) {
+    stats.append(
+      statRow(`Language${languages.length === 1 ? '' : 's'}`, `${languages.length}`, shareOf(languages.length, peaks.languages)),
+    );
+  }
+  if (model.license) stats.append(statRow('License', model.license, null));
+  if (stats.children.length) row.append(stats);
 
   const actions = el('span', 'dp__actions');
   if (installedIds().has(model.id)) {
@@ -114,6 +158,7 @@ function modelRow(model: SttModel): HTMLLIElement {
 
 function hfFileRow(repo: string, file: SttHfFile): HTMLLIElement {
   const item = el('li', 'dp__file');
+  item.dataset.file = file.path;
   item.append(el('span', 'dp__file-name', file.path.split('/').pop() ?? file.path));
   if (file.quant) item.append(el('span', 'dp__tag', file.quant));
   item.append(el('span', 'dp__file-size', bytes(file.size_bytes)));
@@ -163,8 +208,18 @@ function hfRow(repo: SttHfRepo): HTMLLIElement {
 
 /** The one list: Handy's catalog first (its picks at the top), then anything Hugging Face matched. */
 function renderModels(): void {
-  const list = $<HTMLUListElement>('.stt__models');
-  const rows: HTMLLIElement[] = models.map(modelRow);
+  const list = document.querySelector<HTMLUListElement>('.stt__models');
+  if (!list) {
+    console.error('voice tab: .stt__models is missing from the Voice & STT panel');
+    return;
+  }
+  const peaks: StatPeaks = {
+    size: Math.max(0, ...models.map((m) => m.file?.size ?? 0)),
+    speed: Math.max(0, ...models.map((m) => m.speed?.accelerated || m.speed?.cpu || 0)),
+    languages: Math.max(0, ...models.map((m) => m.languages?.length ?? 0)),
+    quant: Math.max(0, ...models.map((m) => quantRank(m.quant))),
+  };
+  const rows: HTMLLIElement[] = models.map((model) => modelRow(model, peaks));
   if (hfRows.length) {
     const heading = el('li', 'dp__group', query ? `Hugging Face — “${query}”` : 'Hugging Face');
     rows.push(heading, ...hfRows.map(hfRow));
@@ -238,6 +293,8 @@ function renderSpeech(): void {
   install.hidden = Boolean(speech?.ready);
   install.disabled = Boolean(speech?.ready);
   install.textContent = 'Install';
+  const bar = document.querySelector<HTMLProgressElement>('.speech__bar');
+  if (bar && speech?.ready) bar.hidden = true;
   const caption = $<HTMLInputElement>('#speak_captions');
   caption.disabled = !speech?.ready;
   $<HTMLElement>('#speak_missing').hidden = Boolean(speech?.ready);
@@ -313,6 +370,7 @@ async function useVoice(voice: string): Promise<void> {
 
 function renderInstallProgress(event: EngineEvent): void {
   const progress = $<HTMLElement>('.speech__progress');
+  const bar = document.querySelector<HTMLProgressElement>('.speech__bar');
   const state = String(event.state ?? '');
   const file = String(event.file ?? '');
   const done = Number(event.done ?? 0);
@@ -320,14 +378,23 @@ function renderInstallProgress(event: EngineEvent): void {
   if (state === 'downloading') {
     const share = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
     progress.textContent = file ? `${file} — ${share}% (${bytes(done)} of ${bytes(total)})` : `Starting the download — ${bytes(total)} to go`;
+    if (bar) {
+      bar.hidden = false;
+      bar.value = share;
+    }
+    say(`Downloading Kokoro: ${share}% — ${bytes(done)} of ${bytes(total)}`);
   } else if (state === 'installing') {
     progress.textContent = 'Downloaded. Loading the voice…';
+    if (bar) bar.hidden = true;
+    say('Kokoro downloaded. Loading the voice…');
   } else if (state === 'done') {
     progress.textContent = 'Installed. Speaking back is live.';
+    if (bar) bar.hidden = true;
     say('The voice is ready: captions can be spoken now.', 'ok');
     void loadSpeech();
   } else if (state === 'error') {
     progress.textContent = '';
+    if (bar) bar.hidden = true;
     const install = $<HTMLButtonElement>('[data-action="speech-install"]');
     install.disabled = false;
     install.textContent = 'Install';
@@ -343,10 +410,37 @@ export async function loadVoice(): Promise<void> {
     renderStatus();
     models = (await api.request('stt.catalog', { query, limit: query ? 14 : 8 })) as SttModel[];
     renderModels();
-    await loadSpeech();
   } catch (error) {
+    console.error('voice tab: the listening panel could not load', error);
     say(`The voice tab could not load: ${clean(error)}`, 'error');
   }
+  await loadSpeech();
+}
+
+/** The card for a file being downloaded: its own progress bar and percentage text. */
+function showDownload(filename: string, state: string, done: number, total: number): string {
+  const leaf = filename.split(/[/\\]/).pop() ?? filename;
+  const share = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const percent = total ? `${share}% — ${bytes(done)} of ${bytes(total)}` : bytes(done);
+  const rows = [...document.querySelectorAll<HTMLElement>('.stt__models li[data-file]')];
+  const row = rows.find((item) => item.dataset.file === filename || (item.dataset.file ?? '').endsWith('/' + filename));
+  if (row) {
+    let bar = row.querySelector<HTMLProgressElement>('.stt__bar');
+    let text = row.querySelector<HTMLElement>('.stt__progress');
+    if (!bar) {
+      bar = document.createElement('progress');
+      bar.className = 'dp__bar stt__bar';
+      bar.max = 100;
+      row.append(bar);
+      text = document.createElement('p');
+      text.className = 'field__help stt__progress';
+      row.append(text);
+    }
+    bar.hidden = state === 'done' || state === 'error' || state === 'cancelled';
+    bar.value = share;
+    if (text) text.textContent = state === 'error' ? `Failed: ${percent}` : percent;
+  }
+  return leaf;
 }
 
 export function onVoiceEvent(event: EngineEvent): boolean {
@@ -360,14 +454,18 @@ export function onVoiceEvent(event: EngineEvent): boolean {
   }
   if (event.type === 'stt_download') {
     const state = String(event.state ?? '');
-    const name = String(event.filename ?? '');
+    const filename = String(event.filename ?? '');
+    const done = Number(event.done ?? 0);
+    const total = Number(event.total ?? 0);
+    const leaf = showDownload(filename, state, done, total);
     if (state === 'done') {
-      say(`${name} is ready.`, 'ok');
+      say(`${leaf} is ready.`, 'ok');
       void loadVoice();
     } else if (state === 'error') {
       say(`Download failed: ${String(event.error ?? '')}`, 'error');
-    } else if (state === 'downloading') {
-      say(`Downloading ${name}…`);
+    } else if (state === 'downloading' || state === 'starting') {
+      const share = total ? ` ${Math.min(100, Math.round((done / total) * 100))}%` : '';
+      say(`Downloading ${leaf}${share}${total ? ` — ${bytes(done)} of ${bytes(total)}` : ''}`);
     }
     return true;
   }

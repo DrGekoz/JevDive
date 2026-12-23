@@ -1002,3 +1002,14 @@ def test_a_killed_local_server_is_restarted_once_then_reported_unhealthy(monkeyp
     popped[-1].returncode = 3
     dead = sup.check()
     assert dead["state"] == "unhealthy" and "again" in dead["error"] and len(popped) == 2
+
+def test_llm_vision_is_a_setting_the_user_can_tick(tmp_path):
+    shell = Shell(cfg=Config(provider="magnitude", model="hf:qvac", base_url="http://127.0.0.1:10100/inference/v1"))
+    from jevdive.llm import vision_state
+
+    capable, reason = vision_state(shell.engine.cfg, provider="magnitude")
+    assert not capable and "tick Vision" in reason
+    shell.send(type="settings.save", id=1, provider="magnitude", llm_vision=True)
+    assert shell.engine.cfg.llm_vision is True
+    assert vision_state(shell.engine.cfg, provider="magnitude") == (True, "")
+    assert shell.engine.llm_status({})["vision"]["capable"] is True

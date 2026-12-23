@@ -82,6 +82,17 @@ def test_the_chain_puts_the_active_provider_first_then_llm_chain_in_order():
     assert provider_names(cfg) == ["openai", "anthropic", "magnitude"]
 
 
+def test_a_chain_entry_remembers_the_model_added_from_its_provider_page():
+    from jevdive.composer import chain_entries
+
+    cfg = Config(provider="magnitude", model="hf:qvac", llm_chain="openai=gpt-5,anthropic")
+    entries = chain_entries(cfg)
+    assert [(e.provider, e.model) for e in entries] == [("magnitude", "hf:qvac"), ("openai", "gpt-5"), ("anthropic", "")]
+    assert set_chain(cfg, ["openai=gpt-5", "anthropic"]) == ["magnitude", "openai", "anthropic"]
+    assert cfg.llm_chain == "openai=gpt-5,anthropic"
+    assert provider_names(cfg) == ["magnitude", "openai", "anthropic"]  # names unchanged for every other caller
+
+
 def test_set_chain_keeps_the_active_provider_first_and_refuses_unknown_names():
     cfg = Config(provider="openai", model="m")
     assert set_chain(cfg, ["anthropic", "openai", "gemini", "anthropic"]) == ["openai", "anthropic", "gemini"]
@@ -122,7 +133,7 @@ def test_the_llm_chain_command_saves_the_order_and_status_reads_it_back():
 def test_compose_asks_the_active_provider_for_text_only_and_cleans_a_fence(monkeypatch):
     seen: list[str] = []
     fake = FakeLLM("```\nPolite subject line\n```", model="gpt-4.1-2025")
-    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: (seen.append(provider), (fake, "gpt-4.1"))[1])
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider, *_: (seen.append(provider), (fake, "gpt-4.1"))[1])
 
     cfg = Config(provider="openai", model="gpt-4.1")
     result = compose(cfg, "write a short polite email subject", context="type-text: failed")
@@ -138,11 +149,11 @@ def test_compose_asks_the_active_provider_for_text_only_and_cleans_a_fence(monke
 
 def test_the_magnitude_provider_composes_with_reasoning_turned_off(monkeypatch):
     fake = FakeLLM("Delayed Invoice Update")
-    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: (fake, "hf:org/qwen.gguf"))
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider, *_: (fake, "hf:org/qwen.gguf"))
     compose(Config(provider="magnitude", model="hf:org/qwen.gguf"), "write a subject")
     assert fake.calls[0]["extra_body"] == {"reasoning": {"enabled": False}}
     other = FakeLLM("Subject")
-    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: (other, "gpt-4.1"))
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider, *_: (other, "gpt-4.1"))
     compose(Config(provider="openai", model="gpt-4.1"), "write a subject")
     assert "extra_body" not in other.calls[0]  # a cloud provider's own defaults are left alone
 
@@ -169,7 +180,7 @@ def test_a_provider_failure_moves_to_the_next_llm_in_the_chain(monkeypatch):
         failing = FakeLLM(error=sdk_error(kind))
         working = FakeLLM("Polite subject line")
         clients = {"openai": (failing, "gpt-4.1"), "anthropic": (working, "claude-sonnet-5-5")}
-        monkeypatch.setattr(composer, "make_client", lambda cfg, provider, _c=clients: _c[provider])
+        monkeypatch.setattr(composer, "make_client", lambda cfg, provider, model="", _c=clients: _c[provider])
 
         cfg = Config(provider="openai", model="gpt-4.1", llm_chain="anthropic")
         switches = []
@@ -185,7 +196,7 @@ def test_every_llm_failing_raises_the_last_providers_error(monkeypatch):
         "openai": (FakeLLM(error=sdk_error("rate_limit")), "gpt-4.1"),
         "anthropic": (FakeLLM(error=ConnectionError("anthropic is down")), "claude-sonnet-5-5"),
     }
-    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: clients[provider])
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider, *_: clients[provider])
     cfg = Config(provider="openai", model="gpt-4.1", llm_chain="anthropic")
     with pytest.raises(ConnectionError, match="anthropic is down"):
         compose(cfg, "write a polite subject")
@@ -196,7 +207,7 @@ def test_an_empty_answer_is_a_failure_not_a_blank_typing():
     import jevdive.composer as module
 
     original = module.make_client
-    module.make_client = lambda cfg, provider: (fake, "gpt-4.1")
+    module.make_client = lambda cfg, provider, *_: (fake, "gpt-4.1")
     try:
         with pytest.raises(ValueError, match="returned no text"):
             compose(Config(provider="openai", model="gpt-4.1"), "write a polite subject")
@@ -229,7 +240,7 @@ def test_the_composer_never_reaches_the_driver():
 
 
 def test_compose_returns_text_and_nothing_the_driver_could_use(monkeypatch):
-    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: (FakeLLM("Hello"), "m"))
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider, *_: (FakeLLM("Hello"), "m"))
     result = compose(Config(provider="openai", model="m"), "say hello")
     assert set(result) == {"text", "provider", "model", "ms", "switches"}
 
@@ -337,7 +348,7 @@ def test_engine_compose_text_reports_an_llm_switch(monkeypatch):
         "openai": (FakeLLM(error=sdk_error("rate_limit")), "gpt-4.1"),
         "anthropic": (FakeLLM("Polite subject line"), "claude-sonnet-5-5"),
     }
-    monkeypatch.setattr(composer, "make_client", lambda cfg, provider: clients[provider])
+    monkeypatch.setattr(composer, "make_client", lambda cfg, provider, *_: clients[provider])
     events: queue.Queue = queue.Queue()
     assert engine(events).compose_text("write a polite subject", []) == "Polite subject line"
     switched = None

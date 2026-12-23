@@ -152,7 +152,7 @@ def _instructions(value) -> str:
 
 SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
             "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme",
-            "voice_allow_words", "voice_deny_words", "gate_threshold")
+            "voice_allow_words", "voice_deny_words", "gate_threshold", "llm_vision")
 
 # The Voice Allow gate: what a spoken answer may be to approve or refuse a pending prompt.
 ALLOW_WORDS = ("allow", "granted", "continue", "go ahead", "yes", "do it", "confirm", "ok", "okay", "yeah", "yep", "sure")
@@ -362,6 +362,7 @@ class Engine:
             "voice_allow_words": _gate_words(msg.get("voice_allow_words", cfg.voice_allow_words)),
             "voice_deny_words": _gate_words(msg.get("voice_deny_words", cfg.voice_deny_words)),
             "gate_threshold": _gate_threshold(msg.get("gate_threshold", cfg.gate_threshold)),
+            "llm_vision": bool(msg.get("llm_vision", cfg.llm_vision)),  # the user says this provider reads images
         }
         key = (msg.get("api_key") or "").strip()
         if key and provider not in BACKENDS and not secrets.set_key(provider, key):
@@ -1178,15 +1179,17 @@ class Engine:
             raise ValueError("model_id is required")
         drafter = str(msg.get("drafter") or "auto")
 
+        def progress(item: dict) -> None:
+            state = item.get("state") or {}
+            self.emit({
+                "type": "magnitude", "state": "downloading", "model": model_id,
+                "text": magnitude.download_summary(item),
+                "done": int(state.get("completedBytes") or 0), "total": int(state.get("totalBytes") or 0),
+            })
+
         def work() -> None:
             try:
-                magnitude.pull(
-                    model_id,
-                    drafter=drafter,
-                    progress=lambda item: self.emit(
-                        {"type": "magnitude", "state": "downloading", "model": model_id, "text": magnitude.download_summary(item)}
-                    ),
-                )
+                magnitude.pull(model_id, drafter=drafter, progress=progress)
                 self.emit({"type": "magnitude", "state": "downloaded", "model": model_id, "text": f"{model_id} is downloaded; loading it"})
             except Exception as error:
                 self.emit({"type": "magnitude", "state": "error", "model": model_id, "text": str(error)[:300]})
@@ -1336,10 +1339,16 @@ class Engine:
 
         return {
             "chain": composer.provider_names(self.cfg),
+            "entries": self._llm_entries(),
             "choices": self._vision_choices(),
             "active": (self.cfg.provider or "").strip().lower(),
             "vision": self._llm_vision_state(),
         }
+
+    def _llm_entries(self) -> list[dict]:
+        from jevdive import composer
+
+        return [{"provider": step.provider, "model": step.model} for step in composer.chain_entries(self.cfg)]
 
     def llm_chain_set(self, msg: dict) -> dict:
         from jevdive import composer
@@ -1352,6 +1361,7 @@ class Engine:
         self.emit({"type": "llm", "phase": "chain", "chain": chain})
         return {
             "chain": chain,
+            "entries": self._llm_entries(),
             "choices": self._vision_choices(),
             "active": (self.cfg.provider or "").strip().lower(),
             "vision": self._llm_vision_state(),

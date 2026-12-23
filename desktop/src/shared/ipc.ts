@@ -122,6 +122,7 @@ export interface Settings {
     voice_allow_words: string;
     voice_deny_words: string;
     gate_threshold: number;
+    llm_vision: boolean;
   };
   hotkey: string;
   can_speak: boolean;

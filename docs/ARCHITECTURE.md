@@ -663,3 +663,13 @@ Tests sit at the public edges:
 - `safety.needs_review`, `Screenshot` mapping, `Config` load/save/resolve
 
 Nothing in the test suite needs a display, a network or an API key.
+
+### 0.9.2 notes
+
+- `Config.llm_vision` is settable (`SETTABLE`, `settings.save`) and is the checkbox under the
+  LLM Model field; `llm.vision_state` reads it for custom / hub providers.
+- `cfg.llm_chain` holds `provider` or `provider=model` entries; `composer.chain_entries()` is the
+  ordered (active first) list, `llm.status` / `llm.chain.set` return `entries` for the UI, and
+  `resolve_named(cfg, provider, model)` / `make_client` honour an entry's model.
+- `bundle.py` builds the wheelhouse for `jevdive[typesafe,speak]` and `Setup._engine_target`
+  installs that extra pair, so Kokoro works in an installed copy.

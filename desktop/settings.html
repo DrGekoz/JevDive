@@ -171,9 +171,17 @@
             <div class="model-row">
               <input id="model" list="models" autocomplete="off" spellcheck="false" />
               <button type="button" class="btn btn--small no-plan" data-action="fetch">Fetch models</button>
+              <button type="button" class="btn btn--small" data-action="llm-add-current">Add to chain</button>
             </div>
             <datalist id="models"></datalist>
+            <span class="field__help" id="model_note" hidden></span>
           </label>
+
+          <label class="check no-plan">
+            <input id="llm_vision" type="checkbox" />
+            Vision: this model reads images
+          </label>
+          <p class="field__help no-plan">For a self-hosted or custom endpoint whose model reads images. JevDive Inference's own list is vision-only; a custom model is only trusted to see when this is ticked.</p>
 
           <details class="no-plan">
             <summary>Custom endpoint</summary>
@@ -188,10 +196,6 @@
         <section class="llm-chain" aria-label="Text composer chain">
           <div class="llm-chain__head">
             <h3 class="behaviour">Text chain <span class="field__note">the first provider that answers writes the text</span></h3>
-            <div class="llm-chain__add">
-              <select class="llm-chain__pick" aria-label="Provider to add"></select>
-              <button type="button" class="btn btn--small" data-action="llm-add">Add to chain</button>
-            </div>
           </div>
           <ol class="dp__chain llm-chain__list" aria-label="Text composer chain"></ol>
           <p class="field__help">A rate limit, an empty balance, a timeout or a missing key moves to the next provider. The LLM only writes the text; the decision loop types it after Allow.</p>
@@ -267,6 +271,7 @@
             <div class="dp__actions">
               <button type="button" class="btn btn--small btn--primary" data-action="speech-install">Install</button>
             </div>
+            <progress class="setup__bar speech__bar" max="100" value="0" hidden></progress>
             <p class="field__help speech__progress" role="status" aria-live="polite"></p>
           </div>
 

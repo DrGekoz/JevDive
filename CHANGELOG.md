@@ -3,6 +3,40 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.2 - 2026-12-23
+
+### Added
+
+* Vision tick in the LLM tab (`llm_vision`): the red "not marked vision-capable: tick Vision for
+  it in the LLM tab" line asked for a control that did not exist. The tick is now a checkbox
+  under the Model field (hidden for plan providers), saved through `settings.save`, and
+  `vision_state` honours it.
+* "Add to chain" now sits beside "Fetch models"; the provider dropdown beside the chain is
+  gone. The button adds the provider page you are on with the model its Model field shows.
+  Chain entries are stored as `provider=model` in `llm_chain` and `composer.resolve_named` /
+  `make_client` use that model; the chain rows show the model as well.
+* Start engine: the button shows a spinner and "starting…" status, then "Active · engine X ·
+  model", and the installed + recommended (vision-only) lists fill automatically.
+* The Model datalist fills itself from the models downloaded through JevDive Inference when no
+  custom endpoint is set; a Fetch models from a custom endpoint replaces it, and clearing the
+  Base URL box falls back to the downloaded list again. Refreshes after every download.
+* Progress bars and percentages: every download shows a bar and a "NN% — x of y" line on its
+  own card and in the bottom-centre status line - Setup components, speech-to-text model
+  downloads, Kokoro install, model downloads (Decision Model tab) and JevDive Inference pulls.
+* Model cards: voice models and LLM model cards now show dot-point stats with bars scaled to
+  the best model on the page (size, quant, speed, languages, license; params, size, speed,
+  context, quant, license), and a streaming model's VRAM / RAM / SSD placement is shown as
+  one bar per tier with its share of the model.
+
+### Fixed
+
+* "Say captions out loud" stayed disabled in an installed copy: Setup installed
+  `jevdive[typesafe]` into the app venv, so the `speak` extra (kokoro-onnx, onnxruntime) was
+  missing and the speaker never loaded. The bundled wheelhouse and the venv install now use
+  `jevdive[typesafe,speak]`.
+* Voice & STT tab: the listening half of the panel is loaded separately from Speaking back, and
+  a missing element is reported to the console instead of blanking the whole tab.
+
 ## 0.9.1 - 2026-12-23
 
 ### Fixed

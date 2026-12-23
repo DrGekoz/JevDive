@@ -324,10 +324,10 @@ def test_the_engine_install_asks_for_the_typesafe_extra(tmp_path):
 
     setup = Setup(tmp_path, ())
     target = setup._engine_target()
-    assert target[-1].endswith("[typesafe]")  # the SDK the default Jev decision provider needs
-    assert target[0] == "-e" or target[-1].startswith("jevdive[typesafe]==")
+    assert target[-1].endswith("[typesafe,speak]")  # the Jev SDK plus the voice that speaks captions
+    assert target[0] == "-e" or target[-1].startswith("jevdive[typesafe,speak]==")
     if target[0] != "-e":  # the published form must be a requirement uv can parse, extras before the pin
-        assert Requirement(target[-1]).extras == {"typesafe"}
+        assert Requirement(target[-1]).extras == {"typesafe", "speak"}
 
 
 def test_a_failing_install_command_is_reported_as_the_component_error(tmp_path, server):
@@ -538,7 +538,7 @@ def test_the_bundled_python_and_wheelhouse_make_the_venv_offline(tmp_path, monke
     assert engine[:4] == [create[0], "pip", "install", "--python"]
     assert "--offline" in engine and "--no-index" in engine
     assert engine[engine.index("--find-links") + 1] == str(wheels)
-    assert engine[-1] == f"jevdive[typesafe]=={__version__}"
+    assert engine[-1] == f"jevdive[typesafe,speak]=={__version__}"
 
 
 def test_an_explicit_bundle_is_an_installed_copy_not_a_checkout(tmp_path):
@@ -549,7 +549,7 @@ def test_an_explicit_bundle_is_an_installed_copy_not_a_checkout(tmp_path):
     (wheels / f"jevdive-{__version__}-py3-none-any.whl").write_bytes(b"w")
     target = Setup(tmp_path / "root", (), bundle=bundle)._engine_target()
     assert target[0] == "--offline"
-    assert target[-1] == f"jevdive[typesafe]=={__version__}"
+    assert target[-1] == f"jevdive[typesafe,speak]=={__version__}"
 
 
 def test_without_a_bundle_a_checkout_still_installs_itself_editable(tmp_path):
