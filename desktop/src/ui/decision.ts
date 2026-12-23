@@ -69,6 +69,53 @@ function count(value: number): string {
   return String(value);
 }
 
+interface DecPeaks {
+  context: number;
+  vram: number;
+}
+
+/** One dot-point stat: label, a bar at value/peak of the best row on the page, and the value. */
+function statRow(label: string, value: string, share: number | null): HTMLLIElement {
+  const item = document.createElement('li');
+  item.className = share === null ? 'stat stat--plain' : 'stat';
+  const name = document.createElement('span');
+  name.className = 'stat__label';
+  name.textContent = label;
+  item.append(name);
+  if (share !== null) {
+    const track = document.createElement('span');
+    track.className = 'stat__track';
+    const fill = document.createElement('span');
+    fill.className = 'stat__fill';
+    fill.style.width = `${Math.max(4, Math.min(100, Math.round(share * 100)))}%`;
+    track.append(fill);
+    item.append(track);
+  }
+  const worth = document.createElement('span');
+  worth.className = 'stat__value';
+  worth.textContent = value;
+  item.append(worth);
+  return item;
+}
+
+function shareOf(value: number | null | undefined, peak: number): number | null {
+  const amount = Number(value || 0);
+  return peak > 0 && amount > 0 ? amount / peak : null;
+}
+
+function statList(items: HTMLLIElement[]): HTMLUListElement | null {
+  if (!items.length) return null;
+  const list = document.createElement('ul');
+  list.className = 'stats';
+  list.append(...items);
+  return list;
+}
+
+function contextLabel(tokens: number | undefined): string {
+  if (!tokens) return '';
+  return tokens >= 1024 ? `${Math.round(tokens / 1024)}k ctx` : `${tokens} ctx`;
+}
+
 function statusBadge(state: string): HTMLSpanElement {
   const badge = el('span', 'badge', STATUS_LABEL[state] ?? state);
   if (STATUS_GOOD.has(state)) return badge;
@@ -86,6 +133,7 @@ function providerName(id: string): string {
 function renderProviders(): void {
   const list = $<HTMLUListElement>('.dp__list');
   if (!status) return;
+  const steps = status.chain.length;
   list.replaceChildren(
     ...status.providers.map((provider) => {
       const row = el('li', 'dp__row');
@@ -97,6 +145,18 @@ function renderProviders(): void {
       const model = el('span', 'dp__model', provider.model);
       head.append(name, model, statusBadge(provider.status));
       row.append(head);
+
+      const stats = statList([
+        statRow('Model', provider.model || 'default', null),
+        statRow(
+          'Chain',
+          provider.in_chain ? `step ${provider.position} of ${steps}` : 'not in chain',
+          provider.in_chain && steps ? provider.position / steps : null,
+        ),
+        statRow('Kind', KIND_LABEL[provider.kind] ?? provider.kind, null),
+        statRow('Key', provider.kind === 'api' ? (provider.has_key ? 'saved' : 'missing') : 'not needed', null),
+      ]);
+      if (stats) row.append(stats);
 
       const note = el('p', 'field__help');
       if (provider.status === 'missing_key') note.textContent = provider.kind === 'local' ? '' : 'Paste a key below. It is kept in your Windows credential store, never in config.json.';
@@ -208,19 +268,35 @@ function renderLocal(): void {
     list.replaceChildren(el('li', 'dp__empty', 'No local decision models are set up.'));
     return;
   }
+  const peaks: DecPeaks = {
+    context: Math.max(0, ...local.map((model) => model.context || 0)),
+    vram: Math.max(0, ...local.map((model) => model.min_vram_gb || 0)),
+  };
   list.replaceChildren(
     ...local.map((model) => {
       const row = el('li', 'dp__row');
       row.dataset.id = model.id;
 
       const head = el('div', 'dp__head');
-      head.append(el('span', 'dp__name', model.label), el('span', 'dp__model', `${model.kind} · port ${model.port} · ${model.context} ctx`));
+      head.append(el('span', 'dp__name', model.label));
       const fits = el('span', model.fits ? 'badge' : 'badge badge--off', model.fits ? 'Fits your GPU' : `Needs ${model.min_vram_gb} GB`);
       head.append(fits);
       if (model.running) head.append(el('span', 'badge', 'Running'));
       else if (model.state === 'starting' || model.state === 'restarting') head.append(el('span', 'badge badge--busy', 'Starting'));
       else if (model.state === 'unhealthy') head.append(el('span', 'badge badge--off', 'Unhealthy'));
       row.append(head);
+
+      const stats = statList([
+        statRow('Context', contextLabel(model.context) || 'default', shareOf(model.context, peaks.context)),
+        statRow(
+          'VRAM',
+          model.min_vram_gb ? `${model.min_vram_gb} GB` : 'no VRAM (CPU)',
+          shareOf(model.min_vram_gb, peaks.vram),
+        ),
+        statRow('Runtime', `${model.kind} · port ${model.port}`, null),
+        statRow('File', model.downloaded ? model.filename || 'built in' : `${model.filename || 'no file name'} · not downloaded`, null),
+      ]);
+      if (stats) row.append(stats);
 
       if (!model.downloaded) {
         const note = el('p', 'field__help', `Not downloaded yet: ${model.filename || 'no file name'}. Find it on Hugging Face below and download it into the Kev folder.`);

@@ -3,6 +3,22 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.3 - 2026-12-23
+
+### Added
+
+* Decision Model cards use the same dot-point stat layout: every provider (API key, on this PC,
+  built in) shows Model, Chain (bar at its step of the chain), Kind and Key; the local Kev cards
+  show Context and VRAM as bars scaled to the biggest local model, plus Runtime and File rows.
+  The provider page shows the same `settings-decision.png` and `settings-decision-models.png`
+  screenshots in the README.
+
+### Fixed
+
+* An uncaught error or rejected promise in the Electron main process popped Electron's "A
+  JavaScript error occurred in the main process" dialog and quit the app. The main process now
+  logs it to `%LOCALAPPDATA%\JevDiveData\main-error.log` (and stderr) and keeps running.
+
 ## 0.9.2 - 2026-12-23
 
 ### Added

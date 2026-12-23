@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { Engine, engineCommand } from './engine';
@@ -95,6 +96,23 @@ function create(options: Electron.BrowserWindowConstructorOptions, page: Page): 
 // -- start with Windows --------------------------------------------------------
 
 /** An installed JevDive starts through Squirrel's Update.exe, which runs the newest version. */
+// An uncaught error in the main process used to pop Electron's error dialog and quit the app.
+// Keep the app alive, say what happened, and leave the stack in %LOCALAPPDATA%\JevDiveData\main-error.log.
+function logMainError(kind: string, error: unknown): void {
+  const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  console.error(`[main] ${kind}:`, stack);
+  try {
+    const data = process.env.JEVDIVE_DATA || path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'JevDiveData');
+    fs.mkdirSync(data, { recursive: true });
+    fs.appendFileSync(path.join(data, 'main-error.log'), `${new Date().toISOString()} ${kind}: ${stack}\n`);
+  } catch {
+    // the log is a courtesy, never a reason to crash
+  }
+}
+
+process.on('uncaughtException', (error) => logMainError('uncaughtException', error));
+process.on('unhandledRejection', (reason) => logMainError('unhandledRejection', reason));
+
 const updateExe = path.resolve(path.dirname(process.execPath), '..', 'Update.exe');
 // Only an installed copy can start with Windows: a build run from its folder has no Update.exe to point at.
 const installed = app.isPackaged && fs.existsSync(updateExe);
