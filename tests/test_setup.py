@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import sys
+import tarfile
 import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +13,18 @@ import pytest
 
 from jevdive.config import Config
 from jevdive.engine import Engine
-from jevdive.setup import MANIFEST, Component, Setup, SetupError, data_dir, migrate_legacy
+from jevdive import __version__
+from jevdive import setup as setup_py
+from jevdive.setup import (
+    MANIFEST,
+    PYTHON_ARCHIVE,
+    WHEELHOUSE,
+    Component,
+    Setup,
+    SetupError,
+    data_dir,
+    migrate_legacy,
+)
 
 TOOL = b"MZ fake tool binary" * 50
 
@@ -415,3 +427,131 @@ def test_engine_exposes_setup_status_and_install(tmp_path, server):
             break
         deadline.wait(0.05)
     assert deadline.is_set()
+
+
+# -- the bundle a release carries beside the engine: Setup installs it all without the network ---------
+
+
+def make_tar(files):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
+        for name, content in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            bundle.addfile(info, io.BytesIO(content))
+    return buffer.getvalue()
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def bundled_component(bundle, payload, name="tool", version="1.0", archive_name=None, **extra):
+    archive = archive_name or f"{name}-{version}.zip"
+    (bundle / archive).write_bytes(payload)
+    return Component(
+        id=extra.pop("id", name),
+        label=extra.pop("label", name.title()),
+        version=version,
+        url="http://127.0.0.1:9/never-fetched.zip",  # nothing listens there: a download would fail
+        sha256=sha(payload),
+        size=len(payload),
+        binary=extra.pop("binary", "tool.exe"),
+        **extra,
+    )
+
+
+def test_a_bundled_archive_is_unpacked_without_any_download(tmp_path):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    payload = make_zip()
+    c = bundled_component(bundle, payload)
+    root = tmp_path / "root"
+    events = []
+    setup = Setup(root, (c,), bundle=bundle)
+    results = setup.install(["tool"], events.append)
+    assert results == [{"id": "tool", "ok": True}]
+    assert (root / "tools" / "tool" / "tool.exe").read_bytes() == TOOL
+    assert not (root / "downloads").exists()  # nothing was fetched
+    assert (bundle / "tool-1.0.zip").is_file()  # the installer's own copy stays where it is
+    assert any(str(e.get("text", "")).startswith(("Reading", "Unpacking")) for e in events)
+    assert setup.status()["ready"] is True
+
+
+def test_a_bundled_companion_archive_is_unpacked_too(tmp_path):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    payload = make_zip(folder="bin")
+    c = bundled_component(bundle, payload, binary="bin/tool.exe")
+    extra_payload = make_zip(name="cudart64_12.dll", content=b"dll")
+    (bundle / "tool-1.0-extra0.zip").write_bytes(extra_payload)
+    c = Component(c.id, c.label, c.version, url=c.url, sha256=c.sha256, size=c.size, binary=c.binary,
+                  extra=((c.url, sha(extra_payload), len(extra_payload)),))
+    root = tmp_path / "root"
+    results = Setup(root, (c,), bundle=bundle).install(["tool"])
+    assert results == [{"id": "tool", "ok": True}]
+    assert (root / "tools" / "tool" / "bin" / "tool.exe").read_bytes() == TOOL
+    assert (root / "tools" / "tool" / "cudart64_12.dll").read_bytes() == b"dll"
+    assert not (root / "downloads").exists()
+
+
+def test_a_bundled_archive_that_is_not_the_pinned_file_is_refused(tmp_path):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    c = bundled_component(bundle, make_zip())
+    c = Component(c.id, c.label, c.version, url=c.url, sha256="f" * 64, size=c.size, binary=c.binary)
+    root = tmp_path / "root"
+    results = Setup(root, (c,), bundle=bundle).install(["tool"])
+    assert results[0]["ok"] is False
+    assert "not the pinned file" in results[0]["error"]
+    assert not (root / "tools" / "tool").exists()
+
+
+def test_the_bundled_python_and_wheelhouse_make_the_venv_offline(tmp_path, monkeypatch):
+    import jevdive
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    uv_payload = make_zip(name="uv.exe", content=b"uv", folder="")
+    uv = bundled_component(bundle, uv_payload, name="uv", version="0.1.0", id="uv", binary="uv.exe")
+    py = make_tar({
+        "python/python.exe": b"py",
+        "python/DLLs/x.dll": b"dll",
+        "python/Lib/venv/scripts/nt/python.exe": b"venv helper stub",  # must not be picked
+    })
+    (bundle / PYTHON_ARCHIVE).write_bytes(py)
+    monkeypatch.setattr(setup_py, "PYTHON_SHA256", sha(py))
+    wheels = bundle / WHEELHOUSE
+    wheels.mkdir()
+    (wheels / f"jevdive-{__version__}-py3-none-any.whl").write_bytes(b"w")
+    venv = Component("venv", "Python environment", __version__, kind="venv", needs=("uv",))
+
+    root = tmp_path / "root"
+    runner = FakeRunner()
+    setup = Setup(root, (uv, venv), runner=runner, bundle=bundle)
+    results = setup.install(["venv"])
+    assert all(r["ok"] for r in results), results
+    python_exe = str(root / "python" / "python" / "python.exe")
+    assert Path(python_exe).is_file()  # unpacked from the bundled archive
+    create, engine = runner.calls
+    assert create == [str(root / "tools" / "uv" / "uv.exe"), "venv", str(root / "venv"), "--python", python_exe]
+    assert engine[:4] == [create[0], "pip", "install", "--python"]
+    assert "--offline" in engine and "--no-index" in engine
+    assert engine[engine.index("--find-links") + 1] == str(wheels)
+    assert engine[-1] == f"jevdive[typesafe]=={__version__}"
+
+
+def test_an_explicit_bundle_is_an_installed_copy_not_a_checkout(tmp_path):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    wheels = bundle / WHEELHOUSE
+    wheels.mkdir()
+    (wheels / f"jevdive-{__version__}-py3-none-any.whl").write_bytes(b"w")
+    target = Setup(tmp_path / "root", (), bundle=bundle)._engine_target()
+    assert target[0] == "--offline"
+    assert target[-1] == f"jevdive[typesafe]=={__version__}"
+
+
+def test_without_a_bundle_a_checkout_still_installs_itself_editable(tmp_path):
+    target = Setup(tmp_path / "root", ())._engine_target()
+    assert target[0] == "-e"

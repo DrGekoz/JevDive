@@ -3,6 +3,20 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.0 - 2026-12-23
+
+### Added
+
+* One installer for the whole program. JevDiveSetup.exe now carries every tool Setup installs beside
+  the engine: llama-server with its CUDA runtime, `magnitude-inference`, cua-driver, uv, the
+  `jevdive-stt` sidecar, a pinned Python 3.11 interpreter archive and a wheelhouse with every wheel
+  `jevdive[typesafe]` needs. Setup unpacks them from the app's own resources - checksums checked at
+  build time and again on unpack - so a fresh install downloads nothing. Only models (decision
+  model GGUFs, speech models, Magnitude models) are still separate downloads, from inside the app,
+  because they are big, optional, and chosen per machine. `packaging/bundle.py` stages the bundle
+  beside the engine in `packaging/build_engine.ps1`; `Setup(bundle=...)` points the same code at a
+  staged folder for tests and rehearsals.
+
 ## 0.8.1 - 2026-12-23
 
 ### Fixed

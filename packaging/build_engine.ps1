@@ -73,6 +73,13 @@ Copy-Item -Force -LiteralPath $sidecar -Destination (Join-Path $engine "jevdive-
 & $python -m pip wheel --no-deps --wheel-dir $engine $root
 if ($LASTEXITCODE -ne 0) { throw "the jevdive wheel failed to build" }
 
+# Everything Setup installs rides beside the engine: the pinned tool archives, the Python interpreter
+# archive and the wheelhouse of jevdive[typesafe]. JevDiveSetup.exe is the whole program; only models
+# (STT, decision models, Magnitude models) are downloaded later, from inside the app.
+& $python "$root\packaging\bundle.py" --engine $engine
+if ($LASTEXITCODE -ne 0) { throw "the tools could not be staged beside the engine" }
+
 Write-Host "Engine: dist\jevdive-engine\jevdive-engine.exe"
 Write-Host "Sidecar: dist\jevdive-engine\jevdive-stt.exe"
 Write-Host "Wheel: dist\jevdive-engine\jevdive-$version-py3-none-any.whl"
+Write-Host "Bundle: pinned tool archives, the Python archive and wheels\ beside the engine"

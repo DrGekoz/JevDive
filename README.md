@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.8.1" src="https://img.shields.io/badge/status-v0.8.1-12100e">
+  <img alt="status v0.9.0" src="https://img.shields.io/badge/status-v0.9.0-12100e">
 </p>
 
 ---
@@ -119,9 +119,9 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 
 **Settings and setup**
 
-- Settings split into Decision Model, LLM, Voice & STT and General tabs; everything saves to one config and survives a restart.
+- Settings tabs: General first (keys, behaviour, appearance, the tools on this PC), then Decision Model, LLM and Voice & STT; everything saves to one config and survives a restart.
 - General: call toggle (default Ctrl+Shift+Space), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once.
-- Setup under General → This PC: one folder holds JevDive's own Python environment plus pinned, checksum-verified llama-server and cua-driver, with live download progress, resume and retry.
+- Setup under General → This PC: the installer carries everything - the Python environment (bundled Python 3.11 plus a wheelhouse of every dependency), llama-server with its CUDA runtime, `magnitude-inference`, cua-driver and the STT sidecar unpack from beside the engine into one folder, nothing downloaded. Models are the only downloads, and they are separate: decision GGUFs, speech models and Magnitude models, picked per machine from inside the app.
 - CLI for everything the UI does, so a task can be scripted: `jevdive decide`, `setup`, `gpu`, `magnitude`, `doctor`.
 
 ## Roadmap
@@ -142,7 +142,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 | **v0.6.0** | The LLM tab becomes the vision planner: only image-capable providers and models are offered, the tab states whether the active model reads images and why not, `llm.vision` and `llm.compose` answer capability and composed text against a screenshot, and an image request is refused by name instead of answered from text |
 | **v0.7.0** | JevDive updates itself: it watches GitHub releases, shows "Update available — v0.7.0" in the tray, opens a window with every release's changelog, and on an installed Windows copy downloads the setup, checks its SHA-256, installs it and reopens the new version |
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
-| **v0.8.1** (this release) | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
+| **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
+| **v0.9.0** (this release) | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
 
 ## Future Updates
 

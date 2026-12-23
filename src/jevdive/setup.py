@@ -206,6 +206,20 @@ MANIFEST: tuple[Component, ...] = (
 )
 
 
+# The interpreter the venv is built from, a python-build-standalone release. A release carries the
+# archive beside the engine (packaging/bundle.py downloads and checks it), so a fresh install
+# unpacks it and never asks uv to fetch Python; without an archive uv fetches 3.11 itself.
+PYTHON_VERSION = "3.11.15"
+PYTHON_BUILD = "20260510"
+PYTHON_URL = (
+    "https://github.com/astral-sh/python-build-standalone/releases/download/"
+    f"{PYTHON_BUILD}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD}-x86_64-pc-windows-msvc-install_only.tar.gz"
+)
+PYTHON_SHA256 = "c0d6d9da1286640790c07f32c74516486c4ccd170a65952eebb3e125c34e6c67"
+PYTHON_ARCHIVE = f"python-{PYTHON_VERSION}-win-x64.tar.gz"  # beside the engine in a release
+WHEELHOUSE = "wheels"  # beside the engine in a release: every wheel jevdive[typesafe] needs, offline
+
+
 class SetupError(RuntimeError):
     """Something went wrong installing a component; the message is shown as-is."""
 
@@ -236,10 +250,12 @@ class Setup:
         manifest: Iterable[Component] = MANIFEST,
         *,
         runner: Callable[..., Any] | None = None,
+        bundle: Path | None = None,
     ) -> None:
         self.root = Path(root) if root else data_dir()
         self.manifest = tuple(manifest)
         self._runner = runner
+        self._bundle = Path(bundle) if bundle else None  # the files a release carries beside the engine
         self._lock = threading.Lock()
         self._gate = threading.Lock()
         self._running = False
@@ -469,8 +485,15 @@ class Setup:
         if not c.url or not c.sha256:
             raise SetupError(f"{c.label} has no pinned download")
         suffix = ".tar.gz" if c.url.lower().endswith((".tar.gz", ".tgz")) else ".zip"
-        archive = self.root / "downloads" / f"{c.id}-{c.version}{suffix}"
-        self._download(c.url, archive, c.sha256, c.size, progress)
+        archive = self._bundled_archive(c)
+        carried = archive is not None  # the installer brought it: the file is the app's, not ours
+        if carried:
+            if _sha256_file(archive).lower() != c.sha256.lower():
+                raise SetupError(f"{c.label}: the archive beside the engine is not the pinned file")
+            progress(state="copying", total=c.size, text="Reading the copy shipped with JevDive…")
+        else:
+            archive = self.root / "downloads" / f"{c.id}-{c.version}{suffix}"
+            self._download(c.url, archive, c.sha256, c.size, progress)
         progress(state="extracting", text="Unpacking…")
         tools = self.root / "tools"
         staging = tools / f".{c.id}.new"
@@ -486,11 +509,18 @@ class Setup:
                 with zipfile.ZipFile(archive) as bundle:
                     self._extract(bundle, staging)
             for index, (url, sha256, size) in enumerate(c.extra):
-                companion = self.root / "downloads" / f"{c.id}-{c.version}-extra{index}.zip"
-                self._download(url, companion, sha256, size, progress)
+                companion = self._bundled_archive(c, index)
+                carried_extra = companion is not None
+                if carried_extra:
+                    if _sha256_file(companion).lower() != sha256.lower():
+                        raise SetupError(f"{c.label}: companion {index} beside the engine is not the pinned file")
+                else:
+                    companion = self.root / "downloads" / f"{c.id}-{c.version}-extra{index}.zip"
+                    self._download(url, companion, sha256, size, progress)
                 with zipfile.ZipFile(companion) as bundle:
                     self._extract(bundle, staging)
-                companion.unlink(missing_ok=True)
+                if not carried_extra:
+                    companion.unlink(missing_ok=True)
             source = self._root_of(staging, c.binary)
             destination = tools / c.id
             if destination.exists():
@@ -504,7 +534,8 @@ class Setup:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
             shutil.rmtree(old, ignore_errors=True)
-            archive.unlink(missing_ok=True)
+            if not carried:
+                archive.unlink(missing_ok=True)
         for name, content in c.files:
             written = (tools / c.id / name).resolve()
             if tools.resolve() not in written.parents:
@@ -624,16 +655,28 @@ class Setup:
 
         The typesafe extra brings the TypeSafe Jev SDK, the default cloud decision provider, so a
         fresh install's default chain (Jev -> the local Kev server) works without a pip command.
-        JevDive is not on PyPI: the release carries its own wheel beside the frozen engine
-        (packaging/build_engine.ps1), so an installed copy installs that exact version offline.
+        JevDive is not on PyPI: a release carries the whole wheelhouse beside the frozen engine
+        (packaging/bundle.py: every wheel jevdive[typesafe] needs plus this version's own), so an
+        installed copy installs that exact version with ``--offline --no-index``; a release without
+        the wheelhouse still gets the single bundled wheel.
         """
-        repo = Path(__file__).resolve().parents[2]
-        pyproject = repo / "pyproject.toml"
-        try:
-            if pyproject.exists() and 'name = "jevdive"' in pyproject.read_text(encoding="utf-8"):
-                return ["-e", f"{repo}[typesafe]"]
-        except OSError:
-            pass
+        if self._bundle is None:  # a checkout installs itself; an installed copy uses what it carries
+            repo = Path(__file__).resolve().parents[2]
+            pyproject = repo / "pyproject.toml"
+            try:
+                if pyproject.exists() and 'name = "jevdive"' in pyproject.read_text(encoding="utf-8"):
+                    return ["-e", f"{repo}[typesafe]"]
+            except OSError:
+                pass
+        wheelhouse = self._bundled_dir(WHEELHOUSE)
+        if wheelhouse is not None and (wheelhouse / f"jevdive-{__version__}-py3-none-any.whl").is_file():
+            return [
+                "--offline",
+                "--no-index",
+                "--find-links",
+                str(wheelhouse),
+                f"jevdive[typesafe]=={__version__}",
+            ]
         wheel = self._bundled_wheel()
         if wheel is not None:
             return [f"{wheel}[typesafe]"]
@@ -642,6 +685,8 @@ class Setup:
     def _bundled_roots(self) -> list[Path]:
         """Folders that carry the files shipped beside the engine: resources/jevdive-engine in an
         installed copy, dist/jevdive-engine in a checkout, stt/bin for a dev build of the sidecar."""
+        if self._bundle is not None:  # tests and a checkout pointing at a staged release folder
+            return [self._bundle]
         roots: list[Path] = []
         if getattr(sys, "frozen", False):
             roots.append(Path(sys.executable).resolve().parent)  # dist/jevdive-engine, resources/jevdive-engine
@@ -668,6 +713,63 @@ class Setup:
         """The jevdive wheel of this exact version that ships beside the frozen engine, if any."""
         return self._bundled_file(f"jevdive-{__version__}-py3-none-any.whl")
 
+    def _bundled_dir(self, name: str) -> Path | None:
+        """A folder that ships beside the engine (``wheels``), if this copy carries it."""
+        for root in self._bundled_roots():
+            candidate = root / name
+            try:
+                if candidate.is_dir():
+                    return candidate
+            except OSError:
+                continue
+        return None
+
+    def _bundled_archive(self, c: Component, index: int | None = None) -> Path | None:
+        """A release archive for this component that rides beside the engine (no download needed).
+
+        ``index`` selects a companion archive by its position in ``c.extra`` (the CUDA DLLs); the
+        names are the same as the files Setup itself would have downloaded.
+        """
+        suffix = ".tar.gz" if c.url.lower().endswith((".tar.gz", ".tgz")) else ".zip"
+        name = f"{c.id}-{c.version}{suffix}" if index is None else f"{c.id}-{c.version}-extra{index}.zip"
+        return self._bundled_file(name)
+
+    @staticmethod
+    def _interpreter_under(folder: Path) -> Path | None:
+        """The interpreter in an unpacked Python tree: the shallowest python.exe outside Lib/.
+
+        A python-build-standalone tree also carries venv helper stubs under Lib/venv/scripts; the
+        interpreter that creates environments is the one at the top (python/python.exe).
+        """
+        found = [
+            path
+            for path in folder.rglob("python.exe")
+            if "Lib" not in path.relative_to(folder).parts
+        ]
+        if not found:
+            return None
+        return sorted(found, key=lambda path: (len(path.relative_to(folder).parts), str(path)))[0]
+
+    def _bundled_python(self, progress: Progress) -> Path | None:
+        """The interpreter for the venv: already unpacked under python/, or the archive beside the engine."""
+        python_dir = self.root / "python"
+        cached = self._interpreter_under(python_dir) if python_dir.is_dir() else None
+        if cached is not None:
+            return cached
+        archive = self._bundled_file(PYTHON_ARCHIVE)
+        if archive is None:
+            return None  # uv fetches 3.11 itself
+        if PYTHON_SHA256 and _sha256_file(archive).lower() != PYTHON_SHA256.lower():
+            raise SetupError(f"The Python {PYTHON_VERSION} archive beside the engine is not the pinned file")
+        progress(state="installing", text=f"Unpacking Python {PYTHON_VERSION}…")
+        python_dir.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive, "r:gz") as bundle:
+            self._extract_tar(bundle, python_dir)
+        found = self._interpreter_under(python_dir)
+        if found is None:
+            raise SetupError(f"The Python {PYTHON_VERSION} archive beside the engine has no python.exe")
+        return found
+
     def _install_venv(self, c: Component, progress: Progress) -> None:
         uv = self._uv()
         venv = self.folder(c)
@@ -681,7 +783,9 @@ class Setup:
         assert binary is not None
         if not binary.exists():
             progress(state="installing", text="Creating the Python environment…")
-            self._run([str(uv), "venv", str(venv), "--python", "3.11"], env, progress)
+            python = self._bundled_python(progress)
+            chosen = str(python) if python is not None else "3.11"
+            self._run([str(uv), "venv", str(venv), "--python", chosen], env, progress)
         progress(state="installing", text="Installing JevDive's engine…")
         self._run([str(uv), "pip", "install", "--python", str(binary), *self._engine_target()], env, progress)
         if not binary.exists():

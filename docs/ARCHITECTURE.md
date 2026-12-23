@@ -613,6 +613,26 @@ API keys entered in Settings are stored with `keyring` (Windows Credential
 Manager, macOS Keychain, Secret Service on Linux). Environment variables take
 precedence. Keys are never written to `config.json`.
 
+## The installer bundle: everything but models in one Setup
+
+`packaging/build_engine.ps1` builds the frozen engine, copies `jevdive-stt.exe` beside it, builds
+the `jevdive-<version>` wheel into `dist\\jevdive-engine`, then runs `packaging/bundle.py --engine
+dist/jevdive-engine`. That script downloads each pinned tool archive in `setup.MANIFEST` (as
+`<id>-<version>.zip` / `.tar.gz`, companions as `<id>-<version>-extra<index>.zip`), the
+python-build-standalone archive pinned by `PYTHON_URL`/`PYTHON_SHA256` (as `python-<ver>-win-x64.tar.gz`),
+and builds `wheels/` - the full dependency closure of `jevdive[typesafe]==<version>` via `pip wheel`
+with this version's own wheel among them. All of it is packed as the app's extra resource.
+
+`Setup` reads those files from beside the frozen engine (`_bundled_roots`): a zip component looks
+for its bundled archive first, checks its SHA-256 against the pin and unpacks it instead of
+downloading; the venv unpacks the Python archive into `<data>/python` once (`_bundled_python`) and
+creates the environment with `uv venv --python <that python.exe>`; and `_engine_target` installs
+`jevdive[typesafe]==<version>` with `uv pip install --offline --no-index --find-links wheels`.
+Without the bundle (a checkout, or a release built before 0.9.0) each step falls back to the
+network path it always had. `Setup(bundle=path)` overrides `_bundled_roots` for tests and rehearsals.
+Models are deliberately not bundled: decision GGUFs, speech models, Kokoro voices and Magnitude
+models are downloaded from inside the app per machine.
+
 ## Testing
 
 Tests sit at the public edges:
