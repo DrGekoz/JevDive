@@ -3,6 +3,25 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.1 - 2026-12-23
+
+### Fixed
+
+* The 0.9.0 installer was a 326 KB stub with no payload. Squirrel's Setup.exe embeds its payload
+  through WriteZipToSetup.exe, a 32-bit helper that fails silently once the zip passes about a
+  gigabyte, and 0.9.0's bundled toolchain is 1.4 GB - so the embedded zip was silently dropped and
+  Setup.exe did nothing. `packaging/make_setup.ps1` (run by the forge `postMake` hook on Windows)
+  now compiles `packaging/setup/Program.cs` as a 64-bit Setup stub, appends the same Squirrel
+  payload Squirrel used to embed (Update.exe, the -full.nupkg, RELEASES and the icon, stored
+  uncompressed), and replaces JevDiveSetup.exe with it. The stub unpacks the payload to a temp
+  folder, runs `Update.exe --install .`, cleans up, and starts JevDive unless `--silent` was
+  passed; the install layout (%LOCALAPPDATA%\\JevDive\\app-<version>), shortcuts, the updater and
+  the data root are unchanged.
+* The bundled wheelhouse comes from the interpreter the installer carries (CPython 3.11):
+  the release workflow builds with Python 3.11 and `bundle.py` refuses to run on any other
+  version. 0.9.0's CI wheelhouse was built by Python 3.12, so Setup's 3.11 venv refused it
+  (`pillow==13.0.0 has no wheels with a matching Python implementation tag (e.g. cp311)`).
+
 ## 0.9.0 - 2026-12-23
 
 ### Added

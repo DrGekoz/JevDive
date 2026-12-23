@@ -5,6 +5,8 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 
 // The Python engine, built by packaging/build_engine.ps1, ships beside the app.
 const engine = '../dist/jevdive-engine';
@@ -37,6 +39,22 @@ const config: ForgeConfig = {
     }),
     new MakerZIP({}, ['win32']),
   ],
+  hooks: {
+    // Squirrel's own Setup.exe embeds its payload with a 32-bit helper that fails silently
+    // above about a gigabyte, so a release with the bundled toolchain would get an empty stub.
+    // packaging/make_setup.ps1 wraps the same payload (Update.exe + nupkg + RELEASES) in a
+    // 64-bit stub and replaces JevDiveSetup.exe in the make output.
+    postMake: async (_forgeConfig, makeResults) => {
+      if (process.platform === 'win32') {
+        execFileSync(
+          'powershell',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.resolve('../packaging/make_setup.ps1')],
+          { stdio: 'inherit' },
+        );
+      }
+      return makeResults;
+    },
+  },
   plugins: [
     new VitePlugin({
       build: [

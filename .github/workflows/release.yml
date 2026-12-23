@@ -21,7 +21,7 @@ jobs:
           if ("${{ github.ref_name }}" -ne "v$version") { throw "Tag ${{ github.ref_name }} does not match version $version" }
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"  # bundle.py builds the wheelhouse for the bundled CPython 3.11
       - uses: actions/setup-node@v4
         with:
           node-version: 22

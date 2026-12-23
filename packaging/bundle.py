@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 from jevdive import __version__
-from jevdive.setup import MANIFEST, PYTHON_ARCHIVE, PYTHON_SHA256, PYTHON_URL, WHEELHOUSE
+from jevdive.setup import MANIFEST, PYTHON_ARCHIVE, PYTHON_SHA256, PYTHON_URL, PYTHON_VERSION, WHEELHOUSE
 
 CHUNK = 1 << 18
 
@@ -61,6 +61,13 @@ def main() -> int:
     if not engine.is_dir():
         raise SystemExit(f"{engine} is missing - build the engine first")
 
+    wanted = tuple(int(part) for part in PYTHON_VERSION.split(".")[:2])
+    if sys.version_info[:2] != wanted:
+        raise SystemExit(
+            f"bundle.py must run on Python {PYTHON_VERSION} - the wheelhouse is built for the bundled "
+            f"interpreter, and this is {sys.version.split()[0]}"
+        )
+
     print("Staging the pinned archives beside the engine:")
     for component in MANIFEST:
         if component.kind != "zip" or not component.url or not component.sha256:
@@ -78,6 +85,10 @@ def main() -> int:
     print(f"Building the wheelhouse ({WHEELHOUSE}) for jevdive[typesafe]=={__version__}:")
     shutil.rmtree(wheels, ignore_errors=True)
     wheels.mkdir(parents=True)
+    # The wheelhouse is for the interpreter the bundle ships (CPython 3.11), so this script must
+    # run on that same version: pip would otherwise put cp312-only wheels (pillow) in the house
+    # and Setup's bundled 3.11 could not install from it. (pip's --python-version can only be used
+    # with --only-binary=:all:, which drops the sdist-only dependencies pyautogui needs.)
     command = [
         sys.executable,
         "-m",

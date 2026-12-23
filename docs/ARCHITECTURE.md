@@ -620,8 +620,11 @@ the `jevdive-<version>` wheel into `dist\\jevdive-engine`, then runs `packaging/
 dist/jevdive-engine`. That script downloads each pinned tool archive in `setup.MANIFEST` (as
 `<id>-<version>.zip` / `.tar.gz`, companions as `<id>-<version>-extra<index>.zip`), the
 python-build-standalone archive pinned by `PYTHON_URL`/`PYTHON_SHA256` (as `python-<ver>-win-x64.tar.gz`),
-and builds `wheels/` - the full dependency closure of `jevdive[typesafe]==<version>` via `pip wheel`
-with this version's own wheel among them. All of it is packed as the app's extra resource.
+and builds `wheels/` - the full dependency closure of `jevdive[typesafe]==<version>` via `pip download`
+with this version's own wheel among them, by Python 3.11 - the version the bundle carries -
+which `bundle.py` enforces (`PYTHON_VERSION`, refusing any other interpreter) and the release
+workflow honours by building on 3.11, so a newer build machine never leaves cp312-only wheels
+(pillow) in the house for Setup's 3.11 to choke on. All of it is packed as the app's extra resource.
 
 `Setup` reads those files from beside the frozen engine (`_bundled_roots`): a zip component looks
 for its bundled archive first, checks its SHA-256 against the pin and unpacks it instead of
@@ -632,6 +635,24 @@ Without the bundle (a checkout, or a release built before 0.9.0) each step falls
 network path it always had. `Setup(bundle=path)` overrides `_bundled_roots` for tests and rehearsals.
 Models are deliberately not bundled: decision GGUFs, speech models, Kokoro voices and Magnitude
 models are downloaded from inside the app per machine.
+
+**The installer exe.** Squirrel's own `Setup.exe` cannot carry this payload: it embeds the
+releasified zip through `WriteZipToSetup.exe`, a 32-bit helper whose single allocation fails once
+the zip is much over a gigabyte, and Squirrel logs that failure and ships the bare stub (exactly
+what happened to 0.9.0's 326 KB Setup.exe). The forge `postMake` hook runs
+`packaging/make_setup.ps1` on Windows after `npm run make`: it compiles `packaging/setup/Program.cs`
+(`csc /platform:x64`, 64-bit so streaming a 1.4 GB payload is fine) and appends a stored zip of
+`Update.exe` (the package's own `lib/net45/squirrel.exe`, the real updater), the `-full.nupkg`,
+`RELEASES` and the setup icon to it, replacing `JevDiveSetup.exe` in
+`desktop/out/make/squirrel.windows/x64`. Run with no arguments it unpacks the payload into
+`%LOCALAPPDATA%\JevDiveSetup` - Update.exe installs into the folder named after the package next
+to the one it runs from, so this puts the app in `%LOCALAPPDATA%\JevDive` - runs
+`Update.exe --install .` there, deletes the folder and starts JevDive; `--silent` passes
+`--silent` through and does not reopen the app, and a silent failure leaves the folder (with
+`Squirrel-Install.log`) and `%TEMP%\jevsetup.log` instead of a message box. The Squirrel
+install layout below `%LOCALAPPDATA%\\JevDive` (`app-<version>`, `Update.exe`, the `jevdive.exe`
+stub), shortcuts, the in-app updater (which downloads this same `JevDiveSetup.exe` and verifies it
+against `SHA256SUMS.txt`) and the data root are unchanged.
 
 ## Testing
 
