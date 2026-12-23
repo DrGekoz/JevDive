@@ -270,17 +270,21 @@ def test_venv_installs_uv_first_then_creates_the_environment_and_installs_the_en
     assert runner.calls[0][:3] == [uv_exe, "venv", venv_dir]
     assert runner.calls[1][:4] == [uv_exe, "pip", "install", "--python"]
     joined = " ".join(runner.calls[1])
-    assert "-e" in runner.calls[1] or "jevdive==" in joined  # this checkout, or the published package
+    assert "-e" in runner.calls[1] or "typesafe" in joined  # this checkout, or the published package
     state = setup.status()
     assert state["ready"] is True
     assert state["components"][1]["state"] == "installed"
 
 
 def test_the_engine_install_asks_for_the_typesafe_extra(tmp_path):
+    from packaging.requirements import Requirement
+
     setup = Setup(tmp_path, ())
     target = setup._engine_target()
     assert target[-1].endswith("[typesafe]")  # the SDK the default Jev decision provider needs
-    assert target[0] == "-e" or target[-1].startswith("jevdive==")
+    assert target[0] == "-e" or target[-1].startswith("jevdive[typesafe]==")
+    if target[0] != "-e":  # the published form must be a requirement uv can parse, extras before the pin
+        assert Requirement(target[-1]).extras == {"typesafe"}
 
 
 def test_a_failing_install_command_is_reported_as_the_component_error(tmp_path, server):

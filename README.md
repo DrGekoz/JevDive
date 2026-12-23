@@ -139,7 +139,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 | **v0.5.4** | The Decision Model tab goes live: Hugging Face model search and checksum-verified downloads, the default chain Jev -> local Kev-4B -> Kev-0.8B, a watchdog that restarts a crashed Kev server once then falls back, and Test against the real providers |
 | **v0.5.5** | The Magnitude panel works against JevDive's own engine: recommendations from the engine's assessment for this GPU, loaded state from its instances, download-then-load in one action, live free-VRAM warns, unload when the LLM switches away |
 | **v0.5.6** | A local decision-model GGUF is read at its header before llama-server gets it - a stub, a half-written download or an HTML error page is refused up front with the exact bytes missing; the drafter is checked the same way and `jevdive doctor` reports every local model file |
-| **v0.6.0** (this release) | The LLM tab becomes the vision planner: only image-capable providers and models are offered, the tab states whether the active model reads images and why not, `llm.vision` and `llm.compose` answer capability and composed text against a screenshot, and an image request is refused by name instead of answered from text |
+| **v0.6.0** | The LLM tab becomes the vision planner: only image-capable providers and models are offered, the tab states whether the active model reads images and why not, `llm.vision` and `llm.compose` answer capability and composed text against a screenshot, and an image request is refused by name instead of answered from text |
+| **v0.7.0** (this release) | JevDive updates itself: it watches GitHub releases, shows "Update available — v0.7.0" in the tray, opens a window with every release's changelog, and on an installed Windows copy downloads the setup, checks its SHA-256, installs it and reopens the new version |
 
 ## Future Updates
 
@@ -149,7 +150,8 @@ Recorded gaps, in the order they matter (each is small, none is blocked on a red
 2. **Tests for the vision paths.** `vision_state`, `require_vision`, `compose(..., image=...)`, the vision-filtered chain choices, `llm.vision` and `llm.compose` have no coverage yet; the suite passes because those branches are untouched, not because they are proven.
 3. **A reference-image candidate table for creative apps.** The decision model gets a closed table of Blender/Python actions so a picture can be turned into geometry step by step (being written separately, then wired in as a provider).
 4. **CLI parity.** `jevdive vision` should print the vision state and compose text against a saved screenshot, so the System 2 path is scriptable without the shell.
-5. **Signed installers.** CI builds the Windows installers unsigned; signing and an update check are not in yet.
+5. **Signed installers.** CI builds the Windows installers unsigned; the in-app update check is
+   in, signing is not.
 6. **Provider coverage.** OpenRouter and friends are chat-completions only and cannot serve a System One decision call, so the decision chain stays Jev / OpenJev-compatible / Drex / local Kev / Cua-S1.
 7. **Always-listening without a keybind**, with the wake-word mode finished rather than half a setting.
 8. **macOS and Linux installers** - out of scope in the current design spec, cross-platform where free in the code.

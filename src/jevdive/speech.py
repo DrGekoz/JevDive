@@ -111,6 +111,25 @@ class Speaker:
         self._stop.set()
         self._stop = threading.Event()
 
+    def restart(self, voice: str, on_state: Callable[[str], None] = lambda state: None) -> None:
+        """Swap to another voice now: hush, drop the loaded model, load the new voice off the thread.
+        on_state hears "restarting", then "active" or "error"."""
+        self.hush()
+        self.voice = voice
+        threading.Thread(target=self._reload, args=(voice, on_state), daemon=True).start()
+
+    def _reload(self, voice: str, on_state: Callable[[str], None]) -> None:
+        on_state("restarting")
+        try:
+            with self._lock:
+                self._model = None  # the old model goes before the new one loads
+            with self._lock:
+                self._ready().prepare(voice)  # loads Kokoro again, which also reads the voice pack
+            on_state("active")
+        except Exception:
+            log.warning("the voice did not restart", exc_info=True)
+            on_state("error")
+
     def _ready(self) -> Any:
         if self._model is None:
             self._model = self._load()
@@ -159,11 +178,105 @@ KOKORO_VOICES = ("af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "
                  "bm_daniel", "bm_fable", "bm_george", "bm_lewis")
 KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 KOKORO_FILES = ("kokoro-v1.0.onnx", "voices-v1.0.bin")
+KOKORO_FILE_BYTES = {"kokoro-v1.0.onnx": 326_604_196, "voices-v1.0.bin": 27_646_248}
+
+# What Settings says it is installing: one small model, on the CPU, for everybody. A bigger Kokoro
+# does not exist on this release, and 350 MB is small enough that no GPU is worth the extra pain.
+SPEECH_MODEL = "Kokoro v1.0 (small)"
+SPEECH_MODEL_NOTE = "≈350 MB · CPU (onnxruntime) · 24 kHz · 28 English voices in the pack"
+SPEECH_SAMPLE_RATE = 24000
+
+# A voice id's first letter is its language, the second its gender (af_heart: American English, female).
+VOICE_LANGUAGES = {
+    "a": "en-US",
+    "b": "en-GB",
+    "e": "es",
+    "f": "fr-FR",
+    "h": "hi",
+    "i": "it",
+    "j": "ja",
+    "p": "pt-BR",
+    "z": "cmn",
+}
+
+
+def model_dir() -> Path:
+    """Where Kokoro's two files live (and where Settings reports them from)."""
+    return _kokoro_dir()
+
+
+_pack_cache: tuple[str, tuple[str, ...]] | None = None  # (the pack's size:mtime, the voices read from it)
+
+
+def _file_state() -> list[tuple[str, Path, int]]:
+    folder = _kokoro_dir()
+    out: list[tuple[str, Path, int]] = []
+    for name in KOKORO_FILES:
+        path = folder / name
+        size = path.stat().st_size if path.is_file() else 0
+        out.append((name, path, size))
+    return out
+
+
+def downloaded() -> bool:
+    """True when both Kokoro files are on disk, whole."""
+    return all(size >= KOKORO_FILE_BYTES.get(name, 1) * 0.9 for name, _path, size in _file_state())
+
+
+def disk_bytes() -> int:
+    """How much of Kokoro is already on disk, in bytes."""
+    return sum(size for _name, _path, size in _file_state())
+
+
+def total_bytes() -> int:
+    return sum(KOKORO_FILE_BYTES.get(name, 0) for name in KOKORO_FILES)
+
+
+def hardware_note() -> str:
+    """One line about where it runs: the CPU, whichever CPU this is."""
+    import os
+    import platform
+
+    cores = os.cpu_count() or 0
+    chip = platform.processor() or platform.machine() or "CPU"
+    return f"{chip} · {cores} cores · CPU only" if cores else chip
+
+
+def voice_pack() -> tuple[str, ...]:
+    """The voices in the downloaded pack (54 across the languages Kokoro v1.0 ships), else the v1.0 English list."""
+    global _pack_cache
+    path = _kokoro_dir() / KOKORO_FILES[1]
+    stamp = f"{path.stat().st_size}:{path.stat().st_mtime_ns}" if path.is_file() else ""
+    if _pack_cache and _pack_cache[0] == stamp:
+        return _pack_cache[1]
+    voices = KOKORO_VOICES
+    if path.is_file() and path.stat().st_size:
+        try:
+            import numpy
+
+            with numpy.load(str(path)) as pack:  # an .npz holding one array per voice name
+                voices = tuple(sorted(str(name) for name in pack.files))
+        except Exception:
+            log.warning("could not read the Kokoro voice pack", exc_info=True)
+    _pack_cache = (stamp, voices)
+    return voices
+
+
+def voice_rows() -> list[dict[str, Any]]:
+    """Every voice as a row for Settings: id, a readable name, its language, its gender."""
+    rows: list[dict[str, Any]] = []
+    for voice in voice_pack():
+        language = VOICE_LANGUAGES.get(voice[:1], "")
+        gender = "female" if voice[1:2] == "f" else "male" if voice[1:2] == "m" else ""
+        name = voice[3:] if len(voice) > 3 else voice
+        rows.append({"id": voice, "name": name[:1].upper() + name[1:], "language": language, "gender": gender, "english": voice[:1] in ("a", "b")})
+    rows.sort(key=lambda row: (not row["english"], row["language"], row["name"]))
+    return rows
 
 
 def voices_for() -> tuple[str, ...]:
-    """The voices Kokoro knows."""
-    return KOKORO_VOICES
+    """The voices Kokoro knows: the installed pack when there is one, else the v1.0 English list."""
+    return voice_pack()
 
 
 def kokoro_available() -> bool:
@@ -183,23 +296,47 @@ def _kokoro_dir() -> Path:
     return folder
 
 
-def _fetch(url: str, path: Path) -> None:
-    """Download one model file to <name>.part, then move it into place."""
+def _fetch(url: str, path: Path, on_block=None, keep_going=lambda: True) -> None:
+    """Download one model file to <name>.part, then move it into place. on_block(bytes) hears the progress."""
     import urllib.request
 
     part = path.with_suffix(path.suffix + ".part")
     log.info("downloading %s", url)
     with urllib.request.urlopen(url, timeout=120) as response, open(part, "wb") as handle:
-        while True:
+        while keep_going():
             block = response.read(1 << 20)
             if not block:
                 break
             handle.write(block)
+            if on_block is not None:
+                on_block(len(block))
     part.replace(path)
 
 
+def install(on_progress=None, keep_going=lambda: True) -> None:
+    """Download whatever Kokoro still needs, whole. on_progress(name, done_bytes, size_bytes)."""
+    for name in KOKORO_FILES:
+        target = _kokoro_dir() / name
+        size = KOKORO_FILE_BYTES.get(name, 0)
+        have = target.stat().st_size if target.is_file() else 0
+        if have >= size * 0.9:
+            if on_progress is not None:
+                on_progress(name, size, size)
+            continue
+        done = [0]
+
+        def block(length: int) -> None:
+            done[0] += length
+            if on_progress is not None:
+                on_progress(name, done[0], size)
+
+        if not keep_going():
+            raise RuntimeError("install cancelled")
+        _fetch(KOKORO_RELEASE + name, target, block, keep_going)
+
+
 class KokoroVoice:
-    """Kokoro through kokoro-onnx, on the CPU. The models download on first use."""
+    """Kokoro through kokoro-onnx, on the CPU. One sentence at a time, a quarter second handed over at a time."""
 
     def __init__(self) -> None:
         from kokoro_onnx import Kokoro
@@ -212,15 +349,20 @@ class KokoroVoice:
                 _fetch(KOKORO_RELEASE + name, path)
             paths.append(str(path))
         self._model = Kokoro(paths[0], paths[1])
-        self.rate = 24000
+        self.rate = SPEECH_SAMPLE_RATE
 
     def prepare(self, name: str) -> str:
         """Kokoro's voices are all loaded with the model; an unknown name falls back to af_heart."""
-        return name if name in KOKORO_VOICES else "af_heart"
+        return name if name in voice_pack() else "af_heart"
+
+    def _language(self, name: str) -> str:
+        """The voice's own language: kokoro-onnx wants en-us, en-gb, es, fr-fr, cmn..."""
+        return VOICE_LANGUAGES.get(name[:1], "en-us")
 
     def stream(self, text: str, stop: threading.Event, name: str):
         """Kokoro synthesises a caption whole; it is handed over a quarter second at a time so a stop is heard."""
-        samples, rate = self._model.create(text, voice=self.prepare(name), speed=1.0, lang="en-us")
+        voice = self.prepare(name)
+        samples, rate = self._model.create(text, voice=voice, speed=1.0, lang=self._language(voice))
         self.rate = rate
         step = max(1, int(rate * 0.25))
         for start in range(0, len(samples), step):

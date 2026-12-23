@@ -62,6 +62,23 @@
           <h2 class="detail__title"></h2>
           <p class="detail__lead"></p>
 
+          <!-- JevDive Inference (this PC): the engine first so Start engine sits at the top,
+               then the models it already has, then what its catalog says fits this PC. -->
+          <div class="mag" hidden>
+            <h3 class="behaviour">JevDive Inference on this PC <span class="field__note mag__status"></span></h3>
+            <p class="field__help mag__note"></p>
+            <div class="dp__actions mag__actions">
+              <button type="button" class="btn btn--small" data-action="mag-start">Start engine</button>
+              <button type="button" class="btn btn--small" data-action="mag-stop">Unload model</button>
+              <button type="button" class="btn btn--small" data-action="mag-refresh">Refresh</button>
+            </div>
+            <p class="field__help mag__message" role="status"></p>
+            <h3 class="behaviour">Models on this PC</h3>
+            <ul class="dp__local mag__installed" aria-label="JevDive Inference models on this PC"></ul>
+            <h3 class="behaviour">Recommended for this PC <span class="field__note mag__count"></span></h3>
+            <ul class="dp__hf mag__catalog" aria-label="Models JevDive Inference says fit this PC"></ul>
+          </div>
+
           <div class="plan-only">
             <div class="status-row">
               <span class="badge"></span>
@@ -96,21 +113,6 @@
               <input id="base_url" type="url" autocomplete="off" spellcheck="false" placeholder="https://" />
             </label>
           </details>
-
-          <!-- Magnitude (this PC): its own engine, its catalog, what is installed and what fits. -->
-          <div class="mag" hidden>
-            <h3 class="behaviour">Magnitude on this PC <span class="field__note mag__status"></span></h3>
-            <p class="field__help mag__note"></p>
-            <div class="dp__actions mag__actions">
-              <button type="button" class="btn btn--small" data-action="mag-start">Start engine</button>
-              <button type="button" class="btn btn--small" data-action="mag-stop">Unload model</button>
-              <button type="button" class="btn btn--small" data-action="mag-refresh">Refresh</button>
-            </div>
-            <ul class="dp__local mag__installed" aria-label="Magnitude models on this PC"></ul>
-            <h3 class="behaviour">Recommended for this PC <span class="field__note mag__count"></span></h3>
-            <ul class="dp__hf mag__catalog" aria-label="Models Magnitude says fit this PC"></ul>
-            <p class="field__help mag__message" role="status"></p>
-          </div>
         </div>
 
         <!-- The text composer's own fallback chain: the active provider writes first, then these in order. -->
@@ -144,20 +146,13 @@
           <p class="field__help stt__note"></p>
           <p class="stt__heard" aria-live="polite"></p>
 
-          <h3 class="behaviour">Speech models <span class="field__note">Handy's picks first</span></h3>
+          <h3 class="behaviour">Speech models <span class="field__note">Handy’s picks first, then Hugging Face</span></h3>
           <div class="model-row">
             <input id="stt_query" type="search" autocomplete="off" spellcheck="false" placeholder="parakeet, whisper, qwen, nemotron…" />
             <button type="button" class="btn btn--small" data-action="stt-search">Search</button>
           </div>
+          <p class="field__help">One search over Handy’s catalog and Hugging Face. A Hugging Face file is read at its GGUF header before download: only an architecture transcribe.cpp loads (whisper, parakeet, canary, qwen3_asr …) can be fetched, anything else is refused.</p>
           <ul class="dp__local stt__models" aria-label="Speech models"></ul>
-
-          <h3 class="behaviour">Find a speech model on Hugging Face <span class="field__note">header checked first</span></h3>
-          <div class="model-row">
-            <input id="stt_hf_query" type="search" autocomplete="off" spellcheck="false" placeholder="parakeet, whisper, qwen3-asr…" />
-            <button type="button" class="btn btn--small" data-action="stt-hf-search">Search</button>
-          </div>
-          <p class="field__help">Each file is read at its GGUF header before download: only an architecture transcribe.cpp loads (whisper, parakeet, canary, qwen3_asr …) can be downloaded, anything else is refused.</p>
-          <ul class="dp__hf stt__hf" aria-label="Hugging Face speech models"></ul>
 
           <h3 class="behaviour">Microphone</h3>
           <label class="check"><input id="wake_word" type="checkbox" /> Only start a task when I say “Jev” first</label>
@@ -188,12 +183,28 @@
             <span class="field__help">0 to 1, default 0.6. Higher asks more often.</span>
           </label>
 
-          <h3 class="behaviour">Speaking back</h3>
+          <h3 class="behaviour">Speaking back <span class="field__note speech__state"></span></h3>
           <label class="check"><input id="speak_captions" type="checkbox" /> Say captions out loud</label>
-          <p class="field__help" id="speak_missing" hidden>Install the voice first: <code>pip install "jevdive[speak]"</code>, then restart JevDive.</p>
+          <p class="field__help" id="speak_missing" hidden>Install the voice below: no pip, no restart. JevDive downloads it once and starts speaking.</p>
+
+          <!-- One model, small and on the CPU: installed here, from a button, with live progress. -->
+          <div class="speech">
+            <div class="dp__head">
+              <span class="dp__name speech__model">Kokoro v1.0 (small)</span>
+              <span class="badge badge--off speech__badge">Not installed</span>
+            </div>
+            <p class="field__help speech__note"></p>
+            <p class="field__help speech__hardware"></p>
+            <div class="dp__actions">
+              <button type="button" class="btn btn--small btn--primary" data-action="speech-install">Install</button>
+            </div>
+            <p class="field__help speech__progress" role="status" aria-live="polite"></p>
+          </div>
+
           <fieldset class="voices">
-            <legend class="field__label">Click a name to hear it</legend>
+            <legend class="field__label">Voice <span class="field__note voices__count"></span></legend>
             <div class="voices__list"></div>
+            <p class="field__help voices__hint">Pick one and it swaps in immediately: no restart.</p>
           </fieldset>
         </div>
       </section>
@@ -259,11 +270,11 @@
 
           <h3 class="behaviour">This PC</h3>
           <p class="field__help setup__lead">JevDive keeps its own Python environment, llama-server and cua-driver in one folder. Nothing is installed system-wide.</p>
-          <ul class="setup__list"></ul>
-          <div class="setup__foot">
+          <div class="setup__foot setup__top">
+            <button type="button" class="btn btn--primary" data-action="setup-all">Install everything</button>
             <p class="setup__total"></p>
-            <button type="button" class="btn btn--small btn--primary" data-action="setup-all">Install everything</button>
           </div>
+          <ul class="setup__list"></ul>
         </div>
       </section>
 

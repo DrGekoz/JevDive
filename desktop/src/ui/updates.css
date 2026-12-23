@@ -1,0 +1,208 @@
+body.updates-page {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+}
+
+.up-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 26px 16px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.up-top__logo {
+  border-radius: 9px;
+}
+
+h1.up-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.up-sub {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.up-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 26px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--card);
+}
+
+.up-never {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.up-never input {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+}
+
+.up-progress,
+.up-error {
+  margin: 0;
+  padding: 10px 26px;
+  font-size: 13px;
+}
+
+.up-progress {
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.up-error {
+  color: var(--error);
+  background: color-mix(in oklch, var(--error) 8%, transparent);
+}
+
+/* Every release, newest first, scrolling under the actions. */
+.up-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 26px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.up-release {
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--edge-light);
+}
+
+.up-release__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.up-release__version {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.up-release__meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.up-badge {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.up-badge--new {
+  background: oklch(93% 0.032 50);
+  color: oklch(40% 0.14 40);
+}
+
+.up-release__body {
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.up-release__body h3,
+.up-release__body h4,
+.up-release__body h5 {
+  margin: 12px 0 4px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.up-release__body p {
+  margin: 4px 0;
+}
+
+.up-release__body ul {
+  margin: 4px 0 4px 18px;
+  padding: 0;
+}
+
+.up-release__body li {
+  margin: 2px 0;
+}
+
+.up-release__body code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--paper-2);
+  font-family: ui-monospace, monospace;
+  font-size: 12.5px;
+}
+
+.up-release__body a {
+  color: var(--accent-hi);
+}
+
+.up-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.up-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 26px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+/* A link that sits beside the buttons without looking like a primary action. */
+.btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.btn--ghost:hover {
+  background: var(--paper-2);
+}
+
+.btn[hidden] {
+  display: none;
+}

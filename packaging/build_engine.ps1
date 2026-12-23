@@ -49,6 +49,7 @@ VSVersionInfo(
   --collect-submodules keyring `
   --collect-submodules comtypes `
   --collect-submodules jevdive `
+  --collect-data jevdive `
   --collect-all faster_whisper `
   --collect-all onnx_asr `
   --collect-all ctranslate2 `

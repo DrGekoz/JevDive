@@ -1,5 +1,6 @@
-// The always-visible dot at the top of the screen: grey when muted, blue while listening,
-// amber while working; it swells with the voice it hears. A click opens the bar.
+// The always-visible orange orb: dim when muted, bright while listening, breathing while working;
+// it swells with the voice it hears. Drag it anywhere (the main process moves the window with the
+// mouse and remembers where you left it); a click without a drag opens the bar.
 import type { EngineEvent } from '../shared/ipc';
 
 const api = window.jevdive;
@@ -28,5 +29,42 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
 };
 
 api.onEvent((event) => handlers[event.type]?.(event));
-beacon.addEventListener('click', () => api.ui('bar:show'));
+
+// -- drag to move -------------------------------------------------------------
+
+const DRAG_START = 3; // px of movement before a press counts as a drag, so a click still opens the bar
+let downX = 0;
+let downY = 0;
+let dragging = false;
+
+beacon.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  downX = event.screenX;
+  downY = event.screenY;
+  dragging = false;
+  beacon.setPointerCapture(event.pointerId);
+});
+
+beacon.addEventListener('pointermove', (event) => {
+  if (!beacon.hasPointerCapture(event.pointerId) || dragging) return;
+  if (Math.abs(event.screenX - downX) < DRAG_START && Math.abs(event.screenY - downY) < DRAG_START) return;
+  dragging = true;
+  api.ui('beacon:drag-start', { x: event.screenX, y: event.screenY });
+});
+
+function release(event: PointerEvent): void {
+  if (beacon.hasPointerCapture(event.pointerId)) beacon.releasePointerCapture(event.pointerId);
+  if (dragging) api.ui('beacon:drag-end');
+  const wasDrag = dragging;
+  dragging = false;
+  if (!wasDrag) api.ui('bar:show');
+}
+
+beacon.addEventListener('pointerup', release);
+beacon.addEventListener('pointercancel', release);
+// A drag that ends outside the orb still lands here.
+window.addEventListener('pointerup', (event) => {
+  if (dragging) release(event);
+});
+
 void api.request('hello').then((hello) => handlers.recording({ type: 'recording', on: (hello as { listening?: boolean }).listening }));

@@ -48,6 +48,10 @@ export const ENGINE_REQUESTS = [
   'stt.hf_search',
   'stt.hf_files',
   'stt.hf_download',
+  'speech.status',
+  'speech.install',
+  'speech.voices',
+  'speech.use',
   'call.status',
 ] as const;
 export const ENGINE_COMMANDS = [
@@ -64,10 +68,23 @@ export const ENGINE_COMMANDS = [
   'call.start',
   'call.stop',
 ] as const;
-export const UI_ACTIONS = ['bar:show', 'bar:hide', 'settings:open', 'settings:close'] as const;
+export const UI_ACTIONS = [
+  'bar:show',
+  'bar:hide',
+  'settings:open',
+  'settings:close',
+  'beacon:drag-start',
+  'beacon:drag-end',
+  'updates:open',
+  'updates:close',
+] as const;
 export const BAR_MODES = ['idle', 'working', 'confirm', 'done'] as const;
 
+// Requests the main process answers itself: the GitHub update checker, no engine involved.
+export const LOCAL_REQUESTS = ['updates.status', 'updates.check', 'updates.install', 'updates.never'] as const;
+
 export type EngineRequest = (typeof ENGINE_REQUESTS)[number];
+export type LocalRequest = (typeof LOCAL_REQUESTS)[number];
 export type EngineCommand = (typeof ENGINE_COMMANDS)[number];
 export type UiAction = (typeof UI_ACTIONS)[number];
 export type BarMode = (typeof BAR_MODES)[number];
@@ -342,11 +359,62 @@ export interface SttStatus {
   models: SttInstalled[];
 }
 
+export interface SpeechVoice {
+  id: string;
+  name: string;
+  language: string;
+  gender: string;
+  english: boolean;
+}
+
+export interface SpeechStatus {
+  installed: boolean;
+  ready: boolean;
+  model: string;
+  note: string;
+  hardware: string;
+  bytes: number;
+  total: number;
+  dir: string;
+  voice: string;
+  voices: number;
+  state: 'missing' | 'active' | 'error';
+  hushed: boolean;
+  error: string;
+}
+
+export interface UpdateRelease {
+  version: string;
+  tag: string;
+  name: string;
+  published: string;
+  url: string;
+  body: string;
+  setup: string | null;
+  sums: string | null;
+  prerelease: boolean;
+}
+
+export interface UpdateStatus {
+  supported: boolean;
+  current: string;
+  latest: string | null;
+  available: boolean;
+  never: boolean;
+  checked_at: string;
+  releases: UpdateRelease[];
+  state: 'idle' | 'checking' | 'download' | 'install' | 'error';
+  error: string;
+  done: number;
+  total: number;
+  text: string;
+}
+
 export interface JevDiveApi {
-  request(type: EngineRequest, payload?: Payload): Promise<unknown>;
+  request(type: EngineRequest | LocalRequest, payload?: Payload): Promise<unknown>;
   command(type: EngineCommand, payload?: Payload): void;
   layout(mode: BarMode, height: number): void;
-  ui(action: UiAction): void;
+  ui(action: UiAction, payload?: Payload): void;
   onEvent(callback: (event: EngineEvent) => void): () => void;
 }
 

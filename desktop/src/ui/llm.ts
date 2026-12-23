@@ -33,7 +33,7 @@ const LABEL: Record<string, string> = {
   mistral: 'Mistral',
   together: 'Together',
   openrouter: 'OpenRouter',
-  magnitude: 'Magnitude',
+  magnitude: 'JevDive Inference',
   ollama: 'Ollama',
   lmstudio: 'LM Studio',
   fireworks: 'Fireworks',

@@ -6,9 +6,10 @@
     <title>JevDive beacon</title>
     <style>
       :root {
-        --listening: oklch(62% 0.15 234);
-        --working: oklch(74% 0.16 70);
-        --muted: oklch(62% 0.02 240);
+        /* Orange at every state: dimmer when the microphone is off, brighter while it hears you. */
+        --listening: oklch(74% 0.19 55);
+        --working: oklch(70% 0.19 45);
+        --muted: oklch(62% 0.12 55);
         --halo: oklch(100% 0 0 / 0.55);
       }
       html,
@@ -28,15 +29,18 @@
         width: 22px;
         height: 22px;
         border-radius: 50%;
-        background: color-mix(in oklch, var(--tone) 80%, transparent);
-        box-shadow: 0 0 0 2px var(--halo), 0 2px 8px oklch(20% 0.04 250 / 0.35);
-        opacity: 0.85;
-        cursor: pointer;
+        background: var(--tone);
+        box-shadow: 0 0 0 2px var(--halo), 0 2px 8px oklch(45% 0.12 55 / 0.45);
+        opacity: 0.92;
+        cursor: grab;
         transition: transform 80ms linear, opacity 160ms ease-out, background-color 160ms ease-out;
         transform: scale(calc(1 + var(--level) * 3));
       }
       .beacon:hover {
         opacity: 1;
+      }
+      .beacon:active {
+        cursor: grabbing;
       }
       .beacon:focus-visible {
         outline: 2px solid var(--listening);

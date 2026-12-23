@@ -60,7 +60,7 @@ LABELS = {
     "groq": "Groq", "mistral": "Mistral", "together": "Together AI", "openrouter": "OpenRouter",
     "fireworks": "Fireworks AI", "deepinfra": "DeepInfra", "github": "GitHub Models",
     "nvidia": "NVIDIA (NIM)",
-    "ollama": "Ollama (on this PC)", "lmstudio": "LM Studio (on this PC)",
+    "ollama": "Ollama (on this PC)", "lmstudio": "LM Studio (on this PC)", "magnitude": "JevDive Inference",
 }
 def _base_url(value) -> str | None:
     """A provider endpoint: http(s) only, since the key is sent there."""
@@ -250,6 +250,8 @@ class Engine:
     quick: Callable[[str], str | None] = lambda text: None  # answers simple commands without the model
     recorder: Any = None  # voice.Recorder, or None when there is no microphone support
     speaker: Any = None  # speech.Speaker, or None when the speak extra is not installed
+    _speech_installing: bool = False  # a Kokoro download is in flight
+    _speech_stop: threading.Event = field(default_factory=threading.Event)
     captions: list[str] = field(default_factory=list)  # spoken so far in this task
     transcribe: Callable[[bytes], str] | None = None
     recording: bool = False
@@ -1001,9 +1003,95 @@ class Engine:
         self.emit({"type": "gate", **{key: value for key, value in result.items() if key != "text"}})
         return result
 
+    # -- speaking back (the Kokoro voice, installed and swapped from Settings, no restart) -------------
+
+    def speech_status(self, _msg: dict) -> dict:
+        """Everything the Speaking back page needs: is it installed, how big, where, which voice."""
+        from jevdive import speech
+
+        installed = speech.kokoro_available()
+        speaker = self.speaker
+        return {
+            "installed": installed,
+            "model": speech.SPEECH_MODEL,
+            "note": speech.SPEECH_MODEL_NOTE,
+            "hardware": speech.hardware_note(),
+            "bytes": speech.disk_bytes(),
+            "total": speech.total_bytes(),
+            "ready": speech.downloaded(),
+            "dir": str(speech.model_dir()),
+            "voice": self.cfg.speaker_voice,
+            "voices": len(speech.voice_pack()),
+            "state": "active" if speaker is not None else ("error" if installed else "missing"),
+            "hushed": not self.cfg.speak_captions,
+            "error": "" if installed else "the speaking extra is not installed",
+        }
+
+    def speech_install(self, _msg: dict) -> dict:
+        """Download Kokoro (≈350 MB, once), then start it: the voice is live when this finishes."""
+        from jevdive import speech
+
+        if self._speech_installing:
+            return {"started": False, "already": True}
+        self._speech_installing = True
+        self._speech_stop = threading.Event()
+
+        def tell(**data: Any) -> None:
+            self.emit({"type": "speech_install", "model": speech.SPEECH_MODEL, **data})
+
+        def work() -> None:
+            try:
+                tell(state="downloading", file="", done=0, total=speech.total_bytes())
+                speech.install(
+                    lambda name, done, total: tell(state="downloading", file=name, done=done, total=total),
+                    lambda: not self._speech_stop.is_set(),
+                )
+                tell(state="installing", file="", done=0, total=0)  # unpacked: the model loads next
+                if self._speak_up():
+                    self.speaker.warm()
+                    tell(state="done", file="", done=speech.disk_bytes(), total=speech.total_bytes())
+                    self.emit({"type": "speech", "state": "active", "voice": self.cfg.speaker_voice})
+                else:
+                    tell(state="error", file="", done=0, total=0, error="Kokoro downloaded but the speaking extra did not import")
+            except Exception as error:
+                log.warning("the speech model did not install", exc_info=True)
+                tell(state="error", file="", done=0, total=0, error=str(error)[:300])
+            finally:
+                self._speech_installing = False
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"started": True}
+
+    def speech_voices(self, _msg: dict) -> dict:
+        """Every voice the installed pack carries, and which one is in use."""
+        from jevdive import speech
+
+        return {"voice": self.cfg.speaker_voice, "voices": speech.voice_rows()}
+
+    def speech_use(self, msg: dict) -> dict:
+        """Make this voice the one JevDive speaks with, now: config saved, model reloaded, Settings hears it."""
+        voice = _voice(msg.get("voice"), self.cfg.speaker_voice)
+        self.cfg.speaker_voice = voice
+        self.save(self.cfg)
+        if self.speaker is None:
+            self._speak_up()
+        if self.speaker is None:
+            raise RuntimeError("Speaking back is not set up yet: install the voice first")
+        self.speaker.restart(voice, lambda state: self.emit({"type": "speech", "state": state, "voice": voice}))
+        return {"voice": voice}
+
+    def _speak_up(self) -> bool:
+        """Have a live voice now (after an install, or a first use): no restart of JevDive needed."""
+        if self.speaker is None:
+            self.speaker = make_speaker(self.cfg)
+        if self.speaker is not None and self.recorder is not None:
+            self.recorder.deaf = lambda: self.speaker.speaking  # the microphone ignores JevDive's own voice
+        return self.speaker is not None
+
     def live_update(self) -> dict | None:
         """What the decision runner polls for live speech text."""
         return self.live_transcript
+
 
     def call_start(self, _msg: dict) -> dict:
         """Open a call: it stays open until the keybind, Esc-Esc or Stop ends it."""
@@ -1603,6 +1691,10 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "stt.hf_search": Engine.stt_hf_search,
     "stt.hf_files": Engine.stt_hf_files,
     "stt.hf_download": Engine.stt_hf_download,
+    "speech.status": Engine.speech_status,
+    "speech.install": Engine.speech_install,
+    "speech.voices": Engine.speech_voices,
+    "speech.use": Engine.speech_use,
     "call.start": Engine.call_start,
     "call.stop": Engine.call_stop,
     "call.status": Engine.call_status,

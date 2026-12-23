@@ -19,8 +19,8 @@ const LEAD: Record<Provider['kind'], string> = {
 };
 const GROUPS: [Provider['kind'], string][] = [
   ['plan', 'A plan you already have'],
-  ['api', 'API key'],
   ['local', 'On this PC'],
+  ['api', 'API key'],
 ];
 const TABS = ['decision', 'llm', 'voice', 'general'] as const;
 type Tab = (typeof TABS)[number];
@@ -83,6 +83,7 @@ function speedLabel(value: number): string {
 
 /** bill_boerst -> Bill Boerst */
 const voiceLabel = (name: string) => name.replace(/(^|_)(\w)/g, (_, gap: string, letter: string) => (gap && ' ') + letter.toUpperCase());
+export { voiceLabel };
 
 // -- tabs ---------------------------------------------------------------------
 
@@ -123,24 +124,6 @@ tabButtons.forEach((button, index) => {
 
 // -- LLM providers ------------------------------------------------------------
 
-function renderVoices(voices: string[], current: string): void {
-  const names = voices.includes(current) ? voices : [current, ...voices];
-  $('.voices__list').replaceChildren(
-    ...names.map((name) => {
-      const label = document.createElement('label');
-      label.className = 'voice';
-      label.dataset.voice = name;
-      const input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'voice';
-      input.value = name;
-      input.checked = name === current;
-      label.append(input, voiceLabel(name));
-      return label;
-    }),
-  );
-}
-
 function renderNav(): void {
   if (!settings) return;
   nav.replaceChildren();
@@ -148,7 +131,11 @@ function renderNav(): void {
     const heading = document.createElement('h3');
     heading.textContent = title;
     nav.append(heading);
-    for (const provider of settings.providers.filter((p) => p.kind === kind)) {
+    // JevDive Inference heads the On this PC group: it is the engine the other local rows are judged against.
+    const group = settings.providers
+      .filter((p) => p.kind === kind)
+      .sort((a, b) => Number(b.id === 'magnitude') - Number(a.id === 'magnitude'));
+    for (const provider of group) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'provider';
@@ -237,7 +224,7 @@ function fitsNowBadge(entry: { device_bytes?: number; loaded?: boolean }, free: 
   const badge = document.createElement('span');
   badge.className = 'badge badge--off mag__tight';
   badge.textContent = `needs ${needed.toFixed(1)} GB, ${free.toFixed(1)} GB free`;
-  badge.title = 'Not enough free VRAM for this model right now (the local decision model or another Magnitude model is using it)';
+  badge.title = 'Not enough free VRAM for this model right now (the local decision model or another JevDive Inference model is using it)';
   return badge;
 }
 
@@ -373,18 +360,18 @@ async function loadMagnitude(): Promise<void> {
       if (state.decision_vram_gb) note.append(` · local decision model using ${state.decision_vram_gb} GB`);
       else note.append(' · no local decision model running');
       if (loaded) note.append(` · ${loaded.name} loaded`);
-    } else if (!state.installed) note.textContent = 'The Magnitude engine is not installed: run Setup to add magnitude-inference.';
+    } else if (!state.installed) note.textContent = 'JevDive Inference is not installed yet: run Setup to add it.';
     const installedList = magBox.querySelector<HTMLUListElement>('.mag__installed')!;
     installedList.replaceChildren(
       ...installed.map((model) => magInstalledRow(model, free)),
-      ...(installed.length ? [] : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'No models installed yet.' : 'Start the Magnitude engine to see its models.' })]),
+      ...(installed.length ? [] : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'No models installed yet.' : 'Start the engine to see its models.' })]),
     );
     const catalogList = magBox.querySelector<HTMLUListElement>('.mag__catalog')!;
     catalogList.replaceChildren(
       ...fits.recommended.map((entry) => magCatalogRow(entry, free)),
       ...(fits.recommended.length
         ? []
-        : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'The engine has not assessed the catalog for this PC yet.' : 'Start the Magnitude engine to see what fits this PC.' })]),
+        : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'The engine has not assessed the catalog for this PC yet.' : 'Start the engine to see what fits this PC.' })]),
     );
     const count = magBox.querySelector<HTMLElement>('.mag__count')!;
     count.textContent = fits.recommended.length
@@ -623,6 +610,14 @@ stopKey.addEventListener('keydown', (event) => {
 });
 
 async function fetchModels(): Promise<void> {
+  // JevDive Inference cannot list anything until its engine is up: say so instead of the engine's own error.
+  if (selected.id === 'magnitude') {
+    const state = (await api.request('magnitude.status').catch(() => null)) as MagnitudeStatus | null;
+    if (!state?.running) {
+      say('Start Engine First', 'error');
+      return;
+    }
+  }
   say('Asking the provider for its models…');
   try {
     const models = (await api.request('models.list', {
@@ -655,8 +650,7 @@ async function load(): Promise<void> {
   $<HTMLInputElement>('#speak_captions').checked = config.speak_captions;
   $<HTMLInputElement>('#speak_captions').disabled = !loaded.can_speak;
   $('#speak_missing').hidden = loaded.can_speak;
-  $('.voices').hidden = !loaded.can_speak;
-  renderVoices(loaded.voices, config.speaker_voice);
+  $('.voices').hidden = !loaded.can_speak && !loaded.voices.length;
   $<HTMLTextAreaElement>('#instructions').value = config.instructions;
   $<HTMLInputElement>('#voice_allow_words').value = config.voice_allow_words ?? '';
   $<HTMLInputElement>('#voice_deny_words').value = config.voice_deny_words ?? '';
@@ -668,7 +662,9 @@ async function load(): Promise<void> {
   if (themeRadio) themeRadio.checked = true;
   select(loaded.providers.find((p) => p.id === config.provider) ?? loaded.providers[0]);
   if (!loaded.ready) say('Pick a provider and save to get started.');
-  void loadSetup();
+  await loadSetup();
+  // Nothing installed yet: land on General so Install everything is the first thing in view.
+  if (setup && setup.components.some((c) => c.kind !== 'later' && c.state !== 'installed')) showTab('general');
   void loadDecision();
   void loadLlmChain();
   void loadVoice();
@@ -711,10 +707,7 @@ async function save(): Promise<void> {
   }
 }
 
-// A click, not a change: choosing the same voice again plays it again.
-$('.voices__list').addEventListener('click', (event) => {
-  if (event.target instanceof HTMLInputElement) api.command('voice.preview', { voice: event.target.value });
-});
+// Voices are the Voice tab's own: voice.ts renders them and swapping one restarts the model there.
 
 // The theme radio previews at once; Save keeps it.
 document.querySelector('.themes__list')!.addEventListener('change', (event) => {
@@ -763,7 +756,11 @@ document.addEventListener('click', (event) => {
     say('Forgotten. The next task starts a new conversation.', 'ok');
   }
   if (action === 'copy') void navigator.clipboard.writeText(selected.sign_in).then(() => say('Copied. Paste it in a terminal.', 'ok'));
-  if (action === 'setup-all') installComponent('all');
+  if (action === 'setup-all') {
+    installComponent('all');
+    // The button is at the top: bring the rows and their progress into view.
+    setupList.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   if (action === 'mag-start') void api.request('magnitude.start').then(() => loadMagnitude());
   if (action === 'mag-stop') void api.request('magnitude.stop').then(() => loadMagnitude());
   if (action === 'mag-refresh') void loadMagnitude();

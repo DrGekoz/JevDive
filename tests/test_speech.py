@@ -189,10 +189,13 @@ def test_a_long_caption_stops_at_the_end_of_a_sentence():
     assert len(text) <= MAX_SPOKEN and text.endswith("sentence.")
 
 
-def test_kokoro_is_the_only_speaking_engine():
+def test_kokoro_is_the_only_speaking_engine(monkeypatch, tmp_path):
     from jevdive import speech
 
-    assert speech.voices_for() is speech.KOKORO_VOICES
+    # Pin the bundled list: on a machine with the voice pack downloaded the answer is the pack instead.
+    monkeypatch.setattr(speech, "_kokoro_dir", lambda: tmp_path)
+    monkeypatch.setattr(speech, "_pack_cache", None)
+    assert speech.voices_for() == speech.KOKORO_VOICES
     assert len(speech.voices_for()) == 28 and "af_heart" in speech.voices_for()
     assert not hasattr(speech, "PocketVoice") and not hasattr(speech, "available_for")
 

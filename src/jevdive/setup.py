@@ -107,7 +107,7 @@ MANIFEST: tuple[Component, ...] = (
     ),
     Component(
         "magnitude-inference",
-        "Magnitude inference engine",
+        "JevDive Inference engine",
         "0.3.48",
         what="Runs local LLMs on the GPU: quant choice, drafter pairing, expert streaming.",
         url=(
@@ -544,7 +544,7 @@ class Setup:
                 return ["-e", f"{repo}[typesafe]"]
         except OSError:
             pass
-        return [f"jevdive=={__version__}[typesafe]"]
+        return [f"jevdive[typesafe]=={__version__}"]
 
     def _install_venv(self, c: Component, progress: Progress) -> None:
         uv = self._uv()

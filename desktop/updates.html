@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"
+    />
+    <title>JevDive update</title>
+  </head>
+  <body class="updates-page">
+    <header class="up-top">
+      <img class="up-top__logo" alt="" width="32" height="32" />
+      <div>
+        <h1 class="up-title">Update available</h1>
+        <p class="up-sub" aria-live="polite"></p>
+      </div>
+    </header>
+
+    <section class="up-actions" hidden>
+      <button type="button" class="btn btn--primary" data-action="install">
+        Update now
+      </button>
+      <a
+        class="btn btn--ghost"
+        data-action="page"
+        href="#"
+        target="_blank"
+        rel="noreferrer"
+        >View on GitHub</a
+      >
+      <button type="button" class="btn" data-action="check">Check again</button>
+      <label class="up-never">
+        <input type="checkbox" data-action="never" />
+        Never show this again
+      </label>
+    </section>
+
+    <p class="up-progress" aria-live="polite" hidden></p>
+    <p class="up-error" role="alert" hidden></p>
+
+    <section class="up-list" aria-label="Release history"></section>
+
+    <footer class="up-foot">
+      <button type="button" class="btn" data-action="close">Close</button>
+    </footer>
+
+    <script type="module" src="/src/ui/updates.ts"></script>
+  </body>
+</html>

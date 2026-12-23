@@ -615,6 +615,11 @@ summary {
   gap: 16px;
 }
 
+/* The install button sits above the list, close to the heading it belongs to. */
+.setup__top {
+  margin: 10px 0 18px;
+}
+
 .setup__total {
   margin: 0;
   font-size: 13px;
@@ -893,4 +898,68 @@ summary {
   background: var(--card);
   color: var(--ink);
   font: inherit;
+}
+
+/* A voice pill is now a name and a language: the pill wraps around both. */
+.voice__name {
+  font-weight: 600;
+}
+
+.voice__meta {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.voice:has(:checked) .voice__meta {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.voice[data-current='true'] {
+  border-color: var(--accent);
+}
+
+.voice:has(:disabled) {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* A group heading inside a model list (Hugging Face under Handy's picks). */
+.dp__group {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Speaking back: the one voice model, its state and its install button. */
+.speech {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 14px;
+  padding: 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.speech .dp__head {
+  align-items: center;
+}
+
+.speech__progress:empty {
+  display: none;
+}
+
+.speech__progress {
+  color: var(--ink-2);
+}
+
+.voices__count:empty {
+  display: none;
 }

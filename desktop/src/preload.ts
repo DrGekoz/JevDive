@@ -5,7 +5,7 @@ const api: JevDiveApi = {
   request: (type, payload = {}) => ipcRenderer.invoke(CHANNELS.request, type, payload),
   command: (type, payload = {}) => ipcRenderer.send(CHANNELS.command, type, payload),
   layout: (mode, height) => ipcRenderer.send(CHANNELS.layout, mode, height),
-  ui: (action) => ipcRenderer.send(CHANNELS.ui, action),
+  ui: (action, payload = {}) => ipcRenderer.send(CHANNELS.ui, action, payload),
   onEvent: (callback) => {
     const listener = (_: IpcRendererEvent, event: EngineEvent) => callback(event);
     ipcRenderer.on(CHANNELS.event, listener);

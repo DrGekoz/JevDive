@@ -23,6 +23,8 @@ const pages = path.join(desktop, '.vite', 'renderer', 'main_window');
 const out = path.resolve(process.argv.at(-1)?.endsWith('captures') ? process.argv.at(-1) : path.join(repo, 'site', 'public', 'captures'));
 
 app.commandLine.appendSwitch('force-device-scale-factor', String(SCALE));
+// Software compositing when the GPU refuses a surface for capture (CAPTURE_NO_GPU=1).
+if (process.env.CAPTURE_NO_GPU) app.disableHardwareAcceleration();
 
 /** What the settings page asks the engine for: the real provider list, as on a fresh install with OpenAI picked. */
 function settingsFixture() {
@@ -31,11 +33,12 @@ function settingsFixture() {
     'import json',
     'from jevdive import bridges, engine, secrets',
     'from jevdive.config import Config',
+    'from jevdive.speech import KOKORO_VOICES',
     'secrets.get_key = lambda provider: None',
     'bridges.shutil.which = lambda exe: exe',
     'cfg = Config(provider="openai")',
     'print(json.dumps({"config": {k: getattr(cfg, k) for k in engine.SETTABLE}, "hotkey": cfg.hotkey,',
-    '                  "can_speak": False, "voices": list(engine.VOICES),',
+    '                  "can_speak": False, "voices": list(KOKORO_VOICES),',
     '                  "providers": engine.providers(), "ready": False}))',
   ].join('\n');
   return JSON.parse(execFileSync(python, ['-c', code], { cwd: repo, encoding: 'utf8' }));
@@ -119,7 +122,7 @@ function window(width, height, transparent) {
     backgroundColor: transparent ? '#00000000' : '#fbf8f1',
     webPreferences: { preload, contextIsolation: true, sandbox: true },
   });
-  win.setOpacity(0);
+  win.setOpacity(Number(process.env.CAPTURE_OPACITY ?? '0')); // 0 is see-through; some GPUs skip painting it, so CAPTURE_OPACITY=0.02 for a real surface
   return win;
 }
 

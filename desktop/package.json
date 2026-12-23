@@ -1,7 +1,7 @@
 {
   "name": "jevdive-desktop",
   "productName": "JevDive",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Tell your computer what to do. JevDive sees the screen and clicks, types and points for you.",
   "keywords": [
@@ -23,7 +23,8 @@
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt --write",
     "typecheck": "tsc --noEmit",
-    "capture": "vite build -c vite.renderer.config.mts --base ./ --outDir .vite/renderer/main_window --emptyOutDir && electron scripts/capture.mjs"
+    "capture": "vite build -c vite.renderer.config.mts --base ./ --outDir .vite/renderer/main_window --emptyOutDir && electron scripts/capture.mjs",
+    "capture:updates": "vite build -c vite.renderer.config.mts --base ./ --outDir .vite/renderer/main_window --emptyOutDir && electron scripts/capture-updates.mjs"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",

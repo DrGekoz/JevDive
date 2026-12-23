@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { Engine, engineCommand } from './engine';
+import { Updater, AUTO_CHECK_MS } from './updates';
 import {
   BAR_MODES,
   CHANNELS,
   ENGINE_COMMANDS,
   ENGINE_REQUESTS,
+  LOCAL_REQUESTS,
   includes,
   UI_ACTIONS,
   type BarMode,
@@ -23,11 +25,12 @@ const BAR_HEIGHT = { min: 72, max: 600 };
 const MAX_TEXT = 20_000;
 const GEOMETRY_KEYS = ['x', 'y', 'x2', 'y2', 'w', 'h'];
 
-type Page = 'bar' | 'overlay' | 'settings' | 'beacon';
+type Page = 'bar' | 'overlay' | 'settings' | 'beacon' | 'updates';
 let bar: BrowserWindow | null = null;
 let beacon: BrowserWindow | null = null;
 let overlay: BrowserWindow | null = null;
 let settings: BrowserWindow | null = null;
+let updatesWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let barMode: BarMode = 'idle';
 let quitting = false; // only Quit, or "Quit JevDive", ends the app; nothing else closes its windows
@@ -140,11 +143,61 @@ function createOverlay(): void {
   });
 }
 
-const BEACON = { size: 40, top: 4 }; // a small dot, top middle of the screen, always there
+const BEACON = { size: 40, top: 4 }; // a small dot, top middle of the screen by default, wherever you drag it after
+const BEACON_PLACE = () => path.join(app.getPath('userData'), 'beacon-position.json'); // lazy: only after ready
+
+/** Where the user last dragged the beacon, clamped to a display that still exists. */
+function beaconPlace(): { x: number; y: number } | null {
+  try {
+    const saved = JSON.parse(fs.readFileSync(BEACON_PLACE(), 'utf8')) as { x?: number; y?: number };
+    if (typeof saved.x !== 'number' || typeof saved.y !== 'number') return null;
+    const area = screen.getDisplayNearestPoint({ x: Math.round(saved.x), y: Math.round(saved.y) }).workArea;
+    const x = Math.min(Math.max(Math.round(saved.x), area.x), area.x + area.width - BEACON.size);
+    const y = Math.min(Math.max(Math.round(saved.y), area.y), area.y + area.height - BEACON.size);
+    return { x, y };
+  } catch {
+    return null;
+  }
+}
 
 function placeBeacon(): void {
   const area = screen.getPrimaryDisplay().workArea;
-  beacon?.setBounds({ width: BEACON.size, height: BEACON.size, x: Math.round(area.x + (area.width - BEACON.size) / 2), y: area.y + BEACON.top });
+  const saved = beaconPlace();
+  beacon?.setBounds({
+    width: BEACON.size,
+    height: BEACON.size,
+    x: saved ? saved.x : Math.round(area.x + (area.width - BEACON.size) / 2),
+    y: saved ? saved.y : area.y + BEACON.top,
+  });
+}
+
+let beaconDragTimer: NodeJS.Timeout | undefined;
+let beaconDragOffset = { x: 0, y: 0 };
+
+/** Follow the mouse cursor until the beacon renderer says the drag ended (a click never starts one). */
+function dragBeacon(pointer: { x?: number; y?: number }): void {
+  if (!beacon || beaconDragTimer) return;
+  const cursor = screen.getCursorScreenPoint();
+  const at = beacon.getBounds();
+  const start = typeof pointer.x === 'number' && typeof pointer.y === 'number' ? { x: pointer.x, y: pointer.y } : cursor;
+  beaconDragOffset = { x: start.x - at.x, y: start.y - at.y };
+  beaconDragTimer = setInterval(() => {
+    if (!beacon || beacon.isDestroyed()) return stopBeaconDrag();
+    const now = screen.getCursorScreenPoint();
+    beacon.setPosition(Math.round(now.x - beaconDragOffset.x), Math.round(now.y - beaconDragOffset.y));
+  }, 16);
+}
+
+function stopBeaconDrag(): void {
+  if (beaconDragTimer) clearInterval(beaconDragTimer);
+  beaconDragTimer = undefined;
+  if (!beacon || beacon.isDestroyed()) return;
+  const at = beacon.getBounds();
+  try {
+    fs.writeFileSync(BEACON_PLACE(), JSON.stringify({ x: at.x, y: at.y }));
+  } catch {
+    // A read-only userData folder only costs us the remembered place.
+  }
 }
 
 function createBeacon(): void {
@@ -251,25 +304,40 @@ function openSettings(): void {
   });
 }
 
+function trayMenu(): Menu {
+  const status = updater.status();
+  return Menu.buildFromTemplate([
+    { label: 'Open JevDive', click: () => showBar() },
+    { label: 'Settings', click: openSettings },
+    {
+      label: updater.label(),
+      click: () => {
+        openUpdates(); // the window shows the saved changelogs straight away
+        if (!status.available && status.state !== 'checking') void updater.check(false);
+      },
+    },
+    {
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: startsWithWindows(),
+      enabled: installed, // a copy that is not installed has nothing to start
+      click: (item) => setStartWithWindows(item.checked),
+    },
+    { type: 'separator' },
+    { label: 'Quit JevDive', click: () => app.quit() },
+  ]);
+}
+
+/** The update item's label follows the check: "Check for updates…" or "Update available — v0.7.0". */
+function refreshTray(): void {
+  tray?.setContextMenu(trayMenu());
+}
+
 function createTray(): void {
   const image = nativeImage.createFromPath(asset('tray.png')).resize({ width: 16, height: 16 });
   tray = new Tray(image);
   tray.setToolTip('JevDive');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open JevDive', click: () => showBar() },
-      { label: 'Settings', click: openSettings },
-      {
-        label: 'Start with Windows',
-        type: 'checkbox',
-        checked: startsWithWindows(),
-        enabled: installed, // a copy that is not installed has nothing to start
-        click: (item) => setStartWithWindows(item.checked),
-      },
-      { type: 'separator' },
-      { label: 'Quit JevDive', click: () => app.quit() },
-    ]),
-  );
+  refreshTray();
   tray.on('click', () => showBar());
 }
 
@@ -287,6 +355,42 @@ function toDip(event: EngineEvent): EngineEvent {
     args.geom = geom;
   }
   return { ...event, args };
+}
+
+/** The GitHub release check: main answers this itself, so it works with the engine down. */
+const updater = new Updater({
+  current: app.getVersion(),
+  dir: () => app.getPath('userData'),
+  canInstall: process.platform === 'win32' && installed,
+  emit: (status) => deliver(updatesWindow, { type: 'updates', ...status }),
+  open: () => openUpdates(),
+  quit: () => {
+    quitting = true; // the installer takes over: windows close for real this time
+    app.quit();
+  },
+  onState: () => refreshTray(),
+});
+
+function openUpdates(): void {
+  if (updatesWindow) {
+    updatesWindow.show();
+    updatesWindow.focus();
+    deliver(updatesWindow, { type: 'updates', ...updater.status() });
+    return;
+  }
+  updatesWindow = create(
+    { width: 640, height: 740, minWidth: 520, minHeight: 480, title: 'JevDive update', autoHideMenuBar: true, backgroundColor: themeBg() },
+    'updates',
+  );
+  updatesWindow.once('ready-to-show', () => {
+    updatesWindow?.show();
+    updatesWindow?.focus();
+    deliver(updatesWindow, { type: 'updates', ...updater.status() });
+  });
+  updatesWindow.on('closed', () => {
+    updatesWindow = null;
+    updater.markSeen(); // closing the popup stops it reopening by itself for that version
+  });
 }
 
 function route(event: EngineEvent): void {
@@ -310,8 +414,10 @@ function route(event: EngineEvent): void {
     case 'theme': // the engine's saved theme: every window that paints with the shared tokens follows it
       theme = String(event.theme ?? 'paper');
       settings?.setBackgroundColor(themeBg());
+      updatesWindow?.setBackgroundColor(themeBg());
       deliver(bar, event);
       deliver(settings, event);
+      deliver(updatesWindow, event);
       return;
     case 'ready':
       if (!event.ready) openSettings();
@@ -349,7 +455,16 @@ function fromApp(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
 
 function listen(): void {
   ipcMain.handle(CHANNELS.request, (event, type: unknown, body: unknown) => {
-    if (!fromApp(event) || !includes(ENGINE_REQUESTS, type)) throw new Error('not allowed');
+    if (!fromApp(event)) throw new Error('not allowed');
+    // The update checker lives in this process; everything else is the engine's.
+    if (includes(LOCAL_REQUESTS, type)) {
+      if (type === 'updates.status') return updater.status();
+      if (type === 'updates.check') return updater.check(true);
+      if (type === 'updates.install') return updater.install();
+      if (type === 'updates.never') return updater.setNever(payload(body).never === true);
+      throw new Error('not allowed');
+    }
+    if (!includes(ENGINE_REQUESTS, type)) throw new Error('not allowed');
     return engine.request(type, payload(body));
   });
   ipcMain.on(CHANNELS.command, (event, type: unknown, body: unknown) => {
@@ -364,12 +479,17 @@ function listen(): void {
     if (!fromApp(event) || event.sender !== bar?.webContents) return;
     if (includes(BAR_MODES, mode) && typeof height === 'number' && Number.isFinite(height)) layoutBar(mode, height);
   });
-  ipcMain.on(CHANNELS.ui, (event, action: unknown) => {
+  ipcMain.on(CHANNELS.ui, (event, action: unknown, payload: unknown) => {
     if (!fromApp(event) || !includes(UI_ACTIONS, action)) return;
+    const data = (typeof payload === 'object' && payload ? payload : {}) as { x?: number; y?: number };
     if (action === 'bar:show') showBar();
     if (action === 'bar:hide') bar?.hide();
     if (action === 'settings:open') openSettings();
     if (action === 'settings:close') settings?.close();
+    if (action === 'updates:open') openUpdates();
+    if (action === 'updates:close') updatesWindow?.close();
+    if (action === 'beacon:drag-start' && event.sender === beacon?.webContents) dragBeacon(data);
+    if (action === 'beacon:drag-end') stopBeaconDrag();
   });
 }
 
@@ -392,7 +512,13 @@ void app.whenReady().then(() => {
   createBeacon();
   screen.on('display-metrics-changed', placeBeacon);
   startWithWindowsOnFirstRun();
+  updater.init(); // saved changelogs and "never show again" before the tray draws its label
   createTray();
   engine.on('event', route);
   engine.start();
+  // Ask GitHub shortly after start, then every six hours while the popup is not muted.
+  setTimeout(() => void updater.check(true), 5_000);
+  setInterval(() => {
+    if (!updater.status().never) void updater.check(true);
+  }, AUTO_CHECK_MS);
 });
