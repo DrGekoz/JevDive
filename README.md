@@ -46,6 +46,25 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 - **Local, offline, no account.** GPU-only local decision models, a bundled Magnitude engine for local vision LLMs, local STT and Kokoro - the only thing that ever needs cloud keys is the cloud provider you add yourself.
 - **When it is about to do something irreversible** (send, post, pay, submit, delete) it stops and waits for Allow, by click or by saying "granted".
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/settings-llm.png" width="49%" alt="LLM tab: JevDive Inference with VRAM headroom and Start engine">
+  <img src="docs/screenshots/settings-llm-models.png" width="49%" alt="LLM tab: recommended local models with dot-point stat bars">
+</p>
+<p align="center">
+  <img src="docs/screenshots/settings-llm-provider.png" width="49%" alt="LLM tab: Model field beside Fetch models and Add to chain, with the Vision tick">
+  <img src="docs/screenshots/settings-voice-download.png" width="49%" alt="Voice and STT tab: speech models with stat bars and a download in progress">
+</p>
+<p align="center">
+  <img src="docs/screenshots/settings-voice-models.png" width="49%" alt="Voice and STT tab: more speech models, each with its own bar and percentage while downloading">
+  <img src="docs/screenshots/settings-decision-download.png" width="49%" alt="Decision Model tab: Kev model downloads with a progress bar and percentage on the card">
+</p>
+<p align="center">
+  <img src="docs/screenshots/settings-general.png" width="49%" alt="General tab: hotkey, cursor speed and instructions">
+  <img src="docs/screenshots/settings-general-setup.png" width="49%" alt="General tab: the Setup component list and its versions">
+</p>
+
 ## Stats
 
 **JevDive itself** (v0.6.0, `git rev-list --count HEAD` = 49 commits, 11 tagged releases):
