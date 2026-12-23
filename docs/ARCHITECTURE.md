@@ -39,7 +39,7 @@ src/jevdive/
                 native_roles.py (eligible UIA controls, stable IDs, risk phrases),
                 action_policy.py + regions.py (capture-bound visual regions),
                 driver.py (cua-driver over MCP stdio), runner.py (DecisionRunner)
-  setup.py      managed venv + pinned llama-server (CUDA build + CUDA DLLs) and cua-driver under the app data dir
+  setup.py      managed venv + pinned llama-server (CUDA build + CUDA DLLs) and cua-driver under the app data dir (%LOCALAPPDATA%\\JevDiveData on Windows, outside the Squirrel install folder)
   gpu.py        the GPU-only rule: nvidia-smi detection, CUDA llama-server check, launch arguments
                 (--device CUDA0 --gpu-layers 99, flash attention, KV cache type, drafter speculation)
   magnitude.py  the local LLM engine (JevDive's own magnitude-inference on 127.0.0.1:10101/v1 + its API:

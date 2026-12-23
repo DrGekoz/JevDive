@@ -12,7 +12,7 @@ import pytest
 
 from jevdive.config import Config
 from jevdive.engine import Engine
-from jevdive.setup import MANIFEST, Component, Setup, SetupError, data_dir
+from jevdive.setup import MANIFEST, Component, Setup, SetupError, data_dir, migrate_legacy
 
 TOOL = b"MZ fake tool binary" * 50
 
@@ -337,7 +337,54 @@ def test_data_dir_honours_jevdive_data(monkeypatch, tmp_path):
     monkeypatch.setenv("JEVDIVE_DATA", str(tmp_path / "env"))
     assert data_dir() == tmp_path / "env"
     monkeypatch.delenv("JEVDIVE_DATA")
-    assert data_dir().name == "JevDive"
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    expected = "JevDiveData" if sys.platform == "win32" else "JevDive"
+    assert data_dir() == tmp_path / "Local" / expected
+
+
+def test_data_dir_on_windows_is_outside_the_installer_folder(monkeypatch, tmp_path):
+    """Squirrel wipes %LOCALAPPDATA%\\JevDive on every setup, so no data may live there."""
+    monkeypatch.delenv("JEVDIVE_DATA", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    root = data_dir()
+    if sys.platform == "win32":
+        assert root == tmp_path / "JevDiveData"
+        assert root.parent == tmp_path and root.name != "JevDive"
+
+
+def test_migrate_legacy_moves_the_old_data_root(tmp_path):
+    legacy, root = tmp_path / "JevDive", tmp_path / "JevDiveData"
+    (legacy / "tools" / "uv").mkdir(parents=True)
+    (legacy / "tools" / "uv" / "uv.exe").write_bytes(b"uv")
+    (legacy / "venv" / "Scripts").mkdir(parents=True)
+    (legacy / "venv" / "Scripts" / "python.exe").write_bytes(b"py")
+    (legacy / "models").mkdir()
+    (legacy / "setup.json").write_text("{}", encoding="utf-8")
+    (legacy / "app-0.7.0").mkdir()  # Squirrel's own files stay behind
+
+    moved = migrate_legacy(legacy, root)
+    assert sorted(moved) == ["models", "setup.json", "tools", "venv"]
+    assert (root / "setup.json").read_text(encoding="utf-8") == "{}"
+    assert (root / "tools" / "uv" / "uv.exe").read_bytes() == b"uv"
+    assert (root / "venv" / "Scripts" / "python.exe").is_file()
+    assert not (legacy / "tools").exists() and not (legacy / "setup.json").exists()
+    assert (legacy / "app-0.7.0").is_dir()
+    assert migrate_legacy(legacy, root) == []  # second run has nothing left to do
+
+
+def test_migrate_legacy_leaves_a_root_already_in_use(tmp_path):
+    legacy, root = tmp_path / "JevDive", tmp_path / "JevDiveData"
+    (legacy / "tools").mkdir(parents=True)
+    (legacy / "setup.json").write_text("{}", encoding="utf-8")
+    root.mkdir()
+    (root / "setup.json").write_text("{}", encoding="utf-8")
+    assert migrate_legacy(legacy, root) == []
+    assert (legacy / "tools").is_dir()
+
+
+def test_migrate_legacy_without_an_old_folder_does_nothing(tmp_path):
+    assert migrate_legacy(tmp_path / "missing", tmp_path / "root") == []
+    assert not (tmp_path / "root").exists()
 
 
 def test_engine_exposes_setup_status_and_install(tmp_path, server):

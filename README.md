@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.8.0" src="https://img.shields.io/badge/status-v0.8.0-12100e">
+  <img alt="status v0.8.1" src="https://img.shields.io/badge/status-v0.8.1-12100e">
 </p>
 
 ---
@@ -141,7 +141,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 | **v0.5.6** | A local decision-model GGUF is read at its header before llama-server gets it - a stub, a half-written download or an HTML error page is refused up front with the exact bytes missing; the drafter is checked the same way and `jevdive doctor` reports every local model file |
 | **v0.6.0** | The LLM tab becomes the vision planner: only image-capable providers and models are offered, the tab states whether the active model reads images and why not, `llm.vision` and `llm.compose` answer capability and composed text against a screenshot, and an image request is refused by name instead of answered from text |
 | **v0.7.0** | JevDive updates itself: it watches GitHub releases, shows "Update available — v0.7.0" in the tray, opens a window with every release's changelog, and on an installed Windows copy downloads the setup, checks its SHA-256, installs it and reopens the new version |
-| **v0.8.0** (this release) | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
+| **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
+| **v0.8.1** (this release) | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 
 ## Future Updates
 
@@ -174,7 +175,7 @@ pip install -e ".[dev,typesafe]"   # dev = pytest; typesafe = the TypeSafe Jev S
 jevdive init --provider openai        # provider setup
 jevdive doctor --ping                 # checks screen capture, input, key, model
 jevdive setup                         # shows the managed environment (venv, llama-server, cua-driver)
-jevdive setup install                 # installs or repairs it in %LOCALAPPDATA%\JevDive
+jevdive setup install                 # installs or repairs it in %LOCALAPPDATA%\JevDiveData
 
 jevdive decide "press Seven" --provider mock                       # one decision-loop task on the focused window
 jevdive decide "press Nine" --provider kev --base-url http://127.0.0.1:8010   # same, answered by a local Kev-4B llama-server
@@ -208,7 +209,7 @@ npm start
 ```
 
 The engine lives in `.venv`; set `JEVDIVE_PYTHON` to use another interpreter.
-`jevdive setup` keeps its own copy of the environment and tools in `%LOCALAPPDATA%\JevDive` (`JEVDIVE_DATA` overrides it), separate from the system Python.
+`jevdive setup` keeps its own copy of the environment and tools in `%LOCALAPPDATA%\JevDiveData` (`JEVDIVE_DATA` overrides it), separate from the system Python and outside the installer's folder, which Squirrel wipes on every setup.
 `JEVDIVE_*` environment variables override the config file, which lives in `~/.jevdive/config.json`.
 
 ## How it fits together

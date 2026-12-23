@@ -3,6 +3,19 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.8.1 - 2026-12-23
+
+### Fixed
+
+* Installing or updating with JevDiveSetup.exe no longer deletes JevDive's environment. Squirrel's
+  setup empties the folder it installs into before it copies the new version in ("Install path
+  already exists, burning it to the ground"), and the data root used to be that same folder
+  (`%LOCALAPPDATA%\JevDive`): every installer run took the venv, `tools/` (`uv`, `llama-server`,
+  `magnitude-inference`, `cua-driver`, `jevdive-stt`), every downloaded model and `setup.json`
+  with it, which is why a fresh install had to download 2 GB again after each update. The Windows
+  data root is `%LOCALAPPDATA%\JevDiveData`, a sibling folder the installer never touches;
+  `migrate_legacy()` moves anything a packaged older version left in the old folder over once.
+
 ## 0.8.0 - 2026-12-23
 
 ### Added

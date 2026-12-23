@@ -1,7 +1,7 @@
 """JevDive's managed environment: a private Python venv plus pinned, checksum-verified binaries.
 
-Everything lives under one folder (``JEVDIVE_DATA``, by default ``%LOCALAPPDATA%\\JevDive``
-on Windows) so a fresh machine can reach a working state from Setup in Settings without
+Everything lives under one folder (``JEVDIVE_DATA``, by default ``%LOCALAPPDATA%\\JevDiveData``
+on Windows - outside the installer folder, which Squirrel wipes on every setup) so a fresh machine can reach a working state from Setup in Settings without
 touching the system Python or PATH. Downloads resume from a ``.part`` file and are only
 unpacked once their SHA-256 matches the pin below.
 """
@@ -35,18 +35,72 @@ USER_AGENT = "JevDive"
 Progress = Callable[..., None]  # keyword: state, done, total, text
 
 
+LEGACY_ENTRIES = (
+    "setup.json",
+    "tools",
+    "venv",
+    "cache",
+    "downloads",
+    "models",
+    "magnitude",
+    "python",
+    "packages",
+)
+
+
+def migrate_legacy(legacy: Path, root: Path) -> list[str]:
+    """Move app data an older version kept inside the installer's folder into ``root``.
+
+    Squirrel's JevDiveSetup.exe deletes the whole folder it installs into ("burning it to the
+    ground") before copying a new version in. The data root used to be that same folder
+    (``%LOCALAPPDATA%\\JevDive``), so every manual installer run took the venv, every tool and
+    every downloaded model with it. The Windows data root is ``%LOCALAPPDATA%\\JevDiveData`` now,
+    a sibling the installer never touches; whatever still sits in the old folder is moved across
+    once, and an old folder that is already empty or has no setup.json is left alone.
+    """
+    moved: list[str] = []
+    try:
+        legacy, root = Path(legacy), Path(root)
+        if legacy == root or not legacy.is_dir():
+            return moved
+        if (root / "setup.json").is_file():
+            return moved  # this root is already in use: leave the old folder alone
+        for name in LEGACY_ENTRIES:
+            source = legacy / name
+            target = root / name
+            if not source.exists() or target.exists():
+                continue
+            try:
+                root.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(source), str(target))
+            except OSError:
+                continue
+            moved.append(name)
+    except OSError:
+        pass
+    return moved
+
+
 def data_dir() -> Path:
-    """Where JevDive keeps its managed environment."""
+    """Where JevDive keeps its managed environment.
+
+    On Windows the root sits beside the Squirrel install folder (``%LOCALAPPDATA%\\JevDive``),
+    not inside it: JevDiveSetup.exe wipes the folder it installs into, and that used to take the
+    venv, the tools and every model with it on each update. A packaged engine moves anything an
+    older version left in the install folder over to the new root once (``migrate_legacy``).
+    """
     override = os.environ.get("JEVDIVE_DATA")
     if override:
         return Path(override).expanduser()
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return base / "JevDive"
+        root = base / "JevDiveData"
+        if getattr(sys, "frozen", False):  # only the installed app: a checkout never moves real data
+            migrate_legacy(base / "JevDive", root)
+        return root
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "JevDive"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "JevDive"
 
 
 @dataclass(frozen=True)
