@@ -46,7 +46,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default: J
 | **v0.5.1** | Context gate confidence threshold in Settings (default 0.6) |
 | **v0.5.2** | Kokoro is the only speaking engine: the Pocket TTS path and PyTorch are gone, `speak` installs kokoro-onnx, a config from the Pocket era still loads |
 | **v0.5.3** | Speech models from Hugging Face: the GGUF header is read over HTTP and only a transcribe.cpp architecture can be downloaded (an incompatible file is refused); the sidecar's stderr is drained; the sidecar model and the API transcription model are separate settings |
-| **v0.5.4** (this release) | The Decision Model tab is live: Hugging Face model search and checksum-verified downloads, the default chain Jev -> local Kev-4B -> Kev-0.8B, a watchdog that restarts a crashed Kev server once, falls back to Kev-0.8B, then reports it unhealthy, and Test against the real providers |
+| **v0.5.4** | The Decision Model tab is live: Hugging Face model search and checksum-verified downloads, the default chain Jev -> local Kev-4B -> Kev-0.8B, a watchdog that restarts a crashed Kev server once, falls back to Kev-0.8B, then reports it unhealthy, and Test against the real providers |
+| **v0.5.5** (this release) | The Magnitude panel works against JevDive's own engine: recommendations come from the engine's assessment of the catalog for this GPU (sorted by estimated decode speed, with size, context and GPU/RAM/disk placement), loaded state from its instances, download-then-load in one action, free VRAM measured live so a model that will not fit the local decision model is refused up front, and the LLM switching away unloads it |
 
 v0.5.0 completed the first design pass: every feature in the design spec now ships.
 
