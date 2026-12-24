@@ -256,21 +256,34 @@ def test_a_download_that_was_cancelled_stops_and_keeps_its_part(monkeypatch, tmp
 
 
 def test_the_model_download_command_reports_progress_and_finishes(monkeypatch, tmp_path):
+    import threading
+
     body = b"GGUF" * 500
-    monkeypatch.setattr(decision_tab.urllib.request, "urlopen", lambda request, timeout=60: _Response(body))
+    gate = threading.Event()  # holds the worker's first block until the test is listening
+
+    class _Gated(_Response):
+        def read(self, n=-1):
+            gate.wait(30)
+            return super().read(n)
+
+    monkeypatch.setattr(decision_tab.urllib.request, "urlopen", lambda request, timeout=60: _Gated(body))
     cfg = Config(model="m", kev_models_dir=str(tmp_path))
     shell = Shell(cfg=cfg)
     shell.send(type="models.download", id=1, repo="org/repo", filename="model.gguf", sha256=hashlib.sha256(body).hexdigest())
     assert shell.reply_to(1)["ok"]
+    # Release the worker only once the reply has been read: on a loaded Linux runner the download
+    # used to finish before the first event was pulled, so states stayed empty and states[-1] raised.
+    gate.set()
     states = []
     for _ in range(20):
         try:
-            states.append(shell.next("download", timeout=2)["state"])
+            states.append(shell.next("download", timeout=5)["state"])
         except AssertionError:
             break
         if states[-1] == "done":
             break
-    assert states[-1] in ("downloading", "done") and (tmp_path / "model.gguf").exists()
+    assert states, "the download reported no events"
+    assert "downloading" in states and states[-1] == "done" and (tmp_path / "model.gguf").exists()
 
 
 def test_the_model_download_command_reports_a_bad_checksum_as_an_error(monkeypatch, tmp_path):

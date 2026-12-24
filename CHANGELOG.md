@@ -3,6 +3,21 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.7 - 2026-12-24
+
+### Changed
+
+* The release workflow runs on Node 24 actions (`checkout@v7`, `setup-python@v7`, `setup-node@v7`,
+  `upload-artifact@v7`, `action-gh-release@v3`), so a run no longer carries the Node 20 deprecation
+  warnings; the website workflow moved with them (`upload-pages-artifact@v5`, `deploy-pages@v5`).
+
+### Fixed
+
+* The Kev model download test no longer races on a loaded runner: the fake response holds its first
+  block until the test is listening, so the download cannot finish before its first event is read.
+* The 0.9.5 changelog no longer claims the app asks Setup to refresh `jevdive-stt` and `venv`; it
+  only lists them as not installed for you to install.
+
 ## 0.9.6 - 2026-12-24
 
 ### Fixed
@@ -20,9 +35,9 @@ Newest first. Anything older than the first entry here lives in the GitHub relea
   Voice & STT voice install could never finish. `packaging/build_engine.ps1` now builds from
   `.[voice,speak]` and bundles `kokoro_onnx`, `phonemizer` and `espeakng_loader` (its phoneme data
   and `espeak-ng.dll`), so the bundled engine can import Kokoro and speak.
-* The upgrading app asks Setup to refresh the two components whose version moved: the bundled
-  `jevdive-stt` (the portable, non-AVX-512 sidecar build) and the `venv`; installing them from the
-  Setup list leaves every component green on 0.9.5.
+* The two components whose version moved, the bundled `jevdive-stt` (the portable, non-AVX-512
+  sidecar build) and the `venv`, show as not installed in Setup after an upgrade; installing them
+  from the Setup list leaves every component green on 0.9.5.
 
 ## 0.9.4 - 2026-12-24
 
