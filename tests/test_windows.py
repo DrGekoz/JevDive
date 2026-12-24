@@ -36,6 +36,16 @@ def clock():
     return FakeTime()
 
 
+@pytest.fixture(autouse=True)
+def windows_supported(monkeypatch, request):
+    """`wait_for_app` returns None off Windows: stand the platform up for the fake-window tests.
+
+    test_nothing_is_enumerated_off_windows is the one that wants the real answer.
+    """
+    if request.node.name != "test_nothing_is_enumerated_off_windows":
+        monkeypatch.setattr(windows, "supported", lambda: True)
+
+
 def test_a_new_window_is_found_and_brought_to_the_front(monkeypatch, clock):
     before = {OLD.handle: OLD}
     monkeypatch.setattr(windows, "enumerate_windows", frames([OLD], [OLD, app(7, "Untitled - Notepad")]))

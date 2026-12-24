@@ -580,7 +580,16 @@ def test_the_manifest_pins_python_313_and_a_cuda_torch_wheel_for_kev():
     assert "/jaredpalmer/kev" in KEV_TARGET
 
 
-def test_installing_the_kev_runtime_builds_one_python_313_environment(tmp_path):
+def a_uv_on_path(monkeypatch, tmp_path):
+    """uv is only needed to build the engine venv; CI runners have no uv, so stand one in."""
+    uv = tmp_path / ("uv.exe" if sys.platform == "win32" else "uv")
+    uv.write_text("")
+    monkeypatch.setattr(setup_py.shutil, "which", lambda name, *a, **k: str(uv) if name == "uv" else None)
+    return uv
+
+
+def test_installing_the_kev_runtime_builds_one_python_313_environment(tmp_path, monkeypatch):
+    a_uv_on_path(monkeypatch, tmp_path)
     wheel_name = "torch-2.8.0+cu128-cp313-cp313-win_amd64.whl"
     c = Component("torch", "PyTorch (CUDA)", "2.8.0+cu128", url=f"https://example.test/{wheel_name.replace('+', '%2B')}", sha256="ab" * 32, size=4, kind="torch")
     root = tmp_path / "root"
@@ -610,7 +619,8 @@ def test_torch_needs_the_kev_runtime_first(tmp_path):
     assert results[0]["ok"] is False and "Kev runtime" in results[0]["error"]
 
 
-def test_installing_kev_shells_out_to_uv_and_checks_the_import(tmp_path):
+def test_installing_kev_shells_out_to_uv_and_checks_the_import(tmp_path, monkeypatch):
+    a_uv_on_path(monkeypatch, tmp_path)
     c = Component("kev", "Kev (local decision model)", "0.1.0", kind="kev")
     root = tmp_path / "root"
     python = root / "kev" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
