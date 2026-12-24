@@ -14,6 +14,7 @@ const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>
 const root = $('.bar');
 const card = $('.card');
 const heard = $('.heard');
+const typeBox = $<HTMLInputElement>('.ask__type');
 const context = $('.context');
 const feed = $('.feed');
 const confirmBox = $('.confirm');
@@ -41,7 +42,23 @@ function setListening(on: boolean): void {
     if (!on) mic.style.setProperty('--level', '0');
   }
   heard.dataset.hint = on ? HINTS.listening : HINTS.muted;
+  // typing is the quiet way in: the box shows while the microphone is off, and takes the keys
+  typeBox.hidden = on;
+  if (!on) setTimeout(() => typeBox.focus(), 0);
 }
+
+function submitTyped(): void {
+  const text = typeBox.value.trim();
+  if (!text) return;
+  typeBox.value = '';
+  api.command('task.run', { text }); // the same path the microphone feeds: the task starts at once
+}
+
+typeBox.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  submitTyped();
+});
 
 function startWorking(): void {
   clearRun();

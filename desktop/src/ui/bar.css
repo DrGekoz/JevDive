@@ -39,6 +39,24 @@ body.bar-page {
   flex: none;
 }
 
+/* the typed task: shown when the microphone is off, so JevDive can still be driven by hand */
+.ask__type {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+.ask__type:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* what JevDive heard; before anything is said, a hint */
 .heard {
   flex: 1;

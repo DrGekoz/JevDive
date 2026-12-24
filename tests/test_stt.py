@@ -152,10 +152,11 @@ def test_a_clean_exit_has_no_error(monkeypatch):
 class FakeSidecar:
     instances: list["FakeSidecar"] = []
 
-    def __init__(self, model, *, on_event=None, binary_path=None):
+    def __init__(self, model, *, on_event=None, binary_path=None, extra_args=()):
         self.model = model
         self.on_event = on_event or (lambda event: None)
         self.binary_path = binary_path
+        self.extra_args = tuple(extra_args)
         self.started = False
         self.stopped = False
         self.selected: list[str] = []
@@ -217,6 +218,50 @@ def test_start_needs_a_model_and_starts_the_sidecar(tmp_path, monkeypatch):
     reply = call(engine, events, {"type": "stt.start", "model": "parakeet-unified-en-0.6b"})
     assert reply["ok"] is True and reply["result"]["running"] is True
     assert engine.cfg.stt_model == "parakeet-unified-en-0.6b" and saved[-1].stt_model == "parakeet-unified-en-0.6b"
+
+
+def test_autostart_brings_the_sidecar_up_on_the_downloaded_model(tmp_path, monkeypatch):
+    (tmp_path / "parakeet-unified-en-0.6b-Q8_0.gguf").write_bytes(b"x")
+    monkeypatch.setattr(stt_sidecar, "Sidecar", FakeSidecar)
+    FakeSidecar.instances.clear()
+    engine, _events, _saved = engine_shell(tmp_path)
+    result = engine.stt_autostart()
+    assert result["running"] is True and result["model"] == "parakeet-unified-en-0.6b"
+    assert engine.cfg.stt_model == "parakeet-unified-en-0.6b"
+    again = engine.stt_autostart()  # already up: no second sidecar
+    assert len(FakeSidecar.instances) == 1 and again["running"] is True
+
+
+def test_the_sidecar_is_told_the_models_dir_the_engine_downloads_into(tmp_path, monkeypatch):
+    (tmp_path / "parakeet-unified-en-0.6b-Q8_0.gguf").write_bytes(b"x")
+    monkeypatch.setattr(stt_sidecar, "Sidecar", FakeSidecar)
+    FakeSidecar.instances.clear()
+    engine, _events, _saved = engine_shell(tmp_path)
+    engine.stt_autostart()
+    # jevdive-stt's own default is <localappdata>/JevDive/models/stt, not JevDiveData:
+    # the engine always hands it the directory it downloads into
+    assert FakeSidecar.instances[-1].extra_args == ("--models-dir", str(engine._stt_dir()))
+
+
+def test_autostart_withnothing_downloaded_starts_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(stt_sidecar, "Sidecar", FakeSidecar)
+    FakeSidecar.instances.clear()
+    engine, _events, _saved = engine_shell(tmp_path)
+    assert engine.stt_autostart()["running"] is False
+    assert FakeSidecar.instances == []
+
+
+def test_the_sidecar_is_the_ear_and_mute_only_silences_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(stt_sidecar, "Sidecar", FakeSidecar)
+    FakeSidecar.instances.clear()
+    engine, _events, _saved = engine_shell(tmp_path)
+    engine.stt_start({"model": "parakeet-unified-en-0.6b"})
+    sidecar = FakeSidecar.instances[-1]
+    assert engine.listening() is True
+    engine.voice_stop({"cancel": True})
+    assert engine.listening() is False and sidecar.running() is True
+    engine.voice_start({})
+    assert engine.listening() is True
 
 
 def test_start_stops_the_previous_sidecar_before_starting_another(tmp_path, monkeypatch):

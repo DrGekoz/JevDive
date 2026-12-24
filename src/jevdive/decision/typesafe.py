@@ -37,7 +37,7 @@ class TypeSafeDecisionModel:
             except ImportError as error:  # not installed: a setup failure, so the chain moves on
                 raise OpenJevError("missing_base_url", "the TypeSafe SDK is not installed (pip install typesafe_sdk)") from error
             try:
-                client = TypeSafeClient()
+                client = _client_from_stored_key()
                 self._client = client.__enter__() if hasattr(client, "__enter__") else client
                 self._owned = True
             except Exception as error:
@@ -59,10 +59,23 @@ class TypeSafeDecisionModel:
         except ImportError as error:
             raise OpenJevError("missing_base_url", "the TypeSafe SDK is not installed (pip install typesafe_sdk)") from error
         client = self._connect()
+        state: dict[str, Any] = {
+            "observation": json.dumps(request.provider_observation(), separators=(",", ":"), ensure_ascii=False)
+        }
+        extra: dict[str, Any] = {}
+        image = getattr(request, "screenshot", None)
+        if image:  # Jev with images (experimental): the screen as `screen` in the state
+            try:
+                from typesafe_sdk import Image
+            except ImportError as error:
+                raise OpenJevError("missing_base_url", "the TypeSafe SDK has no Image support: update typesafe_sdk") from error
+            state["screen"] = Image(image)
+            extra["extra_headers"] = {"TypeSafe-Danger-Zone-Images": "true"}
         try:
             response = client.system_one(
-                state={"observation": json.dumps(request.provider_observation(), separators=(",", ":"), ensure_ascii=False)},
+                state=state,
                 questions={"candidate": Choice(instructions=request.goal, criteria=request.criteria)},
+                **extra,
             )
         except OpenJevError:
             raise
@@ -89,6 +102,24 @@ class TypeSafeDecisionModel:
         model_value = getattr(response, "model", None)
         model = model_value if isinstance(model_value, str) and model_value.strip() else self.model
         return ModelScores(probabilities, model, selected_id=selected, confidence=float(confidence))
+
+
+def _client_from_stored_key() -> Any:
+    """A TypeSafe client on the key saved in the credential store, else the SDK's own defaults.
+
+    The key set in Settings (Decision Model -> Jev -> key) lives in the OS keychain; the SDK
+    only reads TYPESAFE_API_KEY from the environment, so it is handed in explicitly here. An
+    explicit key also wins over a placeholder environment value.
+    """
+    from typesafe_sdk import TypeSafeClient
+
+    try:
+        from jevdive import secrets
+
+        stored = (secrets.get_key("typesafe") or "").strip()
+    except Exception:
+        stored = ""
+    return TypeSafeClient(api_key=stored) if stored else TypeSafeClient()
 
 
 def _finite_unit(value: Any) -> bool:

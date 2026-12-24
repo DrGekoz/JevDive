@@ -79,6 +79,9 @@ class Config:
     decision_model: str = "kev"
     llm_chain: str = ""  # comma-separated LLM providers tried in order when composing text (empty: the active one)
     llm_vision: bool = False  # a custom / hub-endpoint provider only reads images when the user says it does
+    # Jev with images (experimental): the screenshot rides along in the decision request so the
+    # decision model can see the screen. Turns the LLM back into the conversational writer only.
+    decision_images: bool = False
     call_key: str = "<ctrl>+<shift>+<space>"  # starts and ends a call (an open session)
     voice_allow_words: str = ""  # extra words that approve a pending Allow prompt (comma-separated)
     voice_deny_words: str = ""  # extra words that refuse a pending Allow prompt (comma-separated)

@@ -185,7 +185,7 @@ def _instructions(value) -> str:
 
 SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
             "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme",
-            "voice_allow_words", "voice_deny_words", "gate_threshold", "llm_vision")
+            "voice_allow_words", "voice_deny_words", "gate_threshold", "llm_vision", "decision_images")
 
 # The Voice Allow gate: what a spoken answer may be to approve or refuse a pending prompt.
 ALLOW_WORDS = ("allow", "granted", "continue", "go ahead", "yes", "do it", "confirm", "ok", "okay", "yeah", "yep", "sure")
@@ -351,7 +351,7 @@ class Engine:
 
     def hello(self, _msg: dict) -> dict:
         return {"version": __version__, "ready": is_ready(self.cfg), "voice": self.recorder is not None,
-                "listening": self.recording, "setup_ready": self.setup.ready(), "theme": self.cfg.theme,
+                "listening": self.listening(), "setup_ready": self.setup.ready(), "theme": self.cfg.theme,
                 "stop_key": self.cfg.stop_key}
 
     def setup_status(self, _msg: dict) -> dict:
@@ -397,12 +397,15 @@ class Engine:
             "voice_deny_words": _gate_words(msg.get("voice_deny_words", cfg.voice_deny_words)),
             "gate_threshold": _gate_threshold(msg.get("gate_threshold", cfg.gate_threshold)),
             "llm_vision": bool(msg.get("llm_vision", cfg.llm_vision)),  # the user says this provider reads images
+            "decision_images": bool(msg.get("decision_images", cfg.decision_images)),  # Jev with images
         }
         key = (msg.get("api_key") or "").strip()
         if key and provider not in BACKENDS and not secrets.set_key(provider, key):
             raise RuntimeError(f"Could not save the key for {provider!r} to your credential store")
         for name, value in changes.items():
             setattr(cfg, name, value)
+        if cfg.decision_images:
+            cfg.llm_vision = False  # Jev with images: the LLM is conversational only, it stops reading the screen
         if self.speaker is not None:
             self.speaker.voice = cfg.speaker_voice
             if not cfg.speak_captions:
@@ -486,6 +489,14 @@ class Engine:
         if answer is not None:
             self.emit({"type": "finished", "answer": answer})
             return
+        if self.cfg.decision_images:
+            # Jev with images: the decision model reads the screenshot and picks every action, so
+            # the LLM vision loop is skipped and the LLM stays conversational (compose, replies).
+            try:
+                self.run_decision({"goal": text})
+                return
+            except Exception as error:  # no window or no provider: fall back to the agent, never abort
+                log.info("the decision loop could not take the task: %s", error)
         if not is_ready(self.cfg):
             self.emit({"type": "status", "text": "Choose a model in Settings first"})
             self.emit({"type": "finished", "answer": ""})
@@ -916,16 +927,27 @@ class Engine:
         if previous is not None:
             previous.stop()
 
-        sidecar = stt_sidecar.Sidecar(model, on_event=self._stt_event, binary_path=msg.get("binary") or None)
+        # the sidecar's own default model dir is stale (joins <localappdata>/JevDive, not
+        # JevDiveData), so the engine always hands it the directory it downloads into
+        sidecar = stt_sidecar.Sidecar(
+            model,
+            on_event=self._stt_event,
+            binary_path=msg.get("binary") or None,
+            extra_args=("--models-dir", str(self._stt_dir())),
+        )
         sidecar.start()
         self._stt = sidecar
+        self.muted = False
         self.cfg.stt_model = model
         self.save(self.cfg)
         atexit.register(sidecar.stop)
+        self.emit({"type": "recording", "on": True})  # the bar shows the mic on while the sidecar listens
         return sidecar.status()
 
     def _stt_event(self, event: dict) -> None:
         """One jevdive-stt event: a partial drives the decision loop at once, a final settles it."""
+        if self.muted:
+            return  # the mic button: the sidecar keeps running and what it hears is ignored
         kind = str(event.get("type") or "")
         payload = {key: value for key, value in event.items() if key != "type"}
         self.emit({"type": "stt", "event": kind, **payload})
@@ -1256,7 +1278,42 @@ class Engine:
         sent = sidecar.select_model(model)
         self.cfg.stt_model = model
         self.save(self.cfg)
+        self.emit({"type": "stt_status", "running": True, "model": model, "selected": model})
         return {"selected": model, "sent": sent}
+
+    def _stt_running(self) -> bool:
+        """True while the jevdive-stt sidecar is up: it is the app's ear for as long as it runs."""
+        sidecar = getattr(self, "_stt", None)
+        return bool(sidecar is not None and sidecar.running())
+
+    def listening(self) -> bool:
+        """Whether JevDive is hearing the user: the in-process recorder or the sidecar, and not muted."""
+        if self.muted:
+            return False
+        return bool(self.recording or self._stt_running())
+
+    def stt_autostart(self) -> dict:
+        """Bring the speech sidecar up as the app starts: the chosen model, or the first one downloaded.
+
+        The Voice & STT tab has no Start and no Stop: the sidecar runs for as long as the app does,
+        and the user only swaps models (stt.select) and voices.
+        """
+        if self._stt_running():
+            return {"started": False, "running": True, "model": self.cfg.stt_model}
+        model = (self.cfg.stt_model or "").strip()
+        if not model:
+            installed = self._stt_installed()
+            model = str(installed[0].get("id") or "") if installed else ""
+        if not model:
+            return {"started": False, "running": False, "reason": "no speech model downloaded yet"}
+        try:
+            status = self.stt_start({"model": model})
+        except Exception as error:  # no sidecar binary, or a model the sidecar refused
+            log.warning("the speech sidecar did not start: %s", error)
+            self.emit({"type": "status", "text": f"The speech model did not start: {error}"[:300]})
+            return {"started": False, "running": False, "error": str(error)[:200]}
+        self.emit({"type": "stt_status", "running": True, "model": model, "selected": model})
+        return {"started": True, "running": True, "model": model, **status}
 
     # -- the Magnitude panel in the LLM tab -------------------------------------
 
@@ -1311,7 +1368,7 @@ class Engine:
                 self.emit({"type": "magnitude", "state": "error", "model": model_id, "text": str(error)[:300]})
                 return
             try:
-                magnitude.load_model(model_id)
+                magnitude.load_model(model_id, progress=self._mag_progress(model_id))
             except Exception as error:
                 self.emit({"type": "magnitude", "state": "error", "model": model_id,
                            "text": f"downloaded, but it did not load: {error}"[:300]})
@@ -1323,6 +1380,22 @@ class Engine:
         threading.Thread(target=work, daemon=True).start()
         return {"started": True, "model": model_id}
 
+    def _mag_progress(self, model_id: str):
+        """The loading events for one model: stage, fraction and a NN% line for its card."""
+        leaf = model_id.split("/")[-1] or model_id
+
+        def progress(item: dict) -> None:
+            fraction = max(0.0, min(1.0, float(item.get("fraction") or 0.0)))
+            stage = str(item.get("stage") or "loading").replace("_", " ")
+            percent = round(fraction * 100)
+            self.emit({
+                "type": "magnitude", "state": "loading", "model": model_id, "stage": stage,
+                "fraction": round(fraction, 3), "percent": percent,
+                "text": f"Loading {leaf} \u00b7 {stage} {percent}%",
+            })
+
+        return progress
+
     def magnitude_load(self, msg: dict) -> dict:
         """Load an installed Magnitude model now and make it the local provider's model."""
         from jevdive import magnitude
@@ -1332,9 +1405,11 @@ class Engine:
             raise ValueError("model_id is required")
 
         def work() -> None:
+            leaf = model_id.split("/")[-1] or model_id
             try:
-                self.emit({"type": "magnitude", "state": "loading", "model": model_id})
-                magnitude.load_model(model_id)
+                self.emit({"type": "magnitude", "state": "loading", "model": model_id, "stage": "queued",
+                           "fraction": 0.0, "percent": 0, "text": f"Loading {leaf} \u00b7 queued 0%"})
+                magnitude.load_model(model_id, progress=self._mag_progress(model_id))
             except Exception as error:
                 self.emit({"type": "magnitude", "state": "error", "model": model_id, "text": str(error)[:300]})
                 return
@@ -1414,6 +1489,12 @@ class Engine:
     def _decision_work(self, goal: str, pid: int, window: int) -> None:
         from jevdive.decision import DecisionRunner, Driver
 
+        def shot() -> bytes:
+            """The screen as JPEG for one step: Jev with images reads it alongside the candidates."""
+            from jevdive.screen import capture
+
+            return capture(self.cfg.screenshot_max_width, grid=False).jpeg()
+
         answer = ""
         try:
             model = self.decision_provider()
@@ -1430,6 +1511,7 @@ class Engine:
                     compose=self.compose_text,
                     review=self.ask_text,
                     live=self.live_update,
+                    capture=shot if self.cfg.decision_images else None,
                 )
                 result = runner.run(goal, pid, window, history=self.call_history if self.call_active else None)
             if self.call_active:  # a call keeps the goal and the CUA history for the next utterance
@@ -1511,6 +1593,8 @@ class Engine:
         from jevdive import composer
         from jevdive.llm import vision_state
 
+        if self.cfg.decision_images:  # Jev reads the screen: the LLM is conversational, so any provider fits
+            return list(composer.chain_choices(self.cfg))
         active = (self.cfg.provider or "").strip().lower()
         loaded = self._loaded_model_vision()
         kept: list[str] = []
@@ -1633,6 +1717,10 @@ class Engine:
 
     def _listen(self) -> None:
         self.muted = False
+        if self._stt_running():  # the sidecar is the ear: the in-process recorder stays closed
+            self.recording = False
+            self.emit({"type": "recording", "on": True})
+            return
         if self.recording:
             return
         if self.recorder is None or self.transcribe is None:
@@ -1657,7 +1745,7 @@ class Engine:
 
     def check_microphone(self, now: float) -> None:
         """Keep always-on listening alive: reopen the microphone after it was unplugged, the PC slept, or it failed to open."""
-        if self.muted or self.recorder is None or self.transcribe is None:
+        if self.muted or self.recorder is None or self.transcribe is None or self._stt_running():
             return
         if self.recording:
             if now - self.recorder.heard_at < MIC_STALL_SECONDS:
@@ -1677,6 +1765,8 @@ class Engine:
         self.muted = True
         self.early = None
         if not self.recording:
+            if self._stt_running():  # the sidecar stays up; the mic button only mutes what it hears
+                self.emit({"type": "recording", "on": False})
             return
         self.recording = False
         wav = self.recorder.stop()
@@ -2102,7 +2192,9 @@ def serve() -> int:
     monitor.start()
     emit({"type": "ready", **engine.hello({})})
     emit({"type": "theme", "theme": cfg.theme})
-    engine.listen()  # always on: JevDive is driven by voice
+    sidecar = engine.stt_autostart()  # the jevdive-stt sidecar starts with the app and is never stopped
+    if not sidecar.get("running"):
+        engine.listen()  # no sidecar yet: the in-process recorder listens instead
 
     def watch_microphone() -> None:
         while True:

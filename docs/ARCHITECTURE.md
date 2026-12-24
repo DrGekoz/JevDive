@@ -483,6 +483,57 @@ plain chatter (`CHATTER` in `engine.py`: greetings, "how are you", thanks,
 `wake()` and emit `{"type": "summon", "label": ""}`, then call
 `Engine.jev_reply(text)` instead of `run_decision`.
 
+### Jev with images (experimental)
+
+`config.decision_images` (a Decision Model tab toggle, with an experimental and API-cost warning)
+puts the screen in every decision request so the decision model picks actions visually and the
+LLM vision loop is turned off.
+
+* `llm.vision_state` returns `(False, "Jev with images is on: the LLM is conversational only ...")`
+  while it is on, `engine.save_settings` clears `llm_vision` when the toggle is saved, and
+  `_vision_choices` stops filtering the LLM chain (a conversational LLM may be text-only).
+* `Engine.run_task` routes a task to `run_decision` (the closed-candidate loop) instead of the
+  agent when the toggle is on; when the decision loop cannot start (no window, provider down) it
+  falls back to the agent, so nothing is lost.
+* `DecisionRunner(capture=...)` captures the screen (`screen.capture(...).jpeg()`) for each step and
+  puts it on `DecisionRequest.screenshot`; the field is never part of `provider_observation()`.
+  `TypeSafeDecisionModel` sends it as `state["screen"] = Image(bytes)` with the
+  `TypeSafe-Danger-Zone-Images: true` header. A request without a screenshot sends neither.
+* `TypeSafeDecisionModel` passes the key saved in Settings (`secrets.get_key("typesafe")`) to
+  `TypeSafeClient(api_key=...)`: the SDK otherwise only reads `TYPESAFE_API_KEY`, so a stored key was
+  never sent. A placeholder environment value no longer counts as a key in `decision_tab._has_key`.
+
+### The speech sidecar runs for the life of the app
+
+`Engine.stt_autostart()` starts `jevdive-stt` in `main()` on the chosen model, or the first model
+downloaded; `stt_select` swaps the model in place (`select-model`). There is no Start or Stop in the
+Voice & STT tab. While the sidecar runs, `Engine._stt_running()` keeps the in-process recorder closed
+(`_listen`, `check_microphone`) so there is one ear, not two; the bar's mic button sets `muted`
+(`voice.stop`), which `_stt_event` honours without stopping the sidecar, and `hello()` reports
+`listening = not muted and (recording or sidecar running)`.
+
+### The bar takes typing when the microphone is off
+
+`main.ts` tracks `barListening` from `recording` events. While listening, the bar is shown
+`showInactive()` and hides on blur or after 12 s idle, as before. With the microphone off it shows
+with focus (`bar.show()`), the renderer reveals the `.ask__type` text box and Enter sends
+`task.run {text}` - the same command the recorder path uses. Blur and the linger timer only retract a
+voice-driven bar, so a typed task is never hidden mid-typing.
+
+### Magnitude load progress
+
+`magnitude.load_model(model_id, progress=...)` starts the `POST /api/v1/instances` call on a thread
+and polls `GET /api/v1/instances`; the instance's `lifecycle` while `_tag == "Loading"` carries
+`stage` (queued, preparing, compiling, optimizing, initializing, loading_weights, finalizing) and a
+monotonic `fraction`. The engine emits `{type: "magnitude", state: "loading", model, stage,
+fraction, percent, text}`, and the installed-model card draws the chip, bar and percentage from it.
+
+### The local Kev model starts with the app
+
+`main()` starts a `kev-boot` thread that calls `KevSupervisor.select(cfg.kev_model)` when `kev` is in
+the decision chain and the Kev runtime interpreter exists; a failure is emitted as a `kev`
+`unhealthy` event rather than raised.
+
 `Engine.run_decision` first tries `Engine._quick_open(goal)`: the decision loop only picks candidates from the focused window's controls, so a spoken "Jev, open notepad" would have nowhere to go. A hit (`apps.quick_open`) opens the app through `Executor.open`, emits `finished` with "Opened <name>." and speaks it; anything else runs the decision loop as before.
 
 `jev_reply` spawns a daemon thread (`_jev_reply`) so the stdin loop never

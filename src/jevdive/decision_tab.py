@@ -66,12 +66,19 @@ def note_success(provider: str) -> None:
 # -- provider rows -------------------------------------------------------------
 
 
+def _is_placeholder(value: str) -> bool:
+    """A sample key copied from a README (your_typesafe_api_key_here) is not a key."""
+    text = value.strip().lower()
+    return not text or text.startswith("your_") or text.endswith("_here") or text in ("changeme", "placeholder")
+
+
 def _has_key(provider: str) -> bool:
     name = KEY_NAMES.get(provider)
     if not name:
         return False
     env = {"typesafe": "TYPESAFE_API_KEY", "drex": "NACE_API_KEY", "openjev": "OPENJEV_API_KEY"}.get(provider, "")
-    if env and os.environ.get(env, "").strip():
+    value = (os.environ.get(env, "") if env else "").strip()
+    if value and not _is_placeholder(value):
         return True
     return bool(secrets.get_key(name))
 

@@ -123,6 +123,7 @@ export interface Settings {
     voice_deny_words: string;
     gate_threshold: number;
     llm_vision: boolean;
+    decision_images: boolean;
   };
   hotkey: string;
   can_speak: boolean;

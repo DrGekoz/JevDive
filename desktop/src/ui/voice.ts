@@ -57,18 +57,15 @@ function renderStatus(): void {
     return;
   }
   const running = Boolean(status?.running);
-  badge.textContent = running ? 'Listening' : status?.installed === false ? 'Sidecar not installed' : 'Stopped';
+  // The sidecar runs for as long as the app does: there is no Stop, only a model to swap.
+  badge.textContent = running ? 'Listening' : status?.installed === false ? 'Sidecar not installed' : 'Starting…';
   badge.className = running ? 'badge' : 'badge badge--off';
   $<HTMLElement>('.stt__model').textContent = running && status?.model ? `running ${status.model}` : status?.selected ? `chosen ${status.selected}` : '';
-  const startBtn = document.querySelector<HTMLButtonElement>('[data-action="stt-start"]');
-  if (startBtn) {
-    startBtn.disabled = !status?.selected && !running; // the engine needs a chosen model to start
-    startBtn.title = startBtn.disabled ? 'Choose a model first' : '';
-  }
   const note = $<HTMLElement>('.stt__note');
   if (status && status.installed === false) note.textContent = 'jevdive-stt is not installed yet: run Setup to add it.';
   else if (status?.error) note.textContent = status.error;
-  else note.textContent = running ? 'Partials stream while you speak; a final lands at the pause.' : 'Start the sidecar to hear your voice.';
+  else if (running) note.textContent = 'The sidecar started with JevDive. Pick another model below to swap it in place.';
+  else note.textContent = 'The sidecar starts with JevDive and keeps running; download a model below to give it a voice.';
 }
 
 /** Rough size order of a quant so the bars compare like with like: Q8_0 -> 8, F16 -> 16. */
@@ -467,6 +464,10 @@ export function onVoiceEvent(event: EngineEvent): boolean {
     }
     return true;
   }
+  if (event.type === 'stt_status') {
+    void loadVoice(); // the sidecar started, or its model was swapped: redraw the badge and the rows
+    return true;
+  }
   if (event.type === 'stt_download') {
     const state = String(event.state ?? '');
     const filename = String(event.filename ?? '');
@@ -518,19 +519,6 @@ export function initVoiceTab(notify: (text: string, tone?: 'ok' | 'error' | '') 
     const action = target?.dataset.action;
     if (!action) return;
     const id = target!.dataset.id ?? '';
-    if (action === 'stt-start') {
-      const chosen = status?.selected || '';
-      if (!chosen) {
-        // Nothing chosen yet: say so here instead of letting the engine refuse with "model is required".
-        say('Choose a model first — pick one from the list below.', 'error');
-        return;
-      }
-      void api
-        .request('stt.start', { model: chosen })
-        .then(() => loadVoice())
-        .catch((error: Error) => say(clean(error), 'error'));
-    }
-    if (action === 'stt-stop') void api.request('stt.stop').then(() => loadVoice());
     if (action === 'stt-use') void api.request('stt.select', { model: id }).then(() => loadVoice());
     if (action === 'stt-download') void api.request('stt.download', { model_id: id }).then(() => say(`Downloading ${id}…`));
     if (action === 'stt-search') void searchStt();

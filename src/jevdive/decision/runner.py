@@ -145,6 +145,7 @@ class DecisionRunner:
         history_limit: int = HISTORY_LIMIT,
         postcondition: Postcondition = window_changed,
         max_candidates: int = MAX_CANDIDATES,
+        capture: Callable[[], bytes] | None = None,
         compose: Callable[[str, list[dict[str, str]]], str] | None = None,
         review: Callable[[str], str | None] | None = None,
         live: Callable[[], Mapping[str, Any] | None] | None = None,
@@ -165,6 +166,9 @@ class DecisionRunner:
         # type-text: the LLM composes the literal text (compose(goal, history) -> text);
         # review(text) is the Allow gate that can edit it (None = denied). Without
         # compose there is no type-text candidate and the loop is unchanged.
+        # capture(): the screen as JPEG bytes for this step, when the provider reads images
+        # (Jev with images). None leaves every request exactly as it was.
+        self.capture = capture
         self.compose = compose
         self.review = review
         # live(): the newest speech text as {"text", "partial", "seq"}, or None. A new
@@ -346,6 +350,13 @@ class DecisionRunner:
             wire = self.request_for(goal, before, candidates, history)
             validated = validate_request(wire)
             request = DecisionRequest.from_validated(validated)
+            if self.capture is not None:
+                try:
+                    from dataclasses import replace
+
+                    request = replace(request, screenshot=self.capture())
+                except Exception as error:  # no screen to show: the request goes as text, as before
+                    self.on_event({"type": "decision", "step": step, "phase": "capture_failed", "detail": str(error)[:200]})
             decision: DecisionResult = choose(self.model, request)
             last_model = decision.model
             asked = round((time.monotonic() - started) * 1000)

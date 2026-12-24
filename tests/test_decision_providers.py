@@ -183,6 +183,112 @@ def test_typesafe_sends_the_observation_and_a_choice_question(monkeypatch):
     assert scores.selected_id == "ax:button:seven" and scores.model == "jev-1" and scores.confidence == 0.9
 
 
+def test_typesafe_sends_the_screenshot_under_the_images_header(monkeypatch):
+    import sys
+    import types
+    from dataclasses import replace
+
+    fake_sdk = types.ModuleType("typesafe_sdk")
+    fake_sdk.Choice = lambda instructions, criteria: {"instructions": instructions, "criteria": criteria}
+    fake_sdk.Image = lambda data: {"image": data}
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", fake_sdk)
+    client = FakeTypeSafeClient(answer=typesafe_answer())
+    png = b"\x89PNG\r\n\x1a\n screenshot"
+    TypeSafeDecisionModel(client).score(replace(request_v1(), screenshot=png))
+    call = client.calls[0]
+    assert call["state"]["screen"] == {"image": png}
+    assert call["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_typesafe_without_a_screenshot_sends_no_image_header(monkeypatch):
+    import sys
+    import types
+
+    fake_sdk = types.ModuleType("typesafe_sdk")
+    fake_sdk.Choice = lambda instructions, criteria: {"instructions": instructions, "criteria": criteria}
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", fake_sdk)
+    client = FakeTypeSafeClient(answer=typesafe_answer())
+    TypeSafeDecisionModel(client).score(request_v1())
+    assert "screen" not in client.calls[0]["state"] and "extra_headers" not in client.calls[0]
+
+
+def test_typesafe_reads_the_key_saved_in_the_credential_store(monkeypatch):
+    import sys
+    import types
+
+    from jevdive import secrets
+
+    seen: dict = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+        def system_one(self, **kwargs):
+            return typesafe_answer()
+
+    fake_sdk = types.ModuleType("typesafe_sdk")
+    fake_sdk.Choice = lambda instructions, criteria: {"instructions": instructions, "criteria": criteria}
+    fake_sdk.TypeSafeClient = FakeClient
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", fake_sdk)
+    monkeypatch.setattr(secrets, "get_key", lambda name: "ts-stored-key" if name == "typesafe" else None)
+    TypeSafeDecisionModel().score(request_v1())
+    assert seen["api_key"] == "ts-stored-key"
+
+
+def test_typesafe_sends_the_screenshot_under_the_images_header(monkeypatch):
+    import sys
+    import types
+    from dataclasses import replace
+
+    fake_sdk = types.ModuleType("typesafe_sdk")
+    fake_sdk.Choice = lambda instructions, criteria: {"instructions": instructions, "criteria": criteria}
+    fake_sdk.Image = lambda data: {"image": data}
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", fake_sdk)
+    client = FakeTypeSafeClient(answer=typesafe_answer())
+    png = b"\x89PNG\r\n\x1a\n screenshot"
+    TypeSafeDecisionModel(client).score(replace(request_v1(), screenshot=png))
+    call = client.calls[0]
+    assert call["state"]["screen"] == {"image": png}
+    assert call["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_typesafe_without_a_screenshot_sends_no_image_header(monkeypatch):
+    import sys
+    import types
+
+    fake_sdk = types.ModuleType("typesafe_sdk")
+    fake_sdk.Choice = lambda instructions, criteria: {"instructions": instructions, "criteria": criteria}
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", fake_sdk)
+    client = FakeTypeSafeClient(answer=typesafe_answer())
+    TypeSafeDecisionModel(client).score(request_v1())
+    assert "screen" not in client.calls[0]["state"] and "extra_headers" not in client.calls[0]
+
+
+def test_typesafe_reads_the_key_saved_in_the_credential_store(monkeypatch):
+    import sys
+    import types
+
+    from jevdive import secrets
+
+    seen: dict = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+        def system_one(self, **kwargs):
+            return typesafe_answer()
+
+    fake_sdk = types.ModuleType("typesafe_sdk")
+    fake_sdk.Choice = lambda instructions, criteria: {"instructions": instructions, "criteria": criteria}
+    fake_sdk.TypeSafeClient = FakeClient
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", fake_sdk)
+    monkeypatch.setattr(secrets, "get_key", lambda name: "ts-stored-key" if name == "typesafe" else None)
+    TypeSafeDecisionModel().score(request_v1())
+    assert seen["api_key"] == "ts-stored-key"
+
+
 def test_typesafe_without_the_sdk_is_a_setup_failure(monkeypatch):
     import sys
 

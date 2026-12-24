@@ -191,6 +191,46 @@ def test_fetching_models_sends_the_env_key_only_to_the_active_provider(monkeypat
                     ("https://api.openai.com/v1", "")]
 
 
+def test_jev_images_turns_the_llm_vision_loop_off():
+    shell = Shell()
+    shell.send(type="settings.save", id=1, provider="openai", decision_images=True, llm_vision=True)
+    reply = shell.next("reply")
+    assert reply["ok"] is True
+    assert shell.engine.cfg.decision_images is True
+    assert shell.engine.cfg.llm_vision is False  # Jev reads the screen: the LLM stays conversational
+    state = shell.engine.llm_vision({})
+    assert state["capable"] is False and "conversational only" in state["reason"]
+    shell.send(type="settings.save", id=2, provider="openai", decision_images=False, llm_vision=True)
+    assert shell.next("reply")["ok"] is True and shell.engine.llm_vision({})["capable"] is True
+
+
+def test_magnitude_load_reports_a_chip_with_a_percentage(monkeypatch):
+    from jevdive import magnitude
+
+    shell = Shell()
+    calls = []
+
+    def load(model_id, progress=None, **_kwargs):
+        calls.append(model_id)
+        for stage, fraction in (("compiling", 0.25), ("loading_weights", 0.75)):
+            if progress:
+                progress({"stage": stage, "fraction": fraction})
+        return {"id": "instance", "modelId": model_id, "lifecycle": {"_tag": "Ready"}}
+
+    monkeypatch.setattr(magnitude, "load_model", load)
+    shell.send(type="magnitude.load", id=1, model_id="hf:org/repo/model.gguf")
+    assert shell.next("reply")["ok"] is True
+    # next() discards non-reply events, so read the run from seen after draining the queue
+    deadline = time.time() + 5
+    while time.time() < deadline and not any(e.get("state") == "loaded" for e in shell.seen if e["type"] == "magnitude"):
+        shell.drain(0.1)
+    loading = [e for e in shell.seen if e["type"] == "magnitude" and e.get("state") == "loading"]
+    assert [event["percent"] for event in loading][-2:] == [25, 75]
+    assert loading[-1]["stage"] == "loading weights" and "75%" in loading[-1]["text"]
+    assert [e for e in shell.seen if e.get("state") == "loaded"]
+    assert calls == ["hf:org/repo/model.gguf"]
+
+
 def test_settings_list_plans_first_and_flag_saved_keys(no_keychain):
     no_keychain["groq"] = "gsk"
     shell = Shell()

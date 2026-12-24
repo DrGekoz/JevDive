@@ -277,7 +277,8 @@ fn jevdive_home() -> Option<PathBuf> {
     env_path("JEVDIVE_HOME").or_else(|| home_dir().map(|home| home.join(".jevdive")))
 }
 
-/// JevDive's data directory (where the engine downloads speech models).
+/// JevDive's data directory (where the engine downloads speech models):
+/// `%LOCALAPPDATA%\JevDiveData`, the same `data_dir()` the Python engine uses.
 fn jevdive_data_dir() -> Option<PathBuf> {
     if let Some(data) = env_path("JEVDIVE_DATA") {
         return Some(data);
@@ -289,7 +290,7 @@ fn jevdive_data_dir() -> Option<PathBuf> {
     } else {
         env_path("XDG_DATA_HOME").or_else(|| home_dir().map(|home| home.join(".local").join("share")))
     };
-    base.map(|base| base.join("JevDive"))
+    base.map(|base| base.join("JevDiveData"))
 }
 
 /// Directories searched for model files, in order. The first two mirror the

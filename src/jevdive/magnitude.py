@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -433,9 +434,55 @@ def instances(port: int = ENGINE_PORT) -> list[dict]:
     return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
-def load_model(model_id: str, *, port: int = ENGINE_PORT, timeout: float = 900.0) -> dict:
-    """Make the engine load a model now and keep it resident; returns its instance once ready."""
-    payload = api("POST", "/api/v1/instances", {"modelId": model_id}, port=port, timeout=timeout)
+def loading_instance(model_id: str, *, port: int = ENGINE_PORT) -> dict | None:
+    """The instance of model_id while it is coming up: `{stage, fraction}` from its lifecycle, or None.
+
+    The engine's Loading lifecycle carries a monotonic fraction in [0, 1] and the stage it is in
+    (queued, preparing, compiling, optimizing, initializing, loading_weights, finalizing); only
+    Ready means the load is complete.
+    """
+    for item in instances(port):
+        if str(item.get("modelId") or "") != model_id:
+            continue
+        lifecycle = item.get("lifecycle")
+        if isinstance(lifecycle, Mapping) and lifecycle.get("_tag") == "Loading":
+            return {"stage": str(lifecycle.get("stage") or ""), "fraction": float(lifecycle.get("fraction") or 0.0)}
+        return None
+    return None
+
+
+def load_model(model_id: str, *, port: int = ENGINE_PORT, timeout: float = 900.0, progress=None) -> dict:
+    """Make the engine load a model now and keep it resident; returns its instance once ready.
+
+    While the load runs, progress({stage, fraction}) is called as the engine reports its lifecycle,
+    so the panel can show a chip with a bar and a percentage.
+    """
+    box: dict = {}
+
+    def call() -> None:
+        try:
+            box["result"] = api("POST", "/api/v1/instances", {"modelId": model_id}, port=port, timeout=timeout)
+        except Exception as error:  # re-raised on the calling thread
+            box["error"] = error
+
+    worker = threading.Thread(target=call, daemon=True, name="magnitude-load")
+    worker.start()
+    last: tuple[str, float] | None = None
+    while worker.is_alive():
+        if progress is not None:
+            try:
+                current = loading_instance(model_id, port=port)
+            except MagnitudeError:
+                current = None
+            if current is not None:
+                key = (current["stage"], round(current["fraction"], 3))
+                if key != last:
+                    last = key
+                    progress(current)
+        worker.join(0.4)
+    if "error" in box:
+        raise box["error"]
+    payload = box.get("result")
     if not isinstance(payload, dict):
         raise MagnitudeError(f"the engine did not load {model_id}")
     return payload

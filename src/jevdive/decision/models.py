@@ -33,6 +33,9 @@ class DecisionRequest:
     snapshot_id: str | None = None
     elements: tuple[Mapping[str, str], ...] = ()
     progress: tuple[Mapping[str, Any], ...] = ()
+    # Jev with images: the screenshot the runner captured for this step (PNG or JPEG bytes).
+    # It is never part of provider_observation(): only an image-capable provider sends it.
+    screenshot: bytes | None = None
 
     @classmethod
     def from_validated(cls, request: Mapping[str, Any]) -> "DecisionRequest":

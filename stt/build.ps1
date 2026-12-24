@@ -24,6 +24,12 @@ if (Test-Path -LiteralPath $cmake) {
     throw "cmake not found at $cmake or on PATH - create the JevDive venv first (see docs/ARCHITECTURE.md)"
 }
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+# ggml tunes to the build host by default (GGML_NATIVE=ON): a binary built on a CI
+# runner with AVX-512 SIGILLs (0xc000001d) on CPUs without it. Pin the portable floor
+# so the sidecar runs on any x86-64 machine.
+if (-not $env:TRANSCRIBE_CMAKE_ARGS) {
+    $env:TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF"
+}
 
 # cargo lives in %USERPROFILE%\.cargo\bin; make sure it is reachable even when
 # this script is run from a shell that did not add it.

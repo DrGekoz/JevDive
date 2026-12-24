@@ -34,6 +34,7 @@ let settings: BrowserWindow | null = null;
 let updatesWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let barMode: BarMode = 'idle';
+let barListening = false; // the microphone is on: the bar never takes focus off the user's app
 let quitting = false; // only Quit, or "Quit JevDive", ends the app; nothing else closes its windows
 let theme = 'paper'; // the engine owns config.theme; this is the last value it sent, for window backgrounds
 const PAPER_BG = '#fbf8f1';
@@ -256,7 +257,8 @@ function createBar(): void {
     if (!quitting) createBar(); // however it went, JevDive keeps its bar until Quit
   });
   bar.on('blur', () => {
-    if (barMode === 'idle' || barMode === 'done') bar?.hide();
+    // Only a voice-driven bar steps aside on blur; a bar with the microphone off is where a task is typed.
+    if (barListening && (barMode === 'idle' || barMode === 'done')) bar?.hide();
   });
 }
 
@@ -267,6 +269,13 @@ let hideTimer: NodeJS.Timeout | undefined;
 function showBar(label = ''): void {
   if (!bar) return;
   deliver(bar, { type: 'summon', label });
+  if (!barListening) {
+    // The microphone is off: the bar takes focus so the task can be typed into it.
+    bar.show();
+    bar.moveTop();
+    bar.focus();
+    return;
+  }
   bar.showInactive();
   bar.moveTop();
 }
@@ -275,7 +284,8 @@ function layoutBar(mode: BarMode, height: number): void {
   if (!bar) return;
   barMode = mode;
   clearTimeout(hideTimer);
-  if (mode === 'idle' || mode === 'done') hideTimer = setTimeout(() => bar?.hide(), BAR_LINGER_MS);
+  // A typed bar stays until Esc or a task runs; only the voice-driven one lingers and hides itself.
+  if (mode === 'done' || (mode === 'idle' && barListening)) hideTimer = setTimeout(() => bar?.hide(), BAR_LINGER_MS);
   const area = screen.getPrimaryDisplay().workArea;
   if (mode === 'working') {
     // A small pill at the bottom: the user can stop the task or change it from here.
@@ -434,6 +444,7 @@ function route(event: EngineEvent): void {
       return;
     case 'level':
     case 'recording':
+      if (event.type === 'recording') barListening = Boolean(event.on);
       deliver(bar, event);
       deliver(beacon, event);
       return;

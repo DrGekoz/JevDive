@@ -30,6 +30,8 @@ def vision_state(cfg: Config, *, provider: str | None = None, model_vision: bool
     name = (provider or cfg.provider or "").strip().lower()
     if not name:
         return False, "no LLM provider is configured"
+    if getattr(cfg, "decision_images", False):
+        return False, "Jev with images is on: the LLM is conversational only (turn it off in Decision Model)"
     if name in VISION_PRESETS:
         return True, ""
     if name in BACKENDS:  # the vendor's CLI takes the image as a file argument, so it is not text-blind

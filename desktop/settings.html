@@ -110,6 +110,10 @@
             <p class="dp__test" role="status" aria-live="polite"></p>
           </div>
 
+          <h3 class="behaviour">Jev with images <span class="field__note">experimental</span></h3>
+          <label class="check"><input id="decision_images" type="checkbox" /> Send the screenshot to Jev so it picks each action from what is on screen</label>
+          <p class="field__help">Experimental. TypeSafe ships images behind its Danger Zone header (TypeSafe-Danger-Zone-Images: true), so the request format, the answers and the accuracy can change between releases. An image is billed as input tokens, so API costs go up while this is on. It turns the LLM vision loop off: the decision model reads the screen and the LLM is only used to write text and answer you.</p>
+
           <h3 class="behaviour">On this PC <span class="field__note" id="dp_vram"></span></h3>
           <ul class="dp__local" aria-label="Local Kev models"></ul>
 
@@ -209,12 +213,8 @@
           <p class="detail__lead">JevDive listens through jevdive-stt, Handy's speech engine with no Handy app installed. Streaming models feed partial sentences to the decision model; the rest answer in one batch at the pause.</p>
 
           <div class="stt__status-row">
-            <span class="badge stt__badge">Stopped</span>
+            <span class="badge stt__badge">Starting…</span>
             <span class="stt__model field__help"></span>
-            <span class="dp__actions">
-              <button type="button" class="btn btn--small" data-action="stt-start">Start</button>
-              <button type="button" class="btn btn--small" data-action="stt-stop">Stop</button>
-            </span>
           </div>
           <p class="field__help stt__note"></p>
           <p class="stt__heard" aria-live="polite"></p>

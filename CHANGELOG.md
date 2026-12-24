@@ -3,6 +3,47 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.4 - 2026-12-24
+
+### Added
+
+* **Jev with images (experimental)** on the Decision Model tab: a toggle sends the screenshot with
+  every decision request - the `screen` image in the state and the `TypeSafe-Danger-Zone-Images:
+  true` header TypeSafe requires - so the decision model picks each action from what is actually on
+  screen. The panel says it is experimental and that images are billed as input tokens (API costs go
+  up). Turning it on switches the LLM vision loop off: `llm_vision` is cleared, the LLM tab reports
+  the LLM as conversational only, and a task that needs the screen goes to the decision loop, with
+  the LLM left to write text and answer you.
+* Typed tasks in the bar: when the microphone is off the bar shows a text box (and takes focus);
+  Enter runs the task through the same path as speech. While the mic is on the bar stays out of the
+  way exactly as before.
+* JevDive Inference load progress: Load now shows a `Loading NN%` chip with a progress bar and the
+  stage (queued, preparing, compiling, loading weights, finalizing) on the model's own card, read
+  from the engine's `Loading` lifecycle fraction.
+* The speech sidecar starts with the app: `jevdive-stt` comes up on the chosen model (or the first
+  downloaded one) as JevDive launches and stays up; the Voice & STT tab has no Start or Stop any
+  more, only a model to swap in place and a voice to pick. The mic button mutes what the sidecar
+  hears without stopping it, and the in-process recorder stays closed while the sidecar is the ear.
+* The local Kev decision model starts at launch when the decision chain names it and the Kev
+  runtime is installed, so the Jev -> Kev fallback answers without pressing Start first.
+
+### Fixed
+
+* Jev (TypeSafe) now uses the key saved in Settings: the SDK only reads `TYPESAFE_API_KEY` from the
+  environment, so a saved key in the credential store was never sent and every call answered 401.
+  A placeholder environment value (`your_typesafe_api_key_here`) no longer counts as a key.
+* The bar hid itself: a blur or the 12 s linger timer stepped an idle bar aside even when it was
+  showing an answer or waiting for a typed task. Voice-driven bars still retract; a typed bar stays
+  until Esc or the task runs.
+* The speech sidecar could never find its model: `jevdive-stt` looked in `%LOCALAPPDATA%\JevDive`
+  (the install folder) instead of `JevDiveData`, so it exited with "model is not installed" and the
+  app had no ear. The sidecar now defaults to `JevDiveData` and the engine also passes
+  `--models-dir <data>\models\stt` explicitly.
+* The release sidecar crashed on load (`0xc000001d`): ggml tunes to the build host by default, so a
+  binary built on a CI runner with AVX-512 died on CPUs without it. `stt/build.ps1` pins
+  `GGML_NATIVE=OFF` so the sidecar runs on any x86-64 machine.
+* `decision_fallback` defaults to `kev` again in the shipped config, so a Jev failure moves to Kev.
+
 ## 0.9.3 - 2026-12-23
 
 ### Added

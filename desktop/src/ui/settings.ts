@@ -40,6 +40,8 @@ const microphone = $<HTMLSelectElement>('#microphone');
 const message = $('.message');
 const providerDetail = $<HTMLElement>('#panel-llm .detail');
 const magBox = $<HTMLElement>('.mag');
+// A local model being loaded right now: its row shows a chip, a bar and a percentage until it is Ready.
+const magLoading = new Map<string, { percent: number; stage: string }>();
 const setupList = $<HTMLUListElement>('.setup__list');
 const setupTotal = $<HTMLElement>('.setup__total');
 const setupAll = $<HTMLButtonElement>('[data-action="setup-all"]');
@@ -394,6 +396,11 @@ function magInstalledRow(model: MagnitudeInstalled, free: number | null = null, 
     loaded.className = 'badge mag__loaded';
     loaded.textContent = 'Loaded';
     head.append(loaded);
+  } else if (magLoading.has(model.id)) {
+    const chip = document.createElement('span');
+    chip.className = 'badge mag__load';
+    chip.textContent = `Loading ${Math.round(magLoading.get(model.id)!.percent)}%`;
+    head.append(chip);
   } else if (model.state === 'Ready') {
     const use = document.createElement('button');
     use.type = 'button';
@@ -414,6 +421,19 @@ function magInstalledRow(model: MagnitudeInstalled, free: number | null = null, 
     ...placementStats(model),
   ]);
   if (stats) row.append(stats);
+  const loading = magLoading.get(model.id);
+  if (loading) {
+    const share = Math.max(0, Math.min(100, Math.round(loading.percent)));
+    const bar = document.createElement('progress');
+    bar.className = 'dp__bar mag__bar';
+    bar.max = 100;
+    bar.value = share;
+    row.append(bar);
+    const text = document.createElement('p');
+    text.className = 'field__help mag__pct';
+    text.textContent = `${share}% — ${loading.stage}`;
+    row.append(text);
+  }
   return row;
 }
 
@@ -490,6 +510,40 @@ function showMagDownload(id: string, done: number, total: number): void {
   bar.hidden = !total;
   bar.value = share;
   if (text) text.textContent = total ? `${share}% — ${bytes(done)} of ${bytes(total)}` : bytes(done);
+}
+
+/** A local model loading into JevDive Inference: its card gets the chip, the bar and the percentage. */
+function showMagLoad(id: string, percent: number, stage: string): void {
+  const live = magLoading.get(id);
+  if (live) {
+    live.percent = percent;
+    live.stage = stage;
+  }
+  const row = [...magBox.querySelectorAll<HTMLElement>('.mag__installed li[data-id]')].find((item) => item.dataset.id === id);
+  if (!row) return;
+  const share = Math.max(0, Math.min(100, Math.round(percent)));
+  let chip = row.querySelector<HTMLElement>('.mag__load');
+  if (!chip) {
+    chip = document.createElement('span');
+    chip.className = 'badge mag__load';
+    row.querySelector<HTMLElement>('.dp__head')?.append(chip);
+    row.querySelector<HTMLButtonElement>('[data-action="mag-load"]')?.remove();
+  }
+  chip.textContent = `Loading ${share}%`;
+  let bar = row.querySelector<HTMLProgressElement>('.mag__bar');
+  let text = row.querySelector<HTMLElement>('.mag__pct');
+  if (!bar) {
+    bar = document.createElement('progress');
+    bar.className = 'dp__bar mag__bar';
+    bar.max = 100;
+    row.append(bar);
+    text = document.createElement('p');
+    text.className = 'field__help mag__pct';
+    row.append(text);
+  }
+  bar.hidden = false;
+  bar.value = share;
+  if (text) text.textContent = `${share}% — ${stage}`;
 }
 
 /** The count line under "Recommended for this PC": what was assessed, or that a check is running. */
@@ -902,6 +956,7 @@ async function load(): Promise<void> {
   $<HTMLInputElement>('#voice_deny_words').value = config.voice_deny_words ?? '';
   $<HTMLInputElement>('#gate_threshold').value = String(config.gate_threshold ?? 0.6);
   $<HTMLInputElement>('#llm_vision').checked = Boolean(config.llm_vision);
+  $<HTMLInputElement>('#decision_images').checked = Boolean(config.decision_images);
   await loadMicrophones(config.microphone ?? '');
   setHotkey(loaded.hotkey);
   setStopKey(config.stop_key);
@@ -933,6 +988,7 @@ async function save(): Promise<void> {
       wake_word: $<HTMLInputElement>('#wake_word').checked,
       speak_captions: $<HTMLInputElement>('#speak_captions').checked,
       llm_vision: $<HTMLInputElement>('#llm_vision').checked,
+      decision_images: $<HTMLInputElement>('#decision_images').checked,
       speaker_voice: document.querySelector<HTMLInputElement>('input[name="voice"]:checked')?.value ?? settings!.config.speaker_voice,
       instructions: $<HTMLTextAreaElement>('#instructions').value,
       microphone: microphone.value,
@@ -1000,6 +1056,17 @@ api.onEvent((event) => {
       const leaf = id.split('/').pop() || id;
       say(`Downloading ${leaf}${share}${total ? ` — ${bytes(done)} of ${bytes(total)}` : ''}`);
     }
+    if (event.state === 'loading') {
+      const id = String(event.model ?? '');
+      const percent = Number(event.percent ?? 0);
+      const stage = String(event.stage ?? 'loading');
+      if (id) showMagLoad(id, percent, stage);
+      if (!magBox.hidden) say(String(event.text ?? `Loading ${id.split('/').pop() || id}…`));
+    }
+    if (event.state === 'loaded' || event.state === 'done' || event.state === 'error' || event.state === 'stopped') {
+      const id = String(event.model ?? '');
+      if (id) magLoading.delete(id);
+    }
     if (event.state === 'done' || event.state === 'downloaded' || event.state === 'loaded' || event.state === 'stopped' || event.state === 'assessed') void loadMagnitude();
     return;
   }
@@ -1047,7 +1114,14 @@ document.addEventListener('click', (event) => {
   }
   if (action === 'mag-load') {
     const id = (event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? '';
-    void api.request('magnitude.load', { model_id: id }).then(() => magLine(`Loading ${id}…`));
+    if (!id) return;
+    (event.target as HTMLButtonElement).disabled = true;
+    showMagLoad(id, 0, 'queued'); // the chip and bar appear at once; the engine's events move them
+    say(`Loading ${id.split('/').pop() || id}…`);
+    void api.request('magnitude.load', { model_id: id }).catch((error: Error) => {
+      magLoading.delete(id);
+      magLine((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+    });
   }
   if (action === 'setup-install') installComponent((event.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? 'all');
 });
