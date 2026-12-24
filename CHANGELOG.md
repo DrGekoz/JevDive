@@ -3,6 +3,14 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.6 - 2026-12-24
+
+### Fixed
+
+* **The hot bar can be screenshotted again.** The idle bar used to hide the instant it lost focus, so
+  pressing the screenshot shortcut (or opening any screen-capture tool) made it vanish before the
+  capture. It now waits 600 ms after a blur and only hides if the focus has not come back.
+
 ## 0.9.5 - 2026-12-24
 
 ### Fixed

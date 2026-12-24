@@ -258,12 +258,21 @@ function createBar(): void {
   });
   bar.on('blur', () => {
     // Only a voice-driven bar steps aside on blur; a bar with the microphone off is where a task is typed.
-    if (barListening && (barMode === 'idle' || barMode === 'done')) bar?.hide();
+    if (!(barListening && (barMode === 'idle' || barMode === 'done'))) return;
+    // A screenshot tool takes the focus before it captures, so the bar waits a moment before stepping aside.
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      blurTimer = undefined;
+      if (barListening && (barMode === 'idle' || barMode === 'done') && bar && !bar.isFocused()) bar.hide();
+    }, BLUR_GRACE_MS);
   });
+  bar.on('focus', () => clearTimeout(blurTimer));
 }
 
 const BAR_LINGER_MS = 12_000; // an idle or finished bar steps aside on its own
+const BLUR_GRACE_MS = 600; // how long a blurred bar stays while a screenshot tool takes its frame
 let hideTimer: NodeJS.Timeout | undefined;
+let blurTimer: NodeJS.Timeout | undefined;
 
 // JevDive is driven by voice, so the bar never takes focus: keys go on reaching the user's app.
 function showBar(label = ''): void {
