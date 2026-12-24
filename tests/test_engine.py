@@ -5,9 +5,10 @@ import time
 import pytest
 
 from conftest import FakeClient, FakeExecutor, build_gguf, make_shot, reply, tool_call
+from jevdive import actions, composer
 from jevdive.agent import Agent
 from jevdive.config import Config
-from jevdive.engine import QUIT, Engine, JsonOverlay
+from jevdive.engine import CHATTER, QUIT, Engine, JsonOverlay
 from jevdive.tools import ToolBox
 
 
@@ -457,7 +458,8 @@ def test_always_on_acts_only_on_sentences_that_start_with_the_wake_word():
     assert "turn that music down" not in json.dumps(shell.client.requests[0]["messages"])
 
 
-def test_saying_only_the_wake_word_takes_the_next_sentence():
+def test_saying_only_the_wake_word_takes_the_next_sentence(monkeypatch):
+    monkeypatch.setattr(composer, "compose", lambda *a, **k: {"text": "Go ahead.", "provider": "openai"})
     shell = always_on([reply("Done.")])
     recorder = with_voice(shell, "Hey Jev.", "what time is it")
     shell.engine.listen()
@@ -465,6 +467,117 @@ def test_saying_only_the_wake_word_takes_the_next_sentence():
     recorder.on_done()
     assert shell.next("transcript")["text"] == "what time is it"
     shell.next("finished")
+
+
+def chained(text="I'm here. What do you need?"):
+    """A stand-in for the LLM chain: records every composer call, then answers with one line."""
+    calls = []
+
+    def compose(cfg, instruction, *, context="", max_tokens=0, **kwargs):
+        calls.append({"instruction": instruction, "context": context, "max_tokens": max_tokens})
+        return {"text": text, "provider": "openai", "model": "m", "ms": 1}
+
+    return compose, calls
+
+
+def test_only_the_wake_word_gets_a_spoken_reply(monkeypatch):
+    compose, calls = chained()
+    monkeypatch.setattr(composer, "compose", compose)
+    shell, speaker = talking(wake_word=True)
+    recorder = with_voice(shell, "Hey Jev.")
+    shell.engine.listen()
+    recorder.on_done()
+    assert shell.next("summon")["label"] == ""
+    reply = shell.next("jev_reply")
+    assert reply["ok"] is True and reply["text"] == "I'm here. What do you need?"
+    # shown on screen the way every other spoken line is, then said
+    assert shell.next("overlay") == {"type": "overlay", "op": "say", "args": {"text": reply["text"]}}
+    end = time.monotonic() + 5
+    while speaker.said[-1:] != [reply["text"]] and time.monotonic() < end:
+        time.sleep(0.005)
+    assert speaker.said == [reply["text"]]
+    assert calls and "wake word" in calls[0]["instruction"]
+    assert calls[0]["max_tokens"] > 0 and isinstance(calls[0]["context"], str)
+    assert shell.client.requests == []  # being addressed is not a task
+
+
+def test_a_greeting_after_the_wake_word_goes_to_the_llm(monkeypatch):
+    compose, calls = chained("I'm good, thanks - what do you need?")
+    monkeypatch.setattr(composer, "compose", compose)
+    shell = always_on()
+    recorder = with_voice(shell, "Hey Jev, how are you?")
+    shell.engine.listen()
+    recorder.on_done()
+    reply = shell.next("jev_reply")
+    assert reply["ok"] is True and reply["text"] == "I'm good, thanks - what do you need?"
+    assert "how are you" in calls[0]["instruction"]
+    assert shell.client.requests == []  # a greeting is chatter, not a task
+
+
+def test_a_command_after_the_wake_word_never_asks_the_llm_chat(monkeypatch):
+    def compose(cfg, instruction, **kwargs):
+        raise AssertionError("a task must never go to the LLM chat")
+
+    monkeypatch.setattr(composer, "compose", compose)
+    shell = always_on([reply("Opened it.")])
+    recorder = with_voice(shell, "Jev, open notepad")
+    shell.engine.listen()
+    recorder.on_done()
+    assert shell.next("finished")["answer"] == "Opened it."
+    assert "open notepad" in json.dumps(shell.client.requests[0]["messages"])
+    assert [event for event in shell.drain() if event["type"] == "jev_reply"] == []
+
+
+def test_a_reply_that_fails_is_a_friendly_line_not_an_error(monkeypatch):
+    def compose(cfg, instruction, **kwargs):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(composer, "compose", compose)
+    shell = always_on()
+    recorder = with_voice(shell, "Jev")
+    shell.engine.listen()
+    recorder.on_done()
+    reply = shell.next("jev_reply")
+    assert reply["ok"] is False and reply["text"] == "I'm here, but I couldn't reach the model just now."
+
+
+def test_the_stt_sidecar_final_for_the_wake_word_answers_too(monkeypatch):
+    compose, calls = chained()
+    monkeypatch.setattr(composer, "compose", compose)
+    shell = always_on()
+    shell.engine._stt_event({"type": "final", "text": "Hey Jev", "model": "x", "t": 1.0})
+    reply = shell.next("jev_reply")
+    assert reply["ok"] is True and calls
+
+
+def test_a_spoken_open_launches_the_app_without_the_decision_model(monkeypatch):
+    opened = []
+    monkeypatch.setattr("jevdive.apps.quick_open", lambda text: ("Notepad", "notepad.exe"))
+    monkeypatch.setattr(actions.Executor, "open", lambda self, program: opened.append(program))
+    shell = always_on()
+    shell.engine._stt_event({"type": "final", "text": "Jev, open notepad", "model": "x", "t": 1.0})
+    assert shell.next("finished")["answer"] == "Opened Notepad."
+    assert opened == ["notepad.exe"]
+
+
+@pytest.mark.parametrize("said", ["how are you", "how are you doing", "hi there", "thanks mate", "okay", "are you there", "who are you", "good morning"])
+def test_plain_chatter_is_a_conversational_turn(said):
+    assert CHATTER.match(said)
+
+
+@pytest.mark.parametrize("said", ["open notepad", "type hi and bye", "what time is it", "write to Sam", "close the window", "thanks for nothing"])
+def test_a_task_is_never_chatter(said):
+    assert CHATTER.match(said) is None
+
+
+def test_an_unfinished_partial_is_never_answered(monkeypatch):
+    compose, calls = chained()
+    monkeypatch.setattr(composer, "compose", compose)
+    shell = always_on()
+    shell.engine._stt_event({"type": "partial", "text": "Jev", "model": "x", "t": 0.5})
+    with pytest.raises(AssertionError):  # the wake word on a partial only readies the bar
+        shell.next("jev_reply", timeout=0.3)
+    assert calls == []
 
 
 def test_without_the_wake_word_setting_every_sentence_is_a_task():

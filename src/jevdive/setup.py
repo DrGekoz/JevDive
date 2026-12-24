@@ -19,6 +19,7 @@ import tarfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -122,6 +123,18 @@ class Component:
     files: tuple[tuple[str, str], ...] = ()
 
 
+# The local decision models run in their own Python 3.13 environment (kev needs >=3.12,<3.14;
+# JevDive's venv is 3.11 and stays that way). PyTorch goes in there too.
+KEV_PYTHON_VERSION = "3.13"
+KEV_COMMIT = "c81e69a95987f5bc66e42914492c4e1da675b98e"
+KEV_VERSION = "0.1.0"
+KEV_TARGET = f"kev[serve] @ git+https://github.com/jaredpalmer/kev.git@{KEV_COMMIT}"
+# PyTorch 2.8.0 for CUDA 12.8 on CPython 3.13, Windows x64 - the build the Kev checkpoint runs on.
+TORCH_VERSION = "2.8.0+cu128"
+TORCH_URL = "https://download.pytorch.org/whl/cu128/torch-2.8.0%2Bcu128-cp313-cp313-win_amd64.whl"
+TORCH_SHA256 = "9e20646802b7fc295c1f8b45fefcfc9fb2e4ec9cbe8593443cd2b9cc307c8405"
+TORCH_SIZE = 3461390892
+
 # Pinned versions. Bump one here and the status check notices on the next start.
 MANIFEST: tuple[Component, ...] = (
     Component(
@@ -197,11 +210,31 @@ MANIFEST: tuple[Component, ...] = (
         binary="jevdive-stt.exe",
     ),
     Component(
+        "kev-python",
+        "Python 3.13 (Kev runtime)",
+        KEV_PYTHON_VERSION,
+        what="The Python version Kev and the other local models need; JevDive's own environment stays on 3.11.",
+        kind="kev-python",
+        needs=("uv",),
+    ),
+    Component(
         "torch",
         "PyTorch (CUDA)",
-        "",
-        what="Only offered when you turn on a feature that needs it (spoken captions, voice).",
-        kind="later",
+        TORCH_VERSION,
+        what="Runs local Kev decision models on the GPU. Downloaded into the Kev environment.",
+        url=TORCH_URL,
+        sha256=TORCH_SHA256,
+        size=TORCH_SIZE,
+        kind="torch",
+        needs=("kev-python",),
+    ),
+    Component(
+        "kev",
+        "Kev (local decision model)",
+        KEV_VERSION,
+        what="The local decision model server; runs with PyTorch in the Python 3.13 Kev environment.",
+        kind="kev",
+        needs=("torch",),
     ),
 )
 
@@ -272,12 +305,16 @@ class Setup:
         raise ValueError(f"unknown component {cid!r}")
 
     def folder(self, c: Component) -> Path:
-        return self.root / "tools" / c.id if c.kind in ("zip", "bundled") else self.root / c.id
+        if c.kind in ("zip", "bundled"):
+            return self.root / "tools" / c.id
+        if c.kind in ("kev-python", "torch", "kev"):
+            return self.root / "kev"  # one shared Python 3.13 environment for the local models
+        return self.root / c.id
 
     def binary(self, c: Component) -> Path | None:
         if c.kind in ("zip", "bundled"):
             return self.folder(c) / c.binary
-        if c.kind == "venv":
+        if c.kind in ("venv", "kev-python", "torch", "kev"):
             return self.folder(c) / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
         return None
 
@@ -316,6 +353,8 @@ class Setup:
         return c.version if binary is not None and binary.exists() else None
 
     def disk_bytes(self, c: Component) -> int:
+        if c.kind in ("torch", "kev"):
+            return 0  # lives inside the Kev environment, whose folder the python-kev row already counts
         folder = self.folder(c)
         if not folder.exists():
             return 0
@@ -429,6 +468,12 @@ class Setup:
                     self._install_bundled(c, progress)
                 elif c.kind == "venv":
                     self._install_venv(c, progress)
+                elif c.kind == "kev-python":
+                    self._install_kev_python(c, progress)
+                elif c.kind == "torch":
+                    self._install_torch(c, progress)
+                elif c.kind == "kev":
+                    self._install_kev(c, progress)
                 else:
                     raise SetupError(f"unknown component kind {c.kind!r}")
                 self._remember(c)
@@ -790,6 +835,77 @@ class Setup:
         self._run([str(uv), "pip", "install", "--python", str(binary), *self._engine_target()], env, progress)
         if not binary.exists():
             raise SetupError("The Python environment did not appear where expected")
+
+    # -- the Kev environment: Python 3.13, PyTorch CUDA, kev itself ---------------------
+
+    def _uv_env(self) -> dict[str, str]:
+        # drop any outer interpreter's paths so uv / the new environment only see their own packages
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
+        env.update(
+            {
+                "UV_PYTHON_INSTALL_DIR": str(self.root / "python"),
+                "UV_CACHE_DIR": str(self.root / "cache" / "uv"),
+                "UV_NO_PROGRESS": "1",
+            }
+        )
+        return env
+
+    def kev_python(self) -> Path:
+        """The Python 3.13 interpreter of the Kev environment (Kev and PyTorch live in it)."""
+        return self.root / "kev" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+
+    def _install_kev_python(self, c: Component, progress: Progress) -> None:
+        """A Python 3.13 environment for the local models: kev needs >=3.12,<3.14, JevDive's venv is 3.11."""
+        uv = self._uv()
+        binary = self.binary(c)
+        assert binary is not None
+        if not binary.exists():
+            progress(state="installing", text=f"Creating the Kev environment on Python {KEV_PYTHON_VERSION}…")
+            self._run([str(uv), "venv", str(self.folder(c)), "--python", KEV_PYTHON_VERSION], self._uv_env(), progress)
+        if not binary.exists():
+            raise SetupError(f"The Python {KEV_PYTHON_VERSION} Kev environment did not appear where expected")
+
+    def _install_torch(self, c: Component, progress: Progress) -> None:
+        """Download the pinned PyTorch wheel (with progress) and install it into the Kev environment."""
+        binary = self.binary(c)
+        assert binary is not None
+        if not binary.exists():
+            raise SetupError(f"{c.label} needs the Kev runtime (Python {KEV_PYTHON_VERSION}) first")
+        if not c.url or not c.sha256:
+            raise SetupError(f"{c.label} has no pinned download")
+        name = urllib.parse.unquote(c.url.rsplit("/", 1)[-1])
+        wheel = self._bundled_file(name)
+        carried = wheel is not None  # a release may carry the wheel beside the engine
+        if carried:
+            if _sha256_file(wheel).lower() != c.sha256.lower():
+                raise SetupError(f"{c.label}: the wheel beside the engine is not the pinned file")
+            progress(state="copying", total=c.size, text="Reading the PyTorch wheel shipped with JevDive…")
+        else:
+            wheel = self.root / "downloads" / name
+            have = wheel.stat().st_size if wheel.exists() else 0
+            if not (c.size and have == c.size):
+                if wheel.exists():
+                    wheel.unlink()  # a short or foreign file: start over, the download verifies the checksum
+                wheel = self._download(c.url, wheel, c.sha256, c.size, progress)
+        progress(state="installing", text="Installing PyTorch into the Kev environment…")
+        env = self._uv_env()
+        try:
+            self._run([str(self._uv()), "pip", "install", "--python", str(binary), str(wheel)], env, progress)
+        finally:
+            if not carried:
+                wheel.unlink(missing_ok=True)  # 3.5 GB: nothing needs the wheel once it is installed
+        self._run([str(binary), "-c", "import torch; assert torch.version.cuda, 'not the CUDA build'"], env, progress)
+
+    def _install_kev(self, c: Component, progress: Progress) -> None:
+        """Install kev itself (the local decision-model server) into the Kev environment."""
+        binary = self.binary(c)
+        assert binary is not None
+        if not binary.exists():
+            raise SetupError(f"{c.label} needs the Kev runtime (Python {KEV_PYTHON_VERSION}) first")
+        progress(state="installing", text="Installing Kev into the Kev environment…")
+        env = self._uv_env()
+        self._run([str(self._uv()), "pip", "install", "--python", str(binary), KEV_TARGET], env, progress)
+        self._run([str(binary), "-c", "import kev, torch"], env, progress)
 
     def _run(self, args: list[str], env: dict[str, str], progress: Progress) -> None:
         progress(state="installing", text=f"$ {' '.join(args[:3])} …")

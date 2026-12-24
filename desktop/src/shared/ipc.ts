@@ -135,7 +135,7 @@ export interface SetupComponent {
   id: string;
   label: string;
   what: string;
-  kind: 'zip' | 'venv' | 'later';
+  kind: 'zip' | 'bundled' | 'venv' | 'kev-python' | 'torch' | 'kev' | 'later';
   version: string;
   installed_version: string | null;
   state: 'installed' | 'missing' | 'busy' | 'error' | 'later';
@@ -253,6 +253,8 @@ export interface MagnitudeRow {
   repository: string;
   license: string;
   tok_s: number | null;
+  has_drafter: boolean;
+  drafter: string;
   peak_tok_s?: number | null;
   assessed?: boolean;
   fits?: boolean;
@@ -287,6 +289,14 @@ export interface MagnitudeInstalled {
 export interface MagnitudeRecommendation {
   recommended: MagnitudeRow[];
   does_not_fit: number;
+  /** True when the rows are the snapshot on disk, not a scan made for this request. */
+  cached?: boolean;
+  /** True when these are the static first answer and this PC has not been assessed yet. */
+  seed?: boolean;
+  /** True when a fresh scan is running behind this answer. */
+  scanning?: boolean;
+  /** When the snapshot was written (epoch seconds; 0 for the static seed). */
+  saved_at?: number;
 }
 
 export interface SttFile {

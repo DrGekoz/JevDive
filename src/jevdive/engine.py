@@ -128,6 +128,39 @@ PROVIDER_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")  # also a keychain accou
 MIC_STALL_SECONDS = 3.0  # an open microphone sends sound 20 times a second; this long without any, it is gone
 AWAKE_SECONDS = 10  # after "Jev" alone, or the shortcut, the next sentence needs no wake word
 WAKE = re.compile(r"^\s*(?:(?:hey|hi|ok|okay)[\s,]+)?(?:jev\s*dive|jev)\b[\s,.!?:;-]*(.*)$", re.I | re.S)
+# Being addressed with no task: "Hey Jev" on its own, or a greeting straight after it. Anything else
+# after the wake word is a task and keeps going to the decision loop.
+CHATTER = re.compile(
+    r"^(?:hey|hi|hello|yo|good\s+(?:morning|afternoon|evening|night)|"
+    r"how\s+are\s+you(?:\s+doing)?(?:\s+today)?|how(?:'s|s|\s+is)\s+it\s+going|how\s+are\s+things|"
+    r"what(?:'s|s|\s+is)\s+up|you\s+there|are\s+you\s+there|can\s+you\s+hear\s+me|do\s+you\s+hear\s+me|"
+    r"who\s+are\s+you|what\s+can\s+you\s+do|thanks|thank\s+you|cheers|nice(?:\s+(?:work|one))?|"
+    r"good\s+(?:job|work)|well\s+done|ok|okay|jev|jev\s*dive)"
+    r"(?:[,!.]|\s+(?:there|then|again|mate|buddy|dude|man|folks|everyone|sir|thanks|cheers|jev|jev\s*dive))*"
+    r"\s*[.!?]*\s*$",
+    re.I,
+)
+REPLY_TOKENS = 160  # a spoken line or two, never an essay
+REPLY_SPEECH_LINES = 4  # recent utterances handed to the LLM as context
+REPLY_FALLBACK = "I'm here, but I couldn't reach the model just now."
+
+
+def _reply_instruction(text: str) -> str:
+    """The composer instruction for a conversational turn: an answer, never a task."""
+    said = text.strip()
+    if said:
+        return (
+            f'The user said out loud, to you: "{said}". This is a conversational turn: they asked for '
+            "nothing on the computer, so no task, no tool and no action - just answer them. Reply in one "
+            "or two short sentences, as speech, concrete and warm. No markdown, no lists."
+        )
+    return (
+        'The user said only your wake word ("Hey Jev") out loud: they have your attention and have not '
+        "said what they want yet. This is a conversational turn: no task. Reply in one short sentence, as "
+        "speech, and invite them to say what they need. No markdown, no lists."
+    )
+
+
 YES = re.compile(r"^\s*(?:yes|yeah|yep|yup|allow|do it|go ahead|sure|okay|ok|confirm|approve)\b", re.I)
 NO = re.compile(r"^\s*(?:no|nope|deny|don't|do not|stop|cancel|wait)\b", re.I)
 # Closing JevDive itself names it, so "quit" or "close the tab" never closes the app.
@@ -536,6 +569,11 @@ class Engine:
 
             models_dir = self.cfg.kev_models_dir or str(data_dir() / "models" / "kev")
             python = (self.cfg.kev_python or "").strip() or None
+            if python is None:
+                # the Kev environment Setup builds: Python 3.13 + PyTorch + kev
+                candidate = data_dir() / "kev" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+                if candidate.exists():
+                    python = str(candidate)
             sup = KevSupervisor(models_dir=models_dir, python=python, on_state=self._on_kev_state)
             self._kev = sup
             atexit.register(sup.shutdown)
@@ -955,9 +993,11 @@ class Engine:
             if match is None:  # not said to JevDive
                 return
             text = match.group(1).strip()
-            if not text:
+            if not text or CHATTER.match(text):  # the wake word alone, or just a hello: answer out loud
                 self.wake()
                 self.emit({"type": "summon", "label": ""})
+                if kind == "final":  # a partial is still moving: only the final is answered
+                    self.jev_reply(text)
                 return
             self.live_transcript = {"text": text, "partial": kind == "partial", "seq": self.live_seq}
         if self.decision_running or self.running:
@@ -968,6 +1008,24 @@ class Engine:
             self.run_decision({"goal": text})
         except Exception as error:  # nothing to act on yet (no window, provider not set): the final will try again
             log.info("speech did not start a decision: %s", error)
+
+    def _quick_open(self, text: str) -> str | None:
+        """Spoken app launch: opened here, since the decision loop only picks from the focused window's controls."""
+        from jevdive.actions import Executor
+        from jevdive.apps import quick_open
+
+        if self.cfg.confirm_all_actions:
+            return None
+        hit = quick_open(text)
+        if hit is None:
+            return None
+        name, program = hit
+        self.emit({"type": "tool", "text": f"open({name})"})
+        try:
+            Executor(self.cfg.mouse_speed).open(program)
+        except Exception as error:
+            return f"Could not open {name}: {error}"
+        return f"Opened {name}."
 
     def _remember_speech(self, text: str) -> None:
         """Keep the last ~30 s of speech for the context gate."""
@@ -987,6 +1045,60 @@ class Engine:
             return "; ".join(names)[:limit]
         except Exception:
             return ""
+
+    # -- answering being addressed, with no task ----------------------------------
+
+    def jev_reply(self, text: str = "") -> None:
+        """Say something back when JevDive is addressed with no task.
+
+        The LLM writes the line (never the decision loop: this turn asks for nothing on the
+        computer). It runs on its own thread so the engine keeps handling stdin while the chain
+        answers, and every failure still arrives as a `jev_reply` event.
+        """
+        threading.Thread(target=self._jev_reply, args=(text,), name="jev-reply", daemon=True).start()
+
+    def _jev_reply(self, text: str) -> None:
+        try:
+            from jevdive import composer
+
+            result = composer.compose(
+                self.cfg,
+                _reply_instruction(text),
+                context=self._reply_context(),
+                max_tokens=REPLY_TOKENS,
+            )
+            reply = str(result.get("text") or "").strip()
+        except Exception as error:  # a provider failure is a friendly line, never an exception
+            log.info("no reply to being addressed: %s", error)
+            self.emit({"type": "jev_reply", "ok": False, "text": REPLY_FALLBACK})
+            self.speak(REPLY_FALLBACK)
+            return
+        if not reply:
+            self.emit({"type": "jev_reply", "ok": False, "text": REPLY_FALLBACK})
+            self.speak(REPLY_FALLBACK)
+            return
+        self.emit({"type": "jev_reply", "ok": True, "text": reply, "provider": str(result.get("provider") or "")})
+        # shown on screen the way every other spoken line is, then said
+        self.emit({"type": "overlay", "op": "say", "args": {"text": reply}})
+        self.speak(reply)
+
+    def _reply_context(self) -> str:
+        """What the turn is grounded in: the last sentences heard and the window in front."""
+        parts: list[str] = []
+        recent = [said for _at, said in self.rolling_speech[-REPLY_SPEECH_LINES:]]
+        if recent:
+            parts.append("Recent speech: " + " | ".join(recent))
+        try:
+            from jevdive import context as ctx
+
+            title = ctx.active_window_title()
+        except Exception:
+            title = None
+        if title:
+            parts.append(f"Window in front: {title}")
+        if self.call_goal:
+            parts.append(f"Task being discussed: {self.call_goal}")
+        return "\n".join(parts)[:2000]
 
     def _gate(self, text: str) -> dict:
         """Ask the decision chain: command, side-conversation or unclear."""
@@ -1234,10 +1346,16 @@ class Engine:
         return {"started": True, "model": model_id}
 
     def magnitude_recommend(self, msg: dict) -> dict:
-        """The models that fit this PC; `vision` keeps only the ones that read images (LLM tab)."""
+        """The models that fit this PC: the snapshot on disk at once, a fresh scan behind it.
+
+        `vision` is the LLM tab's view - models that read images AND pair with a drafter. The
+        reply carries `cached`/`seed`/`scanning`; when the scan finishes it writes the new
+        snapshot and emits a `magnitude` `assessed` event, so the page redraws with fresh data
+        instead of the tab waiting on the engine's assessment.
+        """
         from jevdive import magnitude_tab
 
-        return magnitude_tab.recommendations(vision=bool(msg.get("vision")))
+        return magnitude_tab.recommend(vision=bool(msg.get("vision")), emit=self.emit)
 
     def unload_magnitude(self) -> None:
         """Stop a Magnitude model the user would otherwise leave loaded after switching provider."""
@@ -1273,6 +1391,11 @@ class Engine:
         goal = str(msg.get("goal") or msg.get("text") or "").strip()
         if not goal:
             raise ValueError("goal is required")
+        opened = self._quick_open(goal)  # "open notepad": the decision loop only picks from the focused window's controls
+        if opened is not None:
+            self.emit({"type": "finished", "answer": opened})
+            self.speak(opened)
+            return {"ok": True, "answer": opened}
         if self.decision_running:
             raise ValueError("a decision task is already running")
         from jevdive import context as ctx
@@ -1619,9 +1742,10 @@ class Engine:
             if match is None:  # not said to JevDive
                 return
             text = match.group(1).strip()
-            if not text:  # "Jev." alone: show the bar; the next sentence is the task
+            if not text or CHATTER.match(text):  # "Jev." alone, or just a hello: answer out loud
                 self.wake()
                 self.emit({"type": "summon", "label": ""})
+                self.jev_reply(text)
                 return
         self.awake_until = 0.0
         self.emit({"type": "transcript", "text": text})

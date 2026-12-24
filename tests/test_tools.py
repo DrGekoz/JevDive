@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from PIL import Image
 
 from conftest import FakeTime, make_shot
@@ -153,6 +154,104 @@ def test_open_waits_for_the_app_to_appear(executor):
     assert b.call("open", {"target": "notepad"}).slow
     shot = b.settle(4.0, APP_START)
     assert shot.image.getpixel((0, 0)) == (0, 0, 0)
+
+
+def _launch(executor, kind="app"):
+    """An executor whose open() says what it started and records it."""
+    opened = []
+
+    def open_target(target):
+        opened.append(target)
+        return kind
+
+    executor.open = open_target
+    return opened
+
+
+def test_open_brings_the_new_window_to_the_front(executor, monkeypatch):
+    from jevdive import tools, windows
+    from jevdive.windows import Window
+
+    order = []
+    opened = _launch(executor)
+    monkeypatch.setattr(windows, "snapshot", lambda: order.append("snapshot") or {})
+    monkeypatch.setattr(windows, "foreground", lambda: 1)
+    monkeypatch.setattr(windows, "wait_for_app",
+                        lambda *a, **k: order.append("wait") or Window(7, "Untitled - Notepad", 222, focused=True))
+    b = ToolBox(executor, capture=make_shot, sleep=lambda s: None)
+    result = b.call("open", {"target": "notepad"})
+    assert result.ok and result.slow and result.acted
+    assert order == ["snapshot", "wait"] and opened == ["notepad"]
+    assert result.text == 'Opened notepad: "Untitled - Notepad" is in front now. Type into it.'
+
+
+def test_open_without_a_window_tells_the_model_to_look_first(executor, monkeypatch):
+    from jevdive import windows
+
+    _launch(executor)
+    monkeypatch.setattr(windows, "snapshot", lambda: {})
+    monkeypatch.setattr(windows, "foreground", lambda: 1)
+    monkeypatch.setattr(windows, "wait_for_app", lambda *a, **k: None)
+    b = ToolBox(executor, capture=make_shot, sleep=lambda s: None, clock=lambda: 0.0)
+    result = b.call("open", {"target": "notepad"})
+    assert not result.ok and result.acted  # it did launch something, so look at the screen
+    assert "no window came to the front" in result.text and "Look at the screen" in result.text
+
+
+def test_a_window_up_but_not_in_front_is_reported(executor, monkeypatch):
+    from jevdive import windows
+    from jevdive.windows import Window
+
+    _launch(executor)
+    monkeypatch.setattr(windows, "snapshot", lambda: {})
+    monkeypatch.setattr(windows, "foreground", lambda: 1)
+    monkeypatch.setattr(windows, "wait_for_app",
+                        lambda *a, **k: Window(7, "Untitled - Notepad", 222, focused=False))
+    b = ToolBox(executor, capture=make_shot, sleep=lambda s: None)
+    result = b.call("open", {"target": "notepad"})
+    assert not result.ok and "Click into it before typing" in result.text
+
+
+def test_a_link_does_not_wait_for_a_window(executor, monkeypatch):
+    from jevdive import windows
+
+    opened = _launch(executor, kind="url")
+    monkeypatch.setattr(windows, "wait_for_app", lambda *a, **k: pytest.fail("a URL brings up no new window"))
+    b = ToolBox(executor, capture=make_shot, sleep=lambda s: None)
+    result = b.call("open", {"target": "https://example.com"})
+    assert result.ok and result.text == "Opened https://example.com." and opened == ["https://example.com"]
+
+
+def test_an_app_that_opens_on_another_monitor_is_reported(executor, monkeypatch):
+    """The screenshot covers the main display: a window on another monitor is invisible to the agent."""
+    from jevdive import windows
+    from jevdive.windows import Window
+
+    _launch(executor)
+    monkeypatch.setattr(windows, "snapshot", lambda: {})
+    monkeypatch.setattr(windows, "foreground", lambda: 1)
+    monkeypatch.setattr(windows, "wait_for_app",
+                        lambda *a, **k: Window(7, "Untitled - Notepad", 222, 900, 700, 2000, 100, True))
+    b = ToolBox(executor, capture=make_shot, sleep=lambda s: None)  # the shot is 200x100 real pixels
+    b.look()
+    result = b.call("open", {"target": "notepad"})
+    assert not result.ok and "screenshot does not show" in result.text
+
+
+def test_a_key_chord_sent_as_a_string_is_one_press_not_five(executor):
+    """`{"keys": "enter"}` used to press e, n, t, e, r - five letters, never Enter."""
+    b = box(executor)
+    assert b.call("press_keys", {"keys": "enter"}).ok
+    assert executor.calls[-1] == ("press", ("enter",))
+    b.call("press_keys", {"keys": "ctrl + shift + tab"})
+    assert executor.calls[-1] == ("press", ("ctrl", "shift", "tab"))
+
+
+def test_keys_that_are_not_a_list_are_refused_not_guessed(executor):
+    b = box(executor)
+    assert not b.call("press_keys", {"keys": {"key": "enter"}}).ok
+    assert not b.call("press_keys", {"keys": []}).ok
+    assert executor.calls == []
 
 
 class FakeReader:

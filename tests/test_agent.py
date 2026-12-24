@@ -165,7 +165,52 @@ def test_stop_answers_every_tool_call(executor):
     assert agent.run("again", look=False) == "next run"
 
 
+def test_the_window_an_open_launches_is_in_front_before_the_text_is_typed(executor, monkeypatch):
+    """The failure Joe saw live: after open, the screenshot still showed the old window, so the
+    model typed into the wrong place. The batch is one turn - open then type - so the launch has to
+    be focused before the typing runs."""
+    from jevdive import windows
+    from jevdive.windows import Window
+
+    order = []
+
+    def open_target(target):
+        order.append(("open", target))
+        return "app"
+
+    executor.open = open_target
+    real_type = executor.type_text
+
+    def type_text(text):
+        order.append(("type", text[:20]))
+        real_type(text)
+
+    executor.type_text = type_text
+    monkeypatch.setattr(windows, "snapshot", lambda: {1: Window(1, "Notepad++", 100, 1200, 800)})
+    monkeypatch.setattr(windows, "foreground", lambda: 1)
+
+    def wait_for_app(*a, **k):
+        order.append(("activate", "notepad"))
+        return Window(7, "Untitled - Notepad", 222, 100, 50, 0, 0, True)
+
+    monkeypatch.setattr(windows, "wait_for_app", wait_for_app)
+    prompt = "a toon shader anime style image prompt for a game asset, 16:9"
+    client = FakeClient([
+        reply(calls=[tool_call("a", "open", '{"target": "notepad"}'),
+                     tool_call("b", "type_text", json.dumps({"text": prompt}))]),
+        reply("Typed it into Notepad."),
+    ])
+    agent, _ = make_agent(client, executor)
+    agent.toolbox.look = lambda: make_shot()  # the shot is 100x50 real pixels, the window fits in it
+    assert agent.run("open notepad and type the prompt") == "Typed it into Notepad."
+    assert [step[0] for step in order] == ["open", "activate", "type"]
+    tool_msgs = [m["content"] for m in client.requests[1]["messages"] if m.get("role") == "tool"]
+    assert tool_msgs[0] == 'Opened notepad: "Untitled - Notepad" is in front now. Type into it.'
+    assert executor.calls[-1] == ("type", prompt)
+
+
 def test_step_limit(executor):
+
     script = [reply(calls=[tool_call(f"c{i}", "wait", '{"seconds": 0}')]) for i in range(3)]
     agent, _ = make_agent(FakeClient(script), executor, max_steps=3)
     assert "step limit" in agent.run("loop forever")

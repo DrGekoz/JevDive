@@ -11,7 +11,11 @@ the source of the recommendations the panel lists, fastest first.
 
 from __future__ import annotations
 
+import json
 import subprocess
+import threading
+import time
+from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
 
@@ -52,6 +56,7 @@ def catalog_row(entry: Mapping[str, Any]) -> dict:
     params_raw = entry.get("parameterization")
     params = params_raw if isinstance(params_raw, Mapping) else {}
     active = params.get("activeParameters")
+    drafter = drafter_method(entry)
     return {
         "id": str(entry.get("id") or ""),
         "name": str(entry.get("displayName") or entry.get("id") or ""),
@@ -65,6 +70,8 @@ def catalog_row(entry: Mapping[str, Any]) -> dict:
         "repository": str(quant.get("repository") or ""),
         "license": str(entry.get("license") or ""),
         "tok_s": _walk_tokens_per_second(entry),
+        "has_drafter": bool(drafter),
+        "drafter": drafter,
     }
 
 
@@ -73,6 +80,23 @@ def _tag(value: Any) -> str:
     if isinstance(value, Mapping):
         return str(value.get("_tag") or "")
     return str(value or "")
+
+
+def drafter_method(entry: Mapping[str, Any]) -> str:
+    """The speculative-decoding method the engine pairs with this catalog model, lowercased.
+
+    The engine's explore row carries it as ``drafter.method._tag`` - ``DFlash``, ``DFlash2``,
+    ``Mtp``, ``DSpark`` or ``LiLiCorr`` - beside the Hugging Face reference that downloads it.
+    A row whose ``drafter`` is null has nothing to pair with, and never reaches the LLM tab:
+    some of those still name a method under ``desired.speculativeMethod``, but that is the
+    engine's preference for the model, not a drafter it can fetch.
+    """
+    drafter = entry.get("drafter")
+    if not isinstance(drafter, Mapping):
+        return ""
+    method = drafter.get("method")
+    tag = _tag(method) if isinstance(method, Mapping) else str(method or "")
+    return tag.strip().lower()
 
 
 def _placement(profile: Mapping[str, Any]) -> dict:
@@ -170,8 +194,8 @@ def catalog() -> list[dict]:
         if model_id not in seen:
             rows.append({"id": model_id, "name": model_id, "variant": "", "description": "", "params_b": None,
                          "active_params_b": None, "architecture": "", "quant": "", "download_bytes": 0,
-                         "repository": "", "license": "", "tok_s": None, **found, "assessed": True,
-                         "installed": model_id in installed})
+                         "repository": "", "license": "", "tok_s": None, "has_drafter": False,
+                         "drafter": "", **found, "assessed": True, "installed": model_id in installed})
     return rows
 
 
@@ -180,18 +204,33 @@ def vision_only(rows: list[dict]) -> list[dict]:
     return [row for row in rows if row.get("vision")]
 
 
-def recommendations(vision: bool = False) -> dict:
-    """The models Magnitude says fit this computer, best estimated decode speed first.
+def drafter_only(rows: list[dict]) -> list[dict]:
+    """The rows the engine pairs with a drafter: without one there is no speculative decoding."""
+    return [row for row in rows if row.get("has_drafter")]
 
-    `vision` keeps only the models that read images, for the LLM tab.
+
+def view(rows: list[dict], vision: bool = False) -> dict:
+    """The recommendation payload for one view of a catalog scan: what fits, fastest first.
+
+    `vision` is the LLM tab's view: it keeps only models that read images AND pair with a
+    drafter, because that page lists what it can actually plan with, at speed.
     """
-    rows = catalog()
     fitting = [row for row in rows if row.get("fits")]
     if vision:
-        fitting = vision_only(fitting)
+        fitting = drafter_only(vision_only(fitting))
     fitting.sort(key=lambda row: (-(row.get("tok_s") or 0), row.get("download_bytes") or 0, row["name"]))
     others = sum(1 for row in rows if row.get("assessed") and not row.get("fits"))
     return {"recommended": fitting, "does_not_fit": others}
+
+
+def recommendations(vision: bool = False) -> dict:
+    """The models Magnitude says fit this computer, best estimated decode speed first.
+
+    This is the live scan: it asks the engine to assess the whole catalog. The panel goes
+    through `recommend()` instead, which answers from the snapshot on disk and scans in the
+    background. `vision` keeps only the models that read images AND pair with a drafter.
+    """
+    return view(catalog(), vision)
 
 
 def explore_rows(vision: bool = False) -> list[dict]:
@@ -201,9 +240,167 @@ def explore_rows(vision: bool = False) -> list[dict]:
     """
     rows = [catalog_row(entry) for entry in magnitude.explore()]
     if vision:  # a raw catalog row carries no assessment, and the assessment is where `vision` lives
-        rows = vision_only([{**row, **assessments_by_id().get(row["id"], {})} for row in rows])
+        rows = drafter_only(vision_only([{**row, **assessments_by_id().get(row["id"], {})} for row in rows]))
     rows.sort(key=lambda row: (-(row["tok_s"] or 0), row["download_bytes"] or 1 << 60, row["name"]))
     return rows
+
+
+# -- instant answers: a snapshot on disk, refreshed in the background ----------------
+
+CACHE_NAME = "magnitude-recommendations.json"
+CACHE_STALE_SECONDS = 900.0
+
+# Catalog rows for a few small vision models that pair with a drafter, so the very first call
+# after an install - with no snapshot on disk yet - answers in milliseconds instead of waiting
+# for a full assessment of the catalog. Every value here is the engine's own catalog data
+# (quant.downloadBytes, parameterization.totalParameters, quant.name, license); nothing claims
+# a speed, a context or a fit, because nothing has been assessed. The refresh that follows
+# replaces these rows with the engine's answer for this PC.
+SEEDS: tuple[dict, ...] = (
+    {"id": "hf:unsloth/Qwen3.5-4B-MTP-GGUF/Qwen3.5-4B-UD-Q4_K_XL.gguf", "name": "Qwen3.5 4B", "variant": "Q4",
+     "params_b": 4.0, "quant": "UD-Q4_K_XL", "download_bytes": 3666233216, "repository": "unsloth/Qwen3.5-4B-MTP-GGUF",
+     "license": "apache-2.0", "drafter": "dflash"},
+    {"id": "hf:nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf", "name": "Nemotron 3.5 Bolt E4B",
+     "variant": "Q4", "params_b": 7.5, "quant": "Q4_K_M", "download_bytes": 7171998464,
+     "repository": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB", "license": "openmdw-1.1", "drafter": "dflash"},
+    {"id": "hf:unsloth/gemma-4-12B-it-qat-GGUF/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf", "name": "Gemma 4 12B", "variant": "Q4 QAT",
+     "params_b": 11.9, "quant": "UD-Q4_K_XL", "download_bytes": 6891472640, "repository": "unsloth/gemma-4-12B-it-qat-GGUF",
+     "license": "apache-2.0", "drafter": "mtp"},
+    {"id": "hf:unsloth/Qwen3.6-35B-A3B-MTP-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "name": "Qwen3.6 35B-A3B", "variant": "Q4",
+     "params_b": 35.0, "quant": "UD-Q4_K_XL", "download_bytes": 23756485536, "repository": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "license": "apache-2.0", "drafter": "dflash"},
+    {"id": "hf:ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf", "name": "Inkling 2 Mini",
+     "variant": "Q2", "params_b": 26.4, "quant": "Q2_K_XL", "download_bytes": 10434322400,
+     "repository": "ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF", "license": "apache-2.0", "drafter": "dflash2"},
+)
+
+_refresh_lock = threading.Lock()
+_refresh_thread: threading.Thread | None = None
+
+
+def cache_path() -> Path:
+    """Where the last assessment snapshot is kept: JevDive's own cache folder, beside the data root."""
+    from .setup import data_dir
+
+    return data_dir() / "cache" / CACHE_NAME
+
+
+def cached_snapshot() -> dict:
+    """The snapshot the last refresh wrote: {version, saved_at, views: {all, vision}}."""
+    try:
+        payload = json.loads(cache_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        return {}
+    return payload
+
+
+def _save_snapshot(views: dict, saved_at: float) -> None:
+    """Write the snapshot atomically; a cache folder that cannot be written costs no answer."""
+    path = cache_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(path.name + ".new")
+        partial.write_text(json.dumps({"version": 1, "saved_at": saved_at, "views": views}), encoding="utf-8")
+        partial.replace(path)
+    except OSError:
+        return
+
+
+def _seed_rows(vision: bool) -> list[dict]:
+    """The static first answer, in the shape a catalog row has (nothing assessed yet)."""
+    rows = [
+        {
+            "id": seed["id"],
+            "name": seed["name"],
+            "variant": seed["variant"],
+            "description": "",
+            "params_b": seed["params_b"],
+            "active_params_b": None,
+            "architecture": "",
+            "quant": seed["quant"],
+            "download_bytes": seed["download_bytes"],
+            "repository": seed["repository"],
+            "license": seed["license"],
+            "tok_s": None,
+            "has_drafter": True,
+            "drafter": seed["drafter"],
+            "assessed": False,
+            "fits": None,
+            "vision": True,
+            "installed": False,
+            "cached": True,
+            "seed": True,
+        }
+        for seed in SEEDS
+    ]
+    return vision_only(rows) if vision else rows
+
+
+def _refresh(emit) -> None:
+    """Scan the whole catalog for this PC, keep the result on disk, then let the page redraw."""
+    global _refresh_thread
+    views: dict | None = None
+    saved_at = 0.0
+    try:
+        rows = catalog()
+        saved_at = time.time()
+        views = {"all": view(rows, False), "vision": view(rows, True)}
+        _save_snapshot(views, saved_at)
+    except magnitude.MagnitudeError:
+        pass  # the engine is not answering: keep serving the snapshot we have
+    finally:
+        with _refresh_lock:
+            _refresh_thread = None
+    if emit and views is not None:
+        emit({
+            "type": "magnitude",
+            "state": "assessed",
+            "saved_at": round(saved_at, 3),
+            "count": len(views["vision"]["recommended"]),
+            "text": f"Assessed this PC: {len(views['vision']['recommended'])} vision models pair with a drafter",
+        })
+
+
+def _start_refresh(emit) -> bool:
+    """Run one background scan unless one is already running. True when this call started it."""
+    global _refresh_thread
+    with _refresh_lock:
+        if _refresh_thread is not None and _refresh_thread.is_alive():
+            return False
+        _refresh_thread = threading.Thread(target=_refresh, args=(emit,), daemon=True, name="magnitude-assess")
+        _refresh_thread.start()
+        return True
+
+
+def recommend(vision: bool = False, *, emit=None, stale_after: float = CACHE_STALE_SECONDS) -> dict:
+    """The recommendations for this PC, answered at once and refreshed behind the answer.
+
+    Stale-while-revalidate: the snapshot on disk is returned immediately (``cached`` true,
+    ``scanning`` says whether a fresh scan is now running) and the scan writes the new snapshot
+    and pushes a ``magnitude`` ``assessed`` event, so the page redraws when fresh data lands.
+    With no snapshot yet, the static seed rows answer in milliseconds and the same scan follows.
+    """
+    key = "vision" if vision else "all"
+    snapshot = cached_snapshot()
+    views = snapshot.get("views")
+    found = views.get(key) if isinstance(views, dict) else None
+    saved_at = float(snapshot.get("saved_at") or 0.0)
+    if isinstance(found, dict) and found.get("recommended"):
+        result = {
+            "recommended": list(found["recommended"]),
+            "does_not_fit": int(found.get("does_not_fit") or 0),
+            "cached": True,
+            "seed": False,
+            "saved_at": saved_at,
+        }
+        scanning = _start_refresh(emit) if time.time() - saved_at > stale_after else False
+    else:
+        result = {"recommended": _seed_rows(vision), "does_not_fit": 0, "cached": True, "seed": True, "saved_at": saved_at}
+        scanning = _start_refresh(emit)
+    result["scanning"] = scanning
+    return result
 
 
 def _ready_instances() -> dict[str, str]:

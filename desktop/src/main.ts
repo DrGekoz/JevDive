@@ -422,6 +422,11 @@ function route(event: EngineEvent): void {
     case 'summon':
       showBar(String(event.label ?? ''));
       return;
+    case 'jev_reply': // addressed with no task: the bar shows the line JevDive says back
+      deliver(bar, event);
+      bar?.showInactive();
+      bar?.moveTop();
+      return;
     case 'working':
       deliver(overlay, event);
       deliver(bar, event);

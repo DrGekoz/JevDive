@@ -55,7 +55,14 @@ def test_data_url():
         ("open", {"target": "https://example.com"}, False),
         ("open", {"target": "C:/Downloads/setup.exe"}, True),
         ("type_text", {"text": "rm -rf ~"}, True),
+        ("type_text", {"text": "del /f /q C:\\Windows\\x.dll"}, True),
+        ("type_text", {"text": "format c: /q"}, True),
         ("type_text", {"text": "hello"}, False),
+        # A long prompt is prose, not a command: the word "format" in it raised an Allow prompt
+        # before the agent could type a single character.
+        ("type_text", {"text": "a toon-shader image prompt, 16:9 format, for an anime game asset"}, False),
+        ("type_text", {"text": "Format: portrait. Style: anime toon shader.\nAsset: game background"}, False),
+        ("type_text", {"text": "drop table users;"}, True),
         ("screenshot", {}, False),
         ("say", {"text": "hi", "sensitive": True}, False),
     ],
@@ -72,6 +79,17 @@ def test_confirm_all():
 def test_describe():
     d = describe("click", {"x": 1, "y": 2, "sensitive": True, "reason": "send email"})
     assert d == "click(x=1, y=2) — send email"
+
+
+def test_describe_shortens_a_long_prompt():
+    """A typed image prompt is thousands of characters; the bar gets one line of it."""
+    prompt = "toon shader anime game asset prompt, " * 40
+    d = describe("type_text", {"text": prompt, "reason": "type the prompt"})
+    assert len(d) < 200 and "chars" in d and d.endswith("— type the prompt")
+
+
+def test_a_destructive_command_on_a_later_line_still_needs_review():
+    assert needs_review("type_text", {"text": "echo start\nformat d: /q"}) is True
 
 
 # -- actions ----------------------------------------------------------------

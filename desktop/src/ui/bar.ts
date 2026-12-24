@@ -133,6 +133,17 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
     answerText.toggleAttribute('hidden', !text);
     setMode('done');
   },
+  jev_reply: (event) => {
+    const text = String(event.text ?? '');
+    if (!text) return;
+    if (mode === 'working' || mode === 'confirm') {
+      note(event.ok === false ? 'error' : 'say', text); // a task owns the card: say it in the feed
+      return;
+    }
+    answerText.textContent = text;
+    answerText.toggleAttribute('hidden', false);
+    setMode('done'); // the line being said back when no task was asked for
+  },
   call: (event) => {
     callActive = Boolean(event.on);
     root.dataset.call = String(callActive);

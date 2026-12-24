@@ -133,7 +133,11 @@ class Executor:
                 g.hotkey(*keys)
             self._mark()
 
-    def open(self, target: str) -> None:
+    def open(self, target: str) -> str:
+        """Start `target` and say what was started: "url", "app" (an app we resolved) or "file".
+
+        The caller needs that because only an app brings up a window to wait for and focus.
+        """
         target = target.strip()
         if SCHEME_RE.match(target) and not WINDOWS_DRIVE_RE.match(target):
             # Only web links: other schemes (ms-*, file:, javascript:, ...) reach
@@ -141,8 +145,10 @@ class Executor:
             if not target.lower().startswith(SAFE_SCHEMES):
                 raise ValueError(f"refusing to open URL scheme: {target.split(':', 1)[0]}")
             webbrowser.open(target)
-        elif sys.platform == "win32":
-            if not os.path.exists(target):
+            return "url"
+        if sys.platform == "win32":
+            app = not os.path.exists(target)
+            if app:
                 from jevdive import apps
 
                 found = apps.find(target)
@@ -150,13 +156,15 @@ class Executor:
                     raise ValueError(f"no app called {target!r} on this PC")
                 target = found
             os.startfile(target)  # type: ignore[attr-defined]
-        elif sys.platform == "darwin":
+            return "app" if app else "file"
+        if sys.platform == "darwin":
             if target.lower().endswith(".app") or not os.path.exists(target):
                 subprocess.run(["open", "-a", target], check=True, timeout=5)
-            else:
-                subprocess.Popen(["open", target])
-        else:
-            subprocess.Popen(["xdg-open", target])
+                return "app"
+            subprocess.Popen(["open", target])
+            return "file"
+        subprocess.Popen(["xdg-open", target])
+        return "file"
 
 
 def _safe_paste() -> str | None:

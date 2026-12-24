@@ -52,6 +52,7 @@ $<HTMLImageElement>('.top__logo').src = logo;
 
 let settings: Settings | null = null;
 let setup: SetupStatus | null = null;
+let kevActive = false; // the Kev decision server is running: the Kev row's chip reads Active
 let selected: Provider;
 let baseModels: string[] = []; // models downloaded through JevDive Inference: the default Model list
 
@@ -491,12 +492,19 @@ function showMagDownload(id: string, done: number, total: number): void {
   if (text) text.textContent = total ? `${share}% — ${bytes(done)} of ${bytes(total)}` : bytes(done);
 }
 
+/** The count line under "Recommended for this PC": what was assessed, or that a check is running. */
+function magCount(fits: MagnitudeRecommendation): string {
+  const rows = fits.recommended.length;
+  if (!rows) return '';
+  if (fits.seed) return `${rows} paired with a drafter · checking this PC…`;
+  const line = `${rows} fit this PC, ${fits.does_not_fit} do not · fastest first`;
+  return fits.scanning ? `${line} · checking again…` : line;
+}
+
 async function loadMagnitude(): Promise<void> {
+  const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
   try {
     const state = (await api.request('magnitude.status')) as MagnitudeStatus;
-    const installed = state.running ? ((await api.request('magnitude.installed')) as MagnitudeInstalled[]) : [];
-    const fits = state.running ? ((await api.request('magnitude.recommend', { vision: true })) as MagnitudeRecommendation) : { recommended: [], does_not_fit: 0 };
-    const statusLine = magBox.querySelector<HTMLElement>('.mag__status')!;
     const starting = statusLine.dataset.state === 'starting';
     if (!starting) statusLine.dataset.state = state.running ? 'active' : '';
     statusLine.textContent = starting
@@ -504,6 +512,26 @@ async function loadMagnitude(): Promise<void> {
       : state.running
         ? `Active · engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}`
         : 'not running';
+    let installed: MagnitudeInstalled[] = [];
+    let fits: MagnitudeRecommendation = { recommended: [], does_not_fit: 0 };
+    if (state.running) {
+      // The list no longer waits on the engine's full assessment: `magnitude.recommend` answers
+      // from the snapshot on disk (the static seed list on a first run) and scans in the
+      // background, pushing an `assessed` event when the fresh rows land. The starting state on
+      // the status line stays only while this one quick pair of calls is pending.
+      statusLine.dataset.state = 'starting';
+      statusLine.textContent = 'loading recommendations…';
+      const answer = await Promise.all([
+        api.request('magnitude.recommend', { vision: true }) as Promise<MagnitudeRecommendation>,
+        (api.request('magnitude.installed') as Promise<MagnitudeInstalled[]>).catch(
+          () => [] as MagnitudeInstalled[], // the recommended list still draws if this one fails
+        ),
+      ]);
+      fits = answer[0];
+      installed = answer[1];
+      statusLine.dataset.state = 'active';
+      statusLine.textContent = `Active · engine ${state.version || '?'} · ${state.active_model || 'no model loaded'}`;
+    }
     if (selected.id === 'magnitude') {
       baseModels = installed.map((model) => model.id);
       if (!isCustomEndpoint(selected)) {
@@ -545,12 +573,10 @@ async function loadMagnitude(): Promise<void> {
       ...fits.recommended.map((entry) => magCatalogRow(entry, free, peaks)),
       ...(fits.recommended.length
         ? []
-        : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'The engine has not assessed the catalog for this PC yet.' : 'Start the engine to see what fits this PC.' })]),
+        : [Object.assign(document.createElement('li'), { className: 'dp__empty', textContent: state.running ? 'No vision model with a drafter yet: the engine is still assessing this PC.' : 'Start the engine to see what fits this PC.' })]),
     );
     const count = magBox.querySelector<HTMLElement>('.mag__count')!;
-    count.textContent = fits.recommended.length
-      ? `${fits.recommended.length} fit this PC, ${fits.does_not_fit} do not · fastest first`
-      : '';
+    count.textContent = magCount(fits);
   } catch (error) {
     magLine((error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
   }
@@ -613,9 +639,10 @@ function setupRow(c: SetupComponent): HTMLLIElement {
     version.textContent = c.version;
     name.append(' ', version);
   }
+  const running = c.id === 'kev' && c.state === 'installed' && kevActive;
   const badge = document.createElement('span');
-  badge.className = c.state === 'installed' ? 'badge' : 'badge badge--off';
-  badge.textContent = STATE_LABEL[c.state];
+  badge.className = c.state === 'installed' || running ? 'badge' : 'badge badge--off';
+  badge.textContent = running ? 'Active' : STATE_LABEL[c.state];
   head.append(name, badge);
   if (c.state === 'missing' || c.state === 'error') {
     const button = document.createElement('button');
@@ -623,7 +650,8 @@ function setupRow(c: SetupComponent): HTMLLIElement {
     button.className = 'btn btn--small';
     button.dataset.action = 'setup-install';
     button.dataset.id = c.id;
-    button.textContent = c.state === 'error' ? 'Retry' : 'Install';
+    // PyTorch is a 3.5 GB download: the button says so
+    button.textContent = c.state === 'error' ? 'Retry' : c.kind === 'torch' ? 'Download' : 'Install';
     head.append(button);
   }
 
@@ -640,8 +668,11 @@ function setupRow(c: SetupComponent): HTMLLIElement {
   const detail = document.createElement('p');
   detail.className = 'setup__detail';
   if (c.state === 'error') detail.textContent = c.error;
-  else if (c.state === 'installed') detail.textContent = `${bytes(c.disk_bytes)} on disk`;
-  else if (c.kind === 'zip') detail.textContent = `${bytes(c.download_bytes)} download`;
+  else if (running) detail.textContent = 'the local decision server is running';
+  else if (c.state === 'installed') detail.textContent = c.disk_bytes ? `${bytes(c.disk_bytes)} on disk` : 'in the Kev environment (Python 3.13)';
+  else if (c.kind === 'zip' || c.kind === 'torch') detail.textContent = `${bytes(c.download_bytes)} download`;
+  else if (c.kind === 'kev-python') detail.textContent = 'Python 3.13, fetched by uv';
+  else if (c.kind === 'kev') detail.textContent = 'fetched from github.com/jaredpalmer/kev';
 
   row.append(head, what, bar, detail);
   return row;
@@ -939,7 +970,14 @@ api.onEvent((event) => {
     renderUpdateChip(event as unknown as UpdateStatus);
     return;
   }
-  if (event.type === 'kev' && !magBox.hidden) void loadMagnitude(); // a decision model started or stopped: refit the VRAM badge
+  if (event.type === 'kev') {
+    const running = event.state === 'running';
+    if (running !== kevActive) {
+      kevActive = running;
+      renderSetup(); // the Kev row: Installed → Active while the local decision server runs
+    }
+    if (!magBox.hidden) void loadMagnitude(); // a decision model started or stopped: refit the VRAM badge
+  }
   if (onDecisionEvent(event)) return;
   if (onLlmEvent(event)) return;
   if (onVoiceEvent(event)) return;
@@ -962,7 +1000,7 @@ api.onEvent((event) => {
       const leaf = id.split('/').pop() || id;
       say(`Downloading ${leaf}${share}${total ? ` — ${bytes(done)} of ${bytes(total)}` : ''}`);
     }
-    if (event.state === 'done' || event.state === 'downloaded' || event.state === 'loaded' || event.state === 'stopped') void loadMagnitude();
+    if (event.state === 'done' || event.state === 'downloaded' || event.state === 'loaded' || event.state === 'stopped' || event.state === 'assessed') void loadMagnitude();
     return;
   }
   if (event.type !== 'preview') return;

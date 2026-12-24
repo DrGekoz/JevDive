@@ -60,3 +60,74 @@ def test_anything_unclear_is_left_to_the_model():
     assert match("click reply", LISTED) is None  # two different Reply buttons
     assert match("click the blue thing", LISTED) is None
     assert match("open chrome and search for cats", LISTED) is None
+
+
+# -- packaged (UWP) apps: the window in front is a frame owned by another process ----------
+
+
+def test_a_packaged_apps_frame_is_read_through_the_apps_own_window():
+    from jevdive.elements import app_window
+
+    classes = {10: "ApplicationFrameWindow", 11: "Windows.UI.Core.CoreWindow"}
+    chosen = app_window(10, class_name=classes.get, children=lambda h: [11], top_level=lambda: [11],
+                        title=lambda h: "Calculator")
+    assert chosen == 11  # the frame itself lists nothing: its controls belong to the app
+
+
+def test_a_packaged_app_whose_window_is_its_own_is_found_by_its_title():
+    from jevdive.elements import app_window
+
+    classes = {12: "ApplicationFrameWindow", 30: "Windows.UI.Core.CoreWindow"}
+    titles = {12: "Settings", 30: "Settings"}
+    chosen = app_window(12, class_name=classes.get, children=lambda h: [], top_level=lambda: [12, 30],
+                        title=titles.get)
+    assert chosen == 30
+
+
+def test_a_normal_window_is_read_as_itself():
+    from jevdive.elements import app_window
+
+    assert app_window(20, class_name=lambda h: "Notepad", children=lambda h: [21],
+                      top_level=lambda: [20, 21], title=lambda h: "Untitled - Notepad") == 20
+
+
+def test_a_frame_with_no_app_window_is_left_alone():
+    from jevdive.elements import app_window
+
+    assert app_window(12, class_name=lambda h: "ApplicationFrameWindow", children=lambda h: [],
+                      top_level=lambda: [12], title=lambda h: "") == 12
+
+
+def test_the_reader_falls_back_to_the_apps_window_when_the_frame_lists_nothing(monkeypatch):
+    """A frame window lists no controls; the app's own window underneath lists the real ones."""
+    import jevdive.elements as elements_module
+    from jevdive.elements import Element, Reader
+
+    reader = object.__new__(Reader)  # no UI Automation: the window read itself is replaced
+    read = []
+
+    def fake_read_window(hwnd, screen):
+        read.append(hwnd)
+        return [] if hwnd == 10 else [Element("button", "Equals", True, (0, 0, 10, 10))]
+
+    monkeypatch.setattr(Reader, "_read_window", lambda self, hwnd, screen: fake_read_window(hwnd, screen))
+    monkeypatch.setattr(elements_module, "app_window", lambda hwnd: 11)
+    assert [e.name for e in reader.read(SCREEN, 10)] == ["Equals"]
+    assert read == [10, 11]
+
+
+def test_a_window_that_lists_controls_is_not_read_twice(monkeypatch):
+    import jevdive.elements as elements_module
+    from jevdive.elements import Element, Reader
+
+    reader = object.__new__(Reader)
+    read = []
+
+    def fake_read_window(hwnd, screen):
+        read.append(hwnd)
+        return [Element("button", "OK", True, (0, 0, 10, 10))]
+
+    monkeypatch.setattr(Reader, "_read_window", lambda self, hwnd, screen: fake_read_window(hwnd, screen))
+    monkeypatch.setattr(elements_module, "app_window", lambda hwnd: 99)
+    assert [e.name for e in reader.read(SCREEN, 10)] == ["OK"]
+    assert read == [10]

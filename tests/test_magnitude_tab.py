@@ -15,7 +15,7 @@ D = "hf:org/Giant-70B-GGUF/Giant-70B-UD-Q4_K_XL.gguf"
 
 
 def entry(model_id: str, *, fits: bool = True, tok: float = 40.4, device: float = 4.3e9, host: float = 0.0, disk: float = 0.0,
-          context: int = 131072, residency: str = "Resident", reasoning: bool = True) -> dict:
+          context: int = 131072, residency: str = "Resident", reasoning: bool = True, vision: bool = False) -> dict:
     profile: dict = {"_tag": "Fits" if fits else "DoesNotFit"}
     if fits:
         profile.update(
@@ -39,7 +39,7 @@ def entry(model_id: str, *, fits: bool = True, tok: float = 40.4, device: float 
         "subject": {"modelId": model_id},
         "state": {
             "_tag": "Assessed",
-            "capabilities": {"vision": False, "tools": True, "reasoning": {"supported": reasoning}},
+            "capabilities": {"vision": vision, "tools": True, "reasoning": {"supported": reasoning}},
             "profiles": [profile],
         },
     }
@@ -53,9 +53,14 @@ SNAPSHOT = {"models": {"entries": [
 ]}}
 
 EXPLORE = {"models": [
-    {"id": A, "displayName": "Liquid LFM3 1.7B", "variantLabel": "Q4 QAT", "quant": {"name": "QAD-Q4_0", "downloadBytes": 1049615680, "repository": "LiquidAI/LFM3-1.7B-GGUF"}},
-    {"id": B, "displayName": "Qwen3.5 4B", "variantLabel": "Q4", "quant": {"name": "UD-Q4_K_XL", "downloadBytes": 3666233216, "repository": "unsloth/Qwen3.5-4B-MTP-GGUF"}},
-    {"id": C, "displayName": "Qwen4 35B-A3B", "variantLabel": "Q4", "quant": {"name": "UD-Q4_K_XL", "downloadBytes": 6590000000, "repository": "org/Qwen4-35B-A3B-GGUF"}},
+    # A pairs with nothing: the engine still names Mtp under `desired`, but its `drafter` is null,
+    # so there is no drafter to download and the LLM tab never lists it.
+    {"id": A, "displayName": "Liquid LFM3 1.7B", "variantLabel": "Q4 QAT", "quant": {"name": "QAD-Q4_0", "downloadBytes": 1049615680, "repository": "LiquidAI/LFM3-1.7B-GGUF"},
+     "desired": {"speculativeMethod": {"_tag": "Mtp"}}},
+    {"id": B, "displayName": "Qwen3.5 4B", "variantLabel": "Q4", "quant": {"name": "UD-Q4_K_XL", "downloadBytes": 3666233216, "repository": "unsloth/Qwen3.5-4B-MTP-GGUF"},
+     "drafter": {"method": {"_tag": "DFlash"}, "reference": {"_tag": "HuggingFace", "repository": "magnitudedev/Qwen3.5-4B-DFlash-GGUF"}}},
+    {"id": C, "displayName": "Qwen4 35B-A3B", "variantLabel": "Q4", "quant": {"name": "UD-Q4_K_XL", "downloadBytes": 6590000000, "repository": "org/Qwen4-35B-A3B-GGUF"},
+     "drafter": {"method": {"_tag": "DSpark"}}},
     {"id": D, "displayName": "Giant 70B", "variantLabel": "Q4", "quant": {"name": "UD-Q4_K_XL", "downloadBytes": 42000000000, "repository": "org/Giant-70B-GGUF"}},
 ]}
 
@@ -316,3 +321,170 @@ def test_only_a_switch_away_from_magnitude_unloads(monkeypatch):
     local.save_settings({"provider": "magnitude"})  # same provider: nothing
     time.sleep(0.2)
     assert stopped == ["stop"]
+
+
+# -- the drafter the engine pairs with a model ----------------------------------
+
+
+def test_catalog_row_carries_the_drafter_the_engine_pairs_with_the_model():
+    row = magnitude_tab.catalog_row(EXPLORE["models"][1])
+    assert row["has_drafter"] is True and row["drafter"] == "dflash"
+    assert row["drafter"] == magnitude_tab.drafter_method(EXPLORE["models"][1])
+
+
+def test_a_model_whose_drafter_is_null_is_not_drafter_paired_whatever_desired_says():
+    row = magnitude_tab.catalog_row(EXPLORE["models"][0])
+    assert row["has_drafter"] is False and row["drafter"] == ""
+    # the engine still names its preferred method for the model; that is not a drafter it can fetch
+    assert EXPLORE["models"][0]["desired"]["speculativeMethod"] == {"_tag": "Mtp"}
+
+
+def drifter_snapshot() -> dict:
+    """A: vision, no drafter. B: vision + drafter. C: drafter, no vision. D: does not fit."""
+    return {"models": {"entries": [
+        entry(A, tok=77.4, device=1.04e9, vision=True),
+        entry(B, tok=40.4, device=4.25e9, vision=True),
+        entry(C, tok=8.9, device=3.5e9, vision=False),
+        entry(D, fits=False, vision=True),
+    ]}}
+
+
+def test_the_llm_tabs_recommendations_keep_only_vision_models_that_pair_with_a_drafter(monkeypatch):
+    routes = panel_routes()
+    routes[("GET", "/api/v1/model-assessments")] = drifter_snapshot()
+    wire(monkeypatch, routes)
+    assert [row["id"] for row in magnitude_tab.recommendations(vision=True)["recommended"]] == [B]
+    # the non-vision view is what it was: every model that fits, drafter or not
+    assert [row["id"] for row in magnitude_tab.recommendations()["recommended"]] == [A, B, C]
+    assert magnitude_tab.recommendations()["does_not_fit"] == 1
+
+
+def test_the_llm_tabs_explore_rows_keep_only_drafter_paired_vision_models(monkeypatch):
+    routes = panel_routes()
+    routes[("GET", "/api/v1/model-assessments")] = drifter_snapshot()
+    wire(monkeypatch, routes)
+    rows = magnitude_tab.explore_rows(vision=True)
+    assert [row["id"] for row in rows] == [B]
+    assert rows[0]["has_drafter"] is True and rows[0]["drafter"] == "dflash"
+    assert len(magnitude_tab.explore_rows()) == 4  # every catalog model, drafter or not
+
+
+# -- instant answers: a snapshot on disk, refreshed behind the answer ------------
+
+
+def snapshot_payload(rows: list[dict], *, age: float = 0.0) -> dict:
+    """A snapshot file in the shape cache_path() holds, written `age` seconds ago."""
+    view = {"recommended": rows, "does_not_fit": 0}
+    return {"version": 1, "saved_at": time.time() - age, "views": {"all": dict(view), "vision": dict(view)}}
+
+
+def canned_row(model_id: str, **extra) -> dict:
+    row = {
+        "id": model_id, "name": model_id, "variant": "", "description": "", "params_b": None,
+        "active_params_b": None, "architecture": "", "quant": "", "download_bytes": 0,
+        "repository": "", "license": "", "tok_s": 40.0, "has_drafter": True, "drafter": "dflash",
+        "assessed": True, "fits": True, "installed": False,
+    }
+    row.update(extra)
+    return row
+
+
+@pytest.fixture()
+def cache_file(tmp_path, monkeypatch):
+    """Point the snapshot at a throwaway file and never leave a scan thread behind."""
+    import json
+
+    path = tmp_path / "cache" / "magnitude-recommendations.json"
+    monkeypatch.setattr(magnitude_tab, "cache_path", lambda: path)
+    monkeypatch.setattr(magnitude_tab, "_refresh_thread", None)
+    yield path
+    thread = magnitude_tab._refresh_thread
+    if thread is not None:
+        thread.join(timeout=10)
+    if path.exists():
+        json.loads(path.read_text(encoding="utf-8"))  # the snapshot it holds is readable JSON
+
+
+def write_cache(path, payload: dict) -> None:
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def read_cache(path) -> dict:
+    import json
+
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_a_snapshot_on_disk_is_the_answer_the_live_scan_never_blocks_the_tab(cache_file, monkeypatch):
+    write_cache(cache_file, snapshot_payload([canned_row(A)]))
+    wire(monkeypatch, panel_routes())  # a live scan here would answer [B], not [A]
+    result = magnitude_tab.recommend(vision=True)
+    assert [row["id"] for row in result["recommended"]] == [A]
+    assert result["cached"] is True and result["seed"] is False
+    assert result["scanning"] is False  # younger than the stale window: no scan started
+
+
+def test_a_scan_started_behind_a_stale_snapshot_replaces_it_and_emits_assessed(cache_file, monkeypatch):
+    write_cache(cache_file, snapshot_payload([canned_row(A)], age=magnitude_tab.CACHE_STALE_SECONDS + 60))
+    routes = panel_routes()
+    routes[("GET", "/api/v1/model-assessments")] = drifter_snapshot()  # B is the paired, vision row
+    wire(monkeypatch, routes)
+    events: list[dict] = []
+    result = magnitude_tab.recommend(vision=True, emit=events.append)
+    assert [row["id"] for row in result["recommended"]] == [A]  # the stale rows come back at once
+    assert result["cached"] is True and result["scanning"] is True
+    deadline = time.time() + 10
+    while time.time() < deadline and magnitude_tab._refresh_thread is not None:
+        time.sleep(0.02)
+    assert events and events[0]["type"] == "magnitude" and events[0]["state"] == "assessed"
+    assert events[0]["count"] == 1  # B is the only drafter-paired vision model in the live scan
+    fresh = read_cache(cache_file)
+    assert [row["id"] for row in fresh["views"]["vision"]["recommended"]] == [B]
+    assert fresh["saved_at"] > result["saved_at"]
+    assert magnitude_tab.recommend(vision=True)["scanning"] is False  # now fresh: no second scan
+
+
+def test_the_first_call_before_any_snapshot_answers_from_the_seed_list(cache_file, monkeypatch):
+    wire(monkeypatch, panel_routes())
+    started = time.time()
+    result = magnitude_tab.recommend(vision=True, emit=lambda event: None)
+    assert time.time() - started < 1.0  # nothing on the request path waits for an assessment
+    assert result["seed"] is True and result["cached"] is True and result["scanning"] is True
+    rows = result["recommended"]
+    assert rows and all(row["has_drafter"] and row["drafter"] for row in rows)
+    assert all(row["id"].startswith("hf:") and row["download_bytes"] > 0 for row in rows)
+    assert all(row["assessed"] is False and row["fits"] is None for row in rows)  # nothing claimed
+    assert {row["drafter"] for row in rows} <= {"dflash", "dflash2", "mtp", "dspark", "lilicorr"}
+    deadline = time.time() + 10
+    while time.time() < deadline and magnitude_tab._refresh_thread is not None:
+        time.sleep(0.02)
+    assert cache_file.exists()  # the scan behind the seed answer wrote the real snapshot
+
+
+def test_the_reply_does_not_wait_on_a_slow_engine_scan(cache_file, monkeypatch):
+    write_cache(cache_file, snapshot_payload([canned_row(A)], age=magnitude_tab.CACHE_STALE_SECONDS + 60))
+
+    def slow(method, path, body=None, *, port=10101, timeout=60.0):
+        time.sleep(0.6)  # the engine's assessment, as slow as it gets
+        raise magnitude.MagnitudeError("no engine")
+
+    monkeypatch.setattr(magnitude, "api", slow)
+    started = time.time()
+    result = magnitude_tab.recommend(vision=True)
+    assert time.time() - started < 0.3
+    assert [row["id"] for row in result["recommended"]] == [A]
+
+
+def test_the_engine_command_answers_cached_and_emits_the_scan(cache_file, monkeypatch):
+    write_cache(cache_file, snapshot_payload([canned_row(A)], age=magnitude_tab.CACHE_STALE_SECONDS + 60))
+    routes = panel_routes()
+    routes[("GET", "/api/v1/model-assessments")] = drifter_snapshot()  # B is the paired, vision row
+    wire(monkeypatch, routes)
+    eng, events, _ = engine_with()
+    reply = eng.magnitude_recommend({"vision": True})
+    assert [row["id"] for row in reply["recommended"]] == [A] and reply["cached"] is True
+    event = wait_for(events, "assessed")
+    assert event["count"] == 1 and "drafter" in event["text"]

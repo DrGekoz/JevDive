@@ -180,6 +180,18 @@ class Reader:
         hwnd = hwnd or ctypes.windll.user32.GetForegroundWindow()
         if not hwnd:
             return []
+        listed = self._read_window(int(hwnd), screen)
+        if listed:
+            return listed
+        # A packaged (UWP) app is hosted in a frame window owned by another process, so the frame
+        # itself lists nothing: read the app's own window instead. Same rule for anything that
+        # answers no controls at all - the app's window lists what the frame could not.
+        app = app_window(int(hwnd))
+        return self._read_window(app, screen) if app != int(hwnd) else []
+
+    def _read_window(self, hwnd: int, screen: tuple[int, int, int, int]) -> list[Element]:
+        import ctypes
+
         pid = ctypes.c_ulong()
         ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if pid.value in (os.getpid(), os.getppid()):  # JevDive's own window
@@ -258,6 +270,90 @@ def _within(fn, seconds: float) -> None:
     worker.join(seconds)
     if errors:
         raise errors[0]
+
+
+FRAME_HOSTS = ("ApplicationFrameWindow",)  # a packaged (UWP) app's window: owned by ApplicationFrameHost.exe
+APP_WINDOW_CLASSES = ("Windows.UI.Core.CoreWindow",)  # the app's own window inside that frame
+
+
+def _win32():
+    import sys
+
+    return sys.platform == "win32"
+
+
+def _window_class(hwnd: int) -> str:
+    if not _win32():
+        return ""
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(int(hwnd), buffer, 256)
+    return buffer.value
+
+
+def _title(hwnd: int) -> str:
+    if not _win32():
+        return ""
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(512)
+    ctypes.windll.user32.GetWindowTextW(int(hwnd), buffer, 512)
+    return " ".join(buffer.value.split())
+
+
+def _enumerated(parent: int | None) -> list[int]:
+    """The handles of the top-level windows, or of `parent`'s child windows."""
+    if not _win32():
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    handles: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _lparam):  # noqa: ANN001 - the ctypes callback signature
+        handles.append(int(hwnd))
+        return True
+
+    user32 = ctypes.windll.user32
+    if parent is None:
+        user32.EnumWindows(visit, 0)
+    else:
+        user32.EnumChildWindows(int(parent), visit, 0)
+    return handles
+
+
+def _child_windows(hwnd: int) -> list[int]:
+    return _enumerated(int(hwnd))
+
+
+def _top_level_windows() -> list[int]:
+    return _enumerated(None)
+
+
+def app_window(hwnd: int, class_name=None, children=None, top_level=None, title=None) -> int:
+    """The window whose controls to read for a foreground window: the app's own, inside a UWP frame.
+
+    Only the frame's own process may be read, and a UWP app's controls belong to the app, not to
+    the frame's host process - so the frame window lists nothing at all. The app's window is a
+    child of the frame, or (when it is a window of its own) the one with the frame's title.
+    """
+    class_name = class_name or _window_class
+    children = children or _child_windows
+    top_level = top_level or _top_level_windows
+    title = title or _title
+    if class_name(hwnd) not in FRAME_HOSTS:
+        return hwnd
+    for child in children(hwnd):
+        if class_name(child) in APP_WINDOW_CLASSES:
+            return child
+    wanted = title(hwnd)
+    if wanted:
+        for other in top_level():
+            if other != hwnd and class_name(other) in APP_WINDOW_CLASSES and title(other) == wanted:
+                return other
+    return hwnd
 
 
 def primary_screen() -> tuple[int, int, int, int]:

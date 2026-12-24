@@ -112,7 +112,8 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 **The loop**
 
 - Clicks, double-clicks, drags, scrolls, types and presses shortcuts in whatever app is in front.
-- Reads the controls of the app in front through Windows UI Automation (password fields excluded) and builds the closed candidate table from them.
+- Opening an app waits for the window it launched and brings it to the front before anything is typed into it - a launch started from the background lands behind the focused window - and says so when nothing came forward or the window opened on another monitor.
+- Reads the controls of the app in front through Windows UI Automation (password fields excluded) and builds the closed candidate table from them; a packaged (UWP) app such as Calculator is read through its own window inside the ApplicationFrameHost frame.
 - Verifies each action from a fresh observation instead of assuming it landed.
 - Draws on a transparent overlay: circles, boxes, arrows, labels, captions.
 - Picks up the active window and selected text when summoned.
@@ -129,6 +130,7 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 - A GGUF is checked before anything runs: header, metadata and every tensor description are read (weights never are), and a stub, a half-written download or an HTML page saved as a model is refused with the exact bytes missing instead of llama-server's silent "failed to load model". The drafter is checked the same way and `jevdive doctor` reports every local model file.
 - Local LLMs through a **bundled** Magnitude engine: Setup installs `magnitude-inference` from Magnitude's release, `jevdive magnitude start` runs it as JevDive's sidecar with its own model store and cache, `explore`/`pull` download through the engine's own API with drafter pairing, and `provider: magnitude` talks to it over the OpenAI-compatible API - no Magnitude app or CLI needed.
 - Magnitude panel in the LLM tab: engine status, installed models with estimated tok/s, the catalog with downloads, unload, and a fits-alongside-VRAM note that accounts for the local decision model.
+- **Drafter-only, instant recommendations.** The LLM tab lists only catalog models that read images *and* pair with a drafter for speculative decoding - the engine's `drafter.method` (`DFlash`, `DFlash2`, `Mtp`, `DSpark`, `LiLiCorr`); a model whose `drafter` is null never appears there, whatever its `desired.speculativeMethod` says. The list itself answers from the last assessment snapshot kept in `<data>/cache/magnitude-recommendations.json`: the page paints the moment the engine reports running, a background scan refreshes the snapshot (`cached`/`scanning` on the reply, a `magnitude` `assessed` event when it lands), and a first run with no snapshot answers from a small static list of drafter-paired catalog models instead of waiting for a full assessment.
 - LLM text composer: the decision loop's `type-text` candidate asks the LLM chain for the literal text and shows it in an editable Allow gate; the LLM never dispatches actions.
 - Text chain in the LLM tab: the active provider writes first, then its own ordered chain (add, reorder, remove) fails over on a timeout, a 429, an empty balance or a missing key.
 - **Vision-only LLM tab**: the tab is System 2, so it offers only providers and models that read images - presets whose default model is a vision-language model count by name, a local or custom endpoint counts when its loaded model reports vision or when Vision is ticked for it. One status line (`Vision: <model> reads images`, or the reason it cannot), and an image request is refused by name rather than answered from text alone.
@@ -141,6 +143,7 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 - Speech models from anywhere on Hugging Face: every file is read at its header over HTTP first - `general.architecture` must be one transcribe.cpp loads (whisper, parakeet, canary, qwen3_asr, voxtral ...), shown as a Compatible/Incompatible badge, and an incompatible file is refused before any bytes move.
 - Spoken captions through Kokoro v1.0 via kokoro-onnx (onnxruntime, no PyTorch; models download on first use), off by default: tick "Say captions out loud" and pick one of the 28 voices.
 - Context gate: with wake-word mode off, speech is classified command / side-conversation / unclear before anything acts ("Jev" forces command; below 0.6 confidence asks "Did you mean me?"; ignored speech stays in the rolling context, dimmed in the bar).
+- Being addressed with no task: saying only the wake word ("Hey Jev", "Jev", "JevDive"), or a greeting straight after it ("Hey Jev, how are you?"), is answered rather than acted on - the bar shows the line and it is said out loud when speaking is on. The answer comes from the LLM chain on its own thread with the last sentences heard and the window in front as context, and a provider failure is a friendly line with `ok: false`, never an error. Anything after the wake word that is not plain chatter still goes to the decision loop.
 - Call mode: Ctrl+Shift+Space opens a call that stays open - each utterance continues the same goal and CUA history, the mic button becomes Stop, and the keybind, Esc-Esc or Stop ends it; silence never ends it.
 - Voice Allow gate: while an Allow prompt waits, saying "granted" (or your own words, editable in Voice & STT) approves it and "no" refuses; speech that began before the prompt never counts.
 
@@ -149,6 +152,7 @@ Both the decision model and the LLM have **ordered fallback chains** (default `J
 - Settings tabs: General first (keys, behaviour, appearance, the tools on this PC), then Decision Model, LLM and Voice & STT; everything saves to one config and survives a restart.
 - General: call toggle (default Ctrl+Shift+Space), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once.
 - Setup under General → This PC: the installer carries everything - the Python environment (bundled Python 3.11 plus a wheelhouse of every dependency), llama-server with its CUDA runtime, `magnitude-inference`, cua-driver and the STT sidecar unpack from beside the engine into one folder, nothing downloaded. Models are the only downloads, and they are separate: decision GGUFs, speech models and Magnitude models, picked per machine from inside the app.
+- The local Kev decision models get their own Python 3.13 environment (`JevDiveData\kev`) because kev needs 3.12-3.13 while JevDive's venv stays on 3.11: Setup lists **Python 3.13 (Kev runtime)**, **PyTorch (CUDA) 2.8.0+cu128** (a pinned, checksummed 3.5 GB wheel with a Download button, live percentage and progress bar) and **Kev (local decision model)** rows, each with its own Install/Download button and a chip that goes Not installed -> Downloading NN% -> Verifying -> Installing -> Installed; the Kev chip turns **Active** while the local decision server runs. The engine picks that interpreter on its own, so Kev-0.8B runs on a stock install with no setting to touch.
 - CLI for everything the UI does, so a task can be scripted: `jevdive decide`, `setup`, `gpu`, `magnitude`, `doctor`.
 
 ## Roadmap
@@ -227,7 +231,9 @@ with Magnitude's desktop app on 10100). Setup installs the engine binary (`magni
 plus its NVRTC runtime and model-planning catalog, pinned by SHA-256 from Magnitude's GitHub release)
 into JevDive's own tools folder. The engine is its own Rust inference stack, not llama-server: it
 picks the quant that fits this GPU, pairs each model with a drafter for speculative decoding (MTP,
-DFlash, DSpark, DFlash2, LiLiCorr) and streams experts when a model is bigger than VRAM. The local
+DFlash, DSpark, DFlash2, LiLiCorr) and streams experts when a model is bigger than VRAM. The
+catalog row carries that pairing as `drafter.method`, which is what the LLM tab filters on and what
+`jevdive magnitude explore` prints. The local
 Kev decision servers run on llama-server's CUDA build with the same speed-ups: flash attention,
 continuous batching, explicit KV cache type and `--spec-type` with a draft model (`gpu.llama_args`).
 

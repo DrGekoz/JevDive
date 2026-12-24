@@ -16,6 +16,7 @@ from jevdive.engine import Engine
 from jevdive import __version__
 from jevdive import setup as setup_py
 from jevdive.setup import (
+    KEV_TARGET,
     MANIFEST,
     PYTHON_ARCHIVE,
     WHEELHOUSE,
@@ -250,8 +251,9 @@ def test_install_async_rejects_an_unknown_or_later_component(tmp_path):
     setup = Setup(tmp_path, MANIFEST)
     with pytest.raises(ValueError):
         setup.install_async("nope", lambda e: None)
+    later = Setup(tmp_path, (Component("spare", "Spare", "0.0.1", kind="later"),))
     with pytest.raises(ValueError, match="not available yet"):
-        setup.install_async("torch", lambda e: None)
+        later.install_async("spare", lambda e: None)
 
 
 def test_bundled_component_copies_the_sidecar_from_beside_the_engine(tmp_path, monkeypatch):
@@ -561,3 +563,62 @@ def test_an_explicit_bundle_is_an_installed_copy_not_a_checkout(tmp_path):
 def test_without_a_bundle_a_checkout_still_installs_itself_editable(tmp_path):
     target = Setup(tmp_path / "root", ())._engine_target()
     assert target[0] == "-e"
+
+
+# -- the Kev runtime: Python 3.13, PyTorch CUDA, kev --------------------------------------------
+
+
+def test_the_manifest_pins_python_313_and_a_cuda_torch_wheel_for_kev():
+    by_id = {c.id: c for c in MANIFEST}
+    assert by_id["kev-python"].kind == "kev-python" and by_id["kev-python"].version == "3.13"
+    assert by_id["kev-python"].needs == ("uv",)
+    torch = by_id["torch"]
+    assert torch.kind == "torch" and torch.needs == ("kev-python",)
+    assert "cu128" in torch.url and "cp313-cp313-win_amd64" in torch.url
+    assert len(torch.sha256) == 64 and torch.size == 3461390892
+    assert by_id["kev"].kind == "kev" and by_id["kev"].needs == ("torch",)
+    assert "/jaredpalmer/kev" in KEV_TARGET
+
+
+def test_installing_the_kev_runtime_builds_one_python_313_environment(tmp_path):
+    wheel_name = "torch-2.8.0+cu128-cp313-cp313-win_amd64.whl"
+    c = Component("torch", "PyTorch (CUDA)", "2.8.0+cu128", url=f"https://example.test/{wheel_name.replace('+', '%2B')}", sha256="ab" * 32, size=4, kind="torch")
+    root = tmp_path / "root"
+    python = root / "kev" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    downloads = root / "downloads"
+    downloads.mkdir(parents=True)
+    (downloads / wheel_name).write_bytes(b"whee")  # already downloaded: size matches
+    runner = FakeRunner()
+    setup = Setup(root, (c,), runner=runner)
+    assert setup.folder(c) == root / "kev"
+    assert setup.disk_bytes(c) == 0  # the python-kev row counts the folder
+    results = setup.install(["torch"])
+    assert results == [{"id": "torch", "ok": True}], results
+    install = runner.calls[0]
+    assert install[1:4] == ["pip", "install", "--python"] and install[4] == str(python)
+    assert install[-1] == str(downloads / wheel_name)
+    assert runner.calls[1][0] == str(python) and "torch.version.cuda" in runner.calls[1][-1]
+    assert not (downloads / wheel_name).exists()  # the 3.5 GB wheel is not kept
+
+
+def test_torch_needs_the_kev_runtime_first(tmp_path):
+    c = Component("torch", "PyTorch (CUDA)", "2.8.0+cu128", url="https://example.test/x.whl", sha256="ab" * 32, size=1, kind="torch")
+    setup = Setup(tmp_path / "root", (c,), runner=FakeRunner())
+    results = setup.install(["torch"])
+    assert results[0]["ok"] is False and "Kev runtime" in results[0]["error"]
+
+
+def test_installing_kev_shells_out_to_uv_and_checks_the_import(tmp_path):
+    c = Component("kev", "Kev (local decision model)", "0.1.0", kind="kev")
+    root = tmp_path / "root"
+    python = root / "kev" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    runner = FakeRunner()
+    setup = Setup(root, (c,), runner=runner)
+    assert setup.install(["kev"]) == [{"id": "kev", "ok": True}]
+    install, check = runner.calls
+    assert install[1:4] == ["pip", "install", "--python"] and install[-1] == KEV_TARGET
+    assert "kev" in check[-1] and check[0] == str(python)

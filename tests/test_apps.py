@@ -71,6 +71,8 @@ def test_macos_launch_resolves_exact_app_bundles(text, bundle, monkeypatch, tmp_
     "open the file in word",
     "open photoshop",
     "write who are you",
+    "open notepad and type a long toon shader prompt for a game asset image",
+    "open calculator and run 5 calculations",
 ])
 def test_anything_more_goes_to_the_model(text):
     assert quick_open(text, find_app=look) is None

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from jevdive import elements as uia
+from jevdive import windows
 from jevdive.screen import Screenshot, changed_share
 
 log = logging.getLogger("jevdive.tools")
@@ -155,6 +157,15 @@ RELATIVE_SCHEMAS = _relative(SCHEMAS)
 TOOL_NAMES = {s["function"]["name"] for s in SCHEMAS}
 
 
+def _on_shot(window, area: tuple[float, float, float, float]) -> bool:
+    """True when the window's centre is inside the part of the desktop the screenshot shows."""
+    left, top, right, bottom = area
+    if window.width <= 0 or window.height <= 0:  # no size to compare
+        return True
+    cx, cy = window.left + window.width / 2, window.top + window.height / 2
+    return left <= cx < right and top <= cy < bottom
+
+
 class ToolBox:
     def __init__(
         self,
@@ -205,6 +216,13 @@ class ToolBox:
     def look(self) -> Screenshot:
         self.last = self._capture()
         return self.last
+
+    def captured(self) -> tuple[float, float, float, float]:
+        """The part of the desktop the newest screenshot shows, in real pixels."""
+        shot = self.last
+        if shot is None:
+            return 0.0, 0.0, 0.0, 0.0
+        return (shot.left, shot.top, shot.left + shot.width * shot.scale, shot.top + shot.height * shot.scale)
 
     def settle(self, longest: float, wait_for_change: float = NO_CHANGE) -> Screenshot:
         """Look once the screen has reacted to what was done: QUIET seconds after it stops changing,
@@ -304,7 +322,14 @@ class ToolBox:
             return ToolResult(f"Typed {len(str(args['text']))} characters.", acted=True)
 
         if name == "press_keys":
-            keys = [str(k) for k in args["keys"]]
+            keys = args["keys"]
+            if isinstance(keys, str):  # a model that sends "ctrl+shift+tab" where the schema asks for a list
+                keys = [part for part in re.split(r"\s*\+\s*", keys.strip()) if part]
+            elif not isinstance(keys, (list, tuple)):
+                return ToolResult("press_keys takes a list of key names, such as ['ctrl', 's'].", ok=False)
+            keys = [str(k).strip() for k in keys if str(k).strip()]
+            if not keys:
+                return ToolResult("press_keys needs at least one key.", ok=False)
             ex.press(keys)
             return ToolResult(f"Pressed {'+'.join(keys)}.", acted=True)
 
@@ -317,8 +342,32 @@ class ToolBox:
             return ToolResult("Scrolled.", acted=True)
 
         if name == "open":
-            ex.open(str(args["target"]))
-            return ToolResult(f"Opened {args['target']}.", acted=True, slow=True)
+            target = str(args["target"])
+            before, prior = windows.snapshot(), windows.foreground()
+            kind = ex.open(target)
+            if kind != "app":
+                return ToolResult(f"Opened {target}.", acted=True, slow=True)
+            # A launch from a background process lands behind the window that has the keyboard,
+            # and the model can only type into what the screenshot shows: wait for it, focus it.
+            window = windows.wait_for_app(before, prior, seconds=APP_START, name=target,
+                                          clock=self.clock, sleep=self.sleep)
+            if window is None:
+                return ToolResult(
+                    f"Opened {target}, but no window came to the front within {APP_START:g} s. "
+                    "Look at the screen before typing into anything: nothing may have opened, or the app "
+                    "may be on another screen.",
+                    acted=True, ok=False, slow=True)
+            if self.last is not None and not _on_shot(window, self.captured()):
+                return ToolResult(
+                    f'Opened {target}: "{window.title}" came up on a screen the screenshot does not show '
+                    "(the shot covers the main display), so it cannot be driven from here. "
+                    "Tell the user where it opened.", acted=True, ok=False, slow=True)
+            if not window.focused:
+                return ToolResult(
+                    f'Opened {target}: "{window.title}" is up, but Windows kept the focus on the other '
+                    "window. Click into it before typing.", acted=True, ok=False, slow=True)
+            return ToolResult(f'Opened {target}: "{window.title}" is in front now. Type into it.',
+                              acted=True, slow=True)
 
         if name == "wait":
             self.sleep(min(max(float(args.get("seconds", 1)), 0), 10))

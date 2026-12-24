@@ -26,6 +26,7 @@ src/jevdive/
   safety.py     which actions need the user's review
   screen.py     capture, downscale, grid, image→screen coordinate mapping
   actions.py    Executor: mouse, keyboard, opening things
+  windows.py    top-level windows: the one a launch produced, and bringing it to the front
   monitor.py    call toggle hotkey, stop key pressed twice, "user moved the mouse"
   context.py    active window, selected text, focus handling
   voice.py      microphone recording and speech-to-text
@@ -50,7 +51,7 @@ desktop/src/
   ui/           the windows' scripts
 ```
 
-Dependencies point one way: `engine` → `agent` → `tools` → `actions`/`screen`.
+Dependencies point one way: `engine` → `agent` → `tools` → `actions`/`screen`/`windows`.
 `agent` knows nothing about the desktop app, so it runs the same in the
 terminal (`jevdive run`) and in tests.
 
@@ -74,6 +75,35 @@ user text (+ active window, selection, screenshot)
 
 Every tool call gets a `tool` reply, even when the user stops mid-batch;
 otherwise the next request would be rejected by the API.
+
+## Launching an app
+
+`open` starts the program through the shell, then waits for the window it
+produced (`windows.py`). A launch from a process that is not the foreground one -
+the engine the desktop shell started, or `jevdive run` from a console - lands
+behind whatever has the keyboard, and the model can only type into what the
+screenshot shows. `windows.wait_for_app` diffs the visible top-level windows
+against a snapshot taken just before the launch, takes the biggest new one, and
+`windows.activate` puts it in front (`ShowWindow` + `AttachThreadInput` +
+`SetForegroundWindow`, `SwitchToThisWindow` as the last resort). An app that was
+already open only comes forward, and one already in front is recognised by its own
+name - the part after the last `" - "` - so `"Notepad++"` never passes for
+`"notepad"`. The reply names the window and says whether it is in front; when
+nothing came forward, or the window sits on a monitor the screenshot does not
+cover (capture is the primary display), the reply says so and the model is told to
+look before typing rather than type into whatever still had the focus.
+
+A packaged (UWP) app - Calculator, Settings - is hosted in a frame window owned by
+`ApplicationFrameHost.exe` while its controls belong to the app's own process.
+`elements.flatten` reads one process only, so the frame lists nothing;
+`elements.app_window` finds the app's own window (a `Windows.UI.Core.CoreWindow`
+child, or the top-level one carrying the frame's title) and `Reader.read` reads it
+when the first window answers no controls.
+
+Tool arguments are normalised rather than trusted: `press_keys` takes a chord sent
+as a string (`"ctrl+shift+tab"`) as one press instead of pressing six single keys,
+a value that is not a list is refused, and a long typed text is shortened in the
+description the bar shows (`safety.describe`).
 
 ## Coordinates
 
@@ -266,7 +296,8 @@ chain only offer models that read images.
   `{type: "llm", phase: "composing"}` then `composed` (`text, provider, model,
   ms, switches`) or `compose_error` (`text`).
 * `magnitude_tab.recommendations(vision=True)` and `explore_rows(vision=True)`
-  keep only catalog models that read images, for the tab's picker.
+  keep only catalog models that read images **and** pair with a drafter, for the
+  tab's picker; the non-vision views keep every fitting model.
 * `desktop/src/ui/llm.ts` keeps the chain block's shape and inserts one status
   line above the list: `Vision: <model> reads images`, or the reason in the
   error tone. A `composed` event says the text in the tab's notify line.
@@ -280,11 +311,40 @@ its placement (`placement.deviceBytes/hostBytes/diskBytes`), the context it is
 served at and `residency.performance.samples` (estimated tokens/s at 25k, 50k,
 75k ... context). That is where the panel's numbers come from:
 
-* `recommendations()` returns `{recommended, does_not_fit}`: the `Fits` rows
-  sorted by the first speed sample (fastest first), each with its download size,
-  params, quant, context, placement bytes and whether it is installed. The
-  engine has no `recommend` endpoint; this assessment is what the desktop CLI
-  used for its own, computed here.
+* Every catalog row carries the drafter the engine pairs with the model:
+  `catalog_row()` reads `explore`'s `drafter.method._tag` into `has_drafter` and
+  `drafter` (`"dflash"`, `"dflash2"`, `"mtp"`, `"dspark"`, `"lilicorr"`). A row
+  whose `drafter` is null has no drafter to download and is never offered to the
+  LLM tab - even when the same row names a method under
+  `desired.speculativeMethod`, which is the engine's preference for the model,
+  not something `pull` would fetch with it. Measured on the bundled engine
+  (0.1.0, apiVersion 2): 44 of 55 catalog rows carry a `drafter`, and all 55
+  carry `desired`; 11 name a desired method with no drafter reference.
+* `recommendations()` is the live scan: it returns `{recommended, does_not_fit}`
+  with the `Fits` rows sorted by the first speed sample (fastest first), each
+  with its download size, params, quant, context, placement bytes and whether it
+  is installed. `vision=True` adds the image and drafter filters. The engine has
+  no `recommend` endpoint, so this assessment is the desktop CLI's own ranking,
+  computed here.
+* `recommend(vision=..., emit=...)` is what the panel's `magnitude.recommend`
+  command calls, and it does not scan on the request path:
+  `CACHE_NAME` `magnitude-recommendations.json` under `data_dir()/cache` holds
+  `{version, saved_at, views: {all, vision}}`, the last scan's rows for both
+  views. A fresh snapshot (younger than `CACHE_STALE_SECONDS`, 900 s) is returned
+  with `cached: true, seed: false, scanning: false`; a stale one is returned at
+  once with `scanning: true` while `_start_refresh` runs `catalog()` in a daemon
+  thread, writes the new snapshot atomically and emits
+  `{type: "magnitude", state: "assessed", count, saved_at, text}` (one scan per
+  engine, guarded by `_refresh_lock`). With no snapshot at all the reply is the
+  static `SEEDS` list - five small drafter-paired vision models with the
+  catalog's own ids, quant names, download bytes and drafter labels, and
+  `assessed: false, fits: null` because nothing has been assessed - flagged
+  `seed: true, cached: true`, and the same scan follows. The measured live cost
+  of the scan on a warm engine is ~30 ms (`GET /api/v1/explore` 4 ms,
+  `GET /api/v1/model-assessments` 3 ms on the second call); the cache exists so
+  the page never waits for a cold engine, a fresh install or a machine where that
+  scan is slow, and so the first paint after the engine reports running is the
+  list itself.
 * `installed_rows()` adds the assessment's speed, context and placement to the
   engine's installed models, and marks a model `loaded` from
   `GET /api/v1/instances` (a `Ready` lifecycle); `local_models` itself has no
@@ -297,6 +357,12 @@ served at and `residency.performance.samples` (estimated tokens/s at 25k, 50k,
   `device_bytes / 1 GiB` exceeds it ("needs 6.6 GB, 6.3 GB free") and disables
   its Download/Load button; the panel reloads whenever a `kev` event arrives, so
   starting or stopping the local decision model refits the badge.
+* `desktop/src/ui/settings.ts` `loadMagnitude()` paints in one pass: `magnitude.status`
+  first, then `magnitude.recommend {vision: true}` and `magnitude.installed` together
+  (`Promise.all`, the installed call may fail without losing the list), with the status
+  line in its `starting` state ("loading recommendations...") only while that pair is
+  pending. A `magnitude` `assessed` event reloads the panel, so the rows a background
+  scan found replace the cached ones in place.
 * `magnitude.load {model_id}` -> `POST /api/v1/instances {"modelId": ...}` (the
   engine's `ensureModelInstance`, which blocks until the instance is `Ready` or
   refuses with 409 `memory_shortage`); on success the engine sets `cfg.model` to
@@ -396,7 +462,8 @@ the last partial/final text, and the microphone level bar fed by `level` events.
 `live_transcript = {"text", "partial", "seq"}` (seq counts up). A partial or final
 with no decision run in progress starts one (`run_decision`) on that text; with
 wake-word mode on, the text must start with the wake word first (the wake word is
-stripped, and "Jev." alone just wakes the bar).
+stripped, and "Jev." alone wakes the bar and answers - see "Being addressed with
+no task" below).
 
 `DecisionRunner(live=engine.live_update)` polls `live()` at the top of every step:
 a new seq becomes the goal for that step (`phase: "goal"`, `partial: true|false`)
@@ -406,6 +473,37 @@ and leaves one history marker `{"selected_id": "transcript", "outcome":
 overwrites a final). The request's history is validated to those two keys, so the
 marker travels with every later step. Non-streaming models still use the batch
 `transcribe_file` path and produce the same end state.
+
+### Being addressed with no task
+
+Both wake-word handlers (`Engine._stt_event` for the sidecar, `Engine._hear` for
+the recorder) strip the wake phrase; when nothing is left, or what is left is
+plain chatter (`CHATTER` in `engine.py`: greetings, "how are you", thanks,
+"are you there", "who are you" ...), the turn is conversational. They still
+`wake()` and emit `{"type": "summon", "label": ""}`, then call
+`Engine.jev_reply(text)` instead of `run_decision`.
+
+`Engine.run_decision` first tries `Engine._quick_open(goal)`: the decision loop only picks candidates from the focused window's controls, so a spoken "Jev, open notepad" would have nowhere to go. A hit (`apps.quick_open`) opens the app through `Executor.open`, emits `finished` with "Opened <name>." and speaks it; anything else runs the decision loop as before.
+
+`jev_reply` spawns a daemon thread (`_jev_reply`) so the stdin loop never
+blocks. It asks `composer.compose(cfg, _reply_instruction(text),
+context=_reply_context(), max_tokens=REPLY_TOKENS)` - the configured LLM chain,
+not the decision provider - with the last few sentences heard (`rolling_speech`)
+and `ctx.active_window_title()` as context, and an instruction saying this turn
+asks for nothing on the computer. On success it emits
+`{"type": "jev_reply", "ok": true, "text", "provider"}`, the same overlay
+caption every other spoken line gets (`{"type": "overlay", "op": "say"}`) and
+`self.speak(reply)`; a provider failure or an empty answer emits
+`{"type": "jev_reply", "ok": false, "text": REPLY_FALLBACK}` and says that line
+too - never an exception. Only finals answer: a partial "Jev" just readies the
+bar. Anything after the wake word that is not `CHATTER` is a task and keeps the
+existing decision path.
+
+Desktop: `main.ts` routes `jev_reply` to the bar and brings it to the front
+(`bar.showInactive()` + `moveTop()`); `bar.ts` writes the line into the existing
+`.answer__text` and switches the card to `done` (feed note `say`/`error` instead
+when a task owns the working pill). The overlay draws the caption from the
+`overlay` event as for any other spoken line.
 
 ### Voice Allow gate
 
@@ -601,7 +699,7 @@ that window and more than 40 px away is the user's.
   deleting, submitting…), or
 - the shortcut is a known destructive one (Shift+Delete, Alt+F4, Cmd+Q…), or
 - `open` targets an executable or script, or
-- typed text contains destructive shell commands, or
+- typed text is a destructive shell command (`rm -rf`, `del /f`, `format c:`, `drop table`, `shutdown /s`…) - a command-shaped match on its own line, not the word "format" inside a prompt, or
 - `confirm_all_actions` is on.
 
 `Executor.open` only hands `http`, `https` and `mailto` links to the browser;
@@ -635,6 +733,8 @@ Without the bundle (a checkout, or a release built before 0.9.0) each step falls
 network path it always had. `Setup(bundle=path)` overrides `_bundled_roots` for tests and rehearsals.
 Models are deliberately not bundled: decision GGUFs, speech models, Kokoro voices and Magnitude
 models are downloaded from inside the app per machine.
+
+**The Kev runtime.** kev needs Python >=3.12,<3.14, so it does not run in JevDive's own 3.11 venv. Setup has three extra rows sharing one environment at `<data>/kev`: `kev-python` (`uv venv --python 3.13`; uv's managed interpreter lives under `<data>/python`), `torch` (the pinned cu128/cp313 wheel named by `TORCH_URL`/`TORCH_SHA256`/`TORCH_SIZE` - downloaded with resume and percent into `<data>/downloads`, checksum-verified, installed with `uv pip install --python <kev python>`, the 3.5 GB wheel deleted afterwards, and the CUDA build asserted with `import torch; torch.version.cuda`), and `kev` (`uv pip install "kev[serve] @ git+https://github.com/jaredpalmer/kev.git@<KEV_COMMIT>"`, then `import kev, torch`). `_uv_env()` drops any inherited `PYTHONPATH`/`PYTHONHOME`/`VIRTUAL_ENV` so the new environment only sees its own packages. `Engine.kev_supervisor()` uses `cfg.kev_python` when set and otherwise `<data>/kev/Scripts/python.exe` when it exists, so a stock install runs Kev-0.8B with no configuration; the Kev row's chip reads Active while the server runs.
 
 **The installer exe.** Squirrel's own `Setup.exe` cannot carry this payload: it embeds the
 releasified zip through `WriteZipToSetup.exe`, a 32-bit helper whose single allocation fails once
