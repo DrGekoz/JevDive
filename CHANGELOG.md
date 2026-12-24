@@ -3,6 +3,19 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.5 - 2026-12-24
+
+### Fixed
+
+* **Speaking captions out loud works in the installed app.** The packaged engine was built from
+  `.[voice]` alone, so an installed JevDive reported "the speaking extra is not installed" and the
+  Voice & STT voice install could never finish. `packaging/build_engine.ps1` now builds from
+  `.[voice,speak]` and bundles `kokoro_onnx`, `phonemizer` and `espeakng_loader` (its phoneme data
+  and `espeak-ng.dll`), so the bundled engine can import Kokoro and speak.
+* The upgrading app asks Setup to refresh the two components whose version moved: the bundled
+  `jevdive-stt` (the portable, non-AVX-512 sidecar build) and the `venv`; installing them from the
+  Setup list leaves every component green on 0.9.5.
+
 ## 0.9.4 - 2026-12-24
 
 ### Added

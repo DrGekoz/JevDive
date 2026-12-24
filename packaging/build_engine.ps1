@@ -10,7 +10,9 @@ Set-Location $root
 $python = Join-Path $root ".venv\Scripts\python.exe"
 if (-not (Test-Path $python)) { $python = "python" }
 
-& $python -m pip install -e ".[voice]" pyinstaller
+# The engine speaks captions itself (Kokoro through kokoro-onnx), so the speaking extra is bundled:
+# without it an installed app reports "the speaking extra is not installed" and TTS stays dead.
+& $python -m pip install -e ".[voice,speak]" pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 $version = & $python -c "from jevdive import __version__; print(__version__)"
@@ -55,6 +57,9 @@ VSVersionInfo(
   --collect-all ctranslate2 `
   --collect-all onnxruntime `
   --collect-all sounddevice `
+  --collect-all kokoro_onnx `
+  --collect-all phonemizer `
+  --collect-all espeakng_loader `
   --collect-data _sounddevice_data `
   --hidden-import pyscreeze --hidden-import pygetwindow --hidden-import pymsgbox --hidden-import pytweening `
   --exclude-module tkinter `

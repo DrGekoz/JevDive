@@ -214,3 +214,13 @@ def test_make_speaker_loads_kokoro_and_keeps_the_chosen_voice(monkeypatch):
     monkeypatch.setattr(speech, "KokoroVoice", lambda: FakeVoice())
     s = speech.make_speaker(Config(speak_captions=False, speaker_voice="am_adam"))
     assert isinstance(s, Speaker) and s.voice == "am_adam"
+
+
+def test_the_packaged_engine_builds_in_the_speaking_extra():
+    """The installed app speaks from the frozen engine, so its build must carry kokoro, not just the venv."""
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[1] / "packaging" / "build_engine.ps1").read_text(encoding="utf-8")
+    assert '".[voice,speak]"' in script
+    for module in ("kokoro_onnx", "phonemizer", "espeakng_loader"):
+        assert f"--collect-all {module}" in script
