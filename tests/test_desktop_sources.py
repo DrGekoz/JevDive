@@ -4,6 +4,7 @@ The main process has no headless seam, so these lock the few behaviours that wer
 proven live against the running window and would otherwise regress silently.
 """
 
+import re
 from pathlib import Path
 
 MAIN = (Path(__file__).resolve().parents[1] / "desktop" / "src" / "main.ts").read_text(encoding="utf-8")
@@ -31,8 +32,24 @@ def test_clicking_away_hides_the_bar_whatever_the_microphone_is_doing():
 
 
 def test_the_bar_can_be_dragged_by_its_card():
-    assert "bar:drag-start" in MAIN and "bar:drag-end" in MAIN
-    assert "function dragBar(" in MAIN and "function stopBarDrag(" in MAIN
+    assert "bar:drag-start" in MAIN and "bar:drag-move" in MAIN and "bar:drag-end" in MAIN
+    assert "function barDragStart(" in MAIN and "function barDragMove(" in MAIN and "function stopBarDrag(" in MAIN
     assert "BAR_PLACE()" in MAIN, "the spot it was dragged to is remembered"
+    assert "setInterval(() => {\n    if (!bar" not in MAIN, "a timer polling the cursor fought the pointer: moves arrive as events"
+    assert "if (barDragging) return;" in MAIN, "nothing may re-place the window while the pointer is dragging it"
     bar_ts = (Path(__file__).resolve().parents[1] / "desktop" / "src" / "ui" / "bar.ts").read_text(encoding="utf-8")
-    assert "api.ui('bar:drag-start'" in bar_ts and "closest('button, input, textarea, a')" in bar_ts
+    assert "api.ui('bar:drag-start'" in bar_ts and "api.ui('bar:drag-move'" in bar_ts
+    assert "closest('button, input, textarea, a')" in bar_ts
+
+
+def test_settings_save_fits_the_ipc_payload_cap():
+    """settings.save carries 21 fields since the Modelless Actions toggle; the cap must clear it."""
+    assert "entries.length > MAX_FIELDS" in MAIN
+    cap = re.search(r"const MAX_FIELDS = (\d+);", MAIN)
+    assert cap is not None and int(cap.group(1)) >= 30
+    settings_ts = (Path(__file__).resolve().parents[1] / "desktop" / "src" / "ui" / "settings.ts").read_text(encoding="utf-8")
+    sent = settings_ts[settings_ts.index("api.request('settings.save', {") :]
+    sent = sent[: sent.index("}))")]
+    fields = re.findall(r"^\s{6}(\w+):", sent, re.M)
+    assert len(fields) >= 20, fields
+    assert int(cap.group(1)) >= len(fields)

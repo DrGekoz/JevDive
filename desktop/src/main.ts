@@ -238,7 +238,7 @@ function createBeacon(): void {
 
 const BAR_PLACE = () => path.join(app.getPath('userData'), 'bar-position.json'); // lazy: only after ready
 let barPlace: { x: number; y: number } | null = null; // the corner the user last dragged the bar to
-let barDragTimer: NodeJS.Timeout | undefined;
+let barDragging = false; // the renderer has the pointer: layoutBar leaves the window where the drag put it
 let barDragOffset = { x: 0, y: 0 };
 
 /** The remembered corner, kept inside a display that still exists. */
@@ -261,23 +261,28 @@ function barSpot(size: { width: number; height: number }, fallback: { x: number;
   return { x: Math.round(x), y: Math.round(y) };
 }
 
-// Drag the bar by its card: the main process follows the cursor and remembers where it was left.
-function dragBar(pointer: { x?: number; y?: number }): void {
-  if (!bar || barDragTimer) return;
+// Drag the bar by its card: the renderer reports every pointer move, the window is moved to match the
+// cursor on the spot, and the place it was left is remembered. Moving on the event itself (rather than
+// polling on a timer) is what keeps the card under the pointer instead of fighting it.
+function barDragStart(pointer: { x?: number; y?: number }): void {
+  if (!bar || barDragging) return;
   const cursor = screen.getCursorScreenPoint();
   const at = bar.getBounds();
   const start = typeof pointer.x === 'number' && typeof pointer.y === 'number' ? { x: pointer.x, y: pointer.y } : cursor;
   barDragOffset = { x: start.x - at.x, y: start.y - at.y };
-  barDragTimer = setInterval(() => {
-    if (!bar || bar.isDestroyed()) return stopBarDrag();
-    const now = screen.getCursorScreenPoint();
-    bar.setPosition(Math.round(now.x - barDragOffset.x), Math.round(now.y - barDragOffset.y));
-  }, 16);
+  barDragging = true;
+}
+
+function barDragMove(pointer: { x?: number; y?: number }): void {
+  if (!bar || !barDragging) return;
+  const now =
+    typeof pointer.x === 'number' && typeof pointer.y === 'number' ? { x: pointer.x, y: pointer.y } : screen.getCursorScreenPoint();
+  bar.setPosition(Math.round(now.x - barDragOffset.x), Math.round(now.y - barDragOffset.y));
 }
 
 function stopBarDrag(): void {
-  if (barDragTimer) clearInterval(barDragTimer);
-  barDragTimer = undefined;
+  if (!barDragging) return;
+  barDragging = false;
   if (!bar || bar.isDestroyed()) return;
   const at = bar.getBounds();
   barPlace = { x: at.x, y: at.y };
@@ -350,6 +355,9 @@ function layoutBar(mode: BarMode, height: number): void {
   clearTimeout(hideTimer);
   // A typed bar stays until Esc or a task runs; only the voice-driven one lingers and hides itself.
   if (mode === 'done' || (mode === 'idle' && barListening)) hideTimer = setTimeout(() => bar?.hide(), BAR_LINGER_MS);
+  // Mid-drag the window is wherever the pointer put it: reshaping it now would snap it back to its
+  // old spot and make the bar flicker under the cursor.
+  if (barDragging) return;
   const area = screen.getPrimaryDisplay().workArea;
   if (mode === 'working') {
     // A small pill at the bottom: the user can stop the task or change it from here.
@@ -538,11 +546,14 @@ function route(event: EngineEvent): void {
 
 // -- IPC from the windows -------------------------------------------------------
 
+// settings.save alone carries 21 flat fields; the cap is headroom, not a target.
+const MAX_FIELDS = 64;
+
 function payload(value: unknown): Payload {
   if (value === undefined) return {};
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('payload must be an object');
   const entries = Object.entries(value);
-  if (entries.length > 20) throw new Error('payload has too many fields');
+  if (entries.length > MAX_FIELDS) throw new Error('payload has too many fields');
   for (const [, v] of entries) {
     const ok =
       v === null ||
@@ -595,7 +606,8 @@ function listen(): void {
     if (action === 'updates:close') updatesWindow?.close();
     if (action === 'beacon:drag-start' && event.sender === beacon?.webContents) dragBeacon(data);
     if (action === 'beacon:drag-end') stopBeaconDrag();
-    if (action === 'bar:drag-start' && event.sender === bar?.webContents) dragBar(data);
+    if (action === 'bar:drag-start' && event.sender === bar?.webContents) barDragStart(data);
+    if (action === 'bar:drag-move' && event.sender === bar?.webContents) barDragMove(data);
     if (action === 'bar:drag-end' && event.sender === bar?.webContents) stopBarDrag();
   });
 }

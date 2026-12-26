@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.12-12100e">
+  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.13-12100e">
 </p>
 
 ---
@@ -75,14 +75,14 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 
 ## Stats
 
-**JevDive itself** (v0.9.12, `git rev-list --count HEAD` = 49 commits, 11 tagged releases):
+**JevDive itself** (v0.9.13, `git rev-list --count HEAD` = 74 commits, 28 tagged releases):
 
 | | |
 | --- | --- |
-| Engine | 12,624 lines of Python across 35 modules (`src/jevdive/`) |
-| Desktop shell | 3,194 lines of TypeScript (`desktop/src/`, Electron + electron-forge) |
+| Engine | 14,854 lines of Python across 50 modules (`src/jevdive/`) |
+| Desktop shell | 5,138 lines of TypeScript (`desktop/src/`, Electron + electron-forge) |
 | STT sidecar | a fork of Handy: 39,358 lines of Rust under `stt/`, shipped as `jevdive-stt.exe` |
-| Tests | **848** collected by pytest (33 files), plus a Linux CI runner for the engine and a Windows release job |
+| Tests | **882** collected by pytest (34 files), plus a Linux CI runner for the engine and a Windows release job |
 | Platforms | Windows 10/11 installers built in CI (`npm run make`), engine frozen by `packaging/build_engine.ps1` |
 | Licence | MIT, upstream credits in [NOTICE](NOTICE) |
 
@@ -124,12 +124,19 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 - Stop any time: the shortcut again, Esc twice, or **Stop**.
 - Keys are kept in Windows Credential Manager, never in `config.json`.
 - Typed tasks: with the microphone off the bar shows a text box and takes focus - Enter runs the task through the same path as speech; while the mic is on the bar never takes focus.
-- **Modelless Actions** (toggle on the Decision Model tab, on by default): 127 everyday actions run
+- **Modelless Actions** (toggle on the Decision Model tab, on by default): 142 everyday actions run
   with no model call at all - scroll, zoom, tabs, window snapping, editing, media and volume keys,
   Windows settings pages and folders, "press 7", "type hello", "what is 12 times 7", "what time is it",
-  "convert 10 km to miles", two commands in one breath ("open notepad and type hello"). Anything the
-  table does not match falls through to the decision model and the LLM chain as usual; turn the toggle
-  off to send everything through the chain.
+  "convert 10 km to miles", two commands in one breath ("open notepad and type hello"). One action
+  answers many ways of saying it: filler words ("hey Jev, could you open a new tab real quick"),
+  verb synonyms ("shut the tab", "hit enter", "raise the volume", "silence it") and a spoken count
+  ("press enter twice", "scroll down 3 times"). Anything the table does not match falls through to
+  the decision model and the LLM chain as usual; turn the toggle off to send everything through the
+  chain.
+- **Prompt engineering**: say "engineer a prompt for a login form", "write me a prompt for X",
+  "improve this prompt: ..." or "prompt: ..." and the text chain turns the rough idea into a full,
+  detailed prompt for an agent box - context, constraints, steps and acceptance criteria - shown in
+  the bar and copied straight to your clipboard.
 - Ordered fallback chain across decision providers (`decision_fallback`): a timeout, 402/429, quota, transport, malformed answer or setup error moves to the next provider mid-task; abstain, reobserve and low confidence stay put; every switch is logged with from/to/reason/time.
 
 **Models**
@@ -186,7 +193,8 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 | **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 | **v0.9.0** | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
-| **v0.9.12** (this release) | Clicking anywhere off the bar hides it, and the bar can be dragged by its card to any spot (remembered across restarts, clamped to the display it was left on); the settings cog is redrawn as a proper upright gear and is pure white on the night bar; the bar's logo is the transparent keycap |
+| **v0.9.13** (this release) | Saving settings from the LLM tab answers again (the IPC payload cap sat at 20 fields while settings.save had grown to 21 - "payload has too many fields"); dragging the bar moves it now - every pointer move is sent to the main process instead of a cursor-polling timer that fought the layout pass, so no flicker and no snap-back; a decision model that fails says why (model_error now carries the real message, an image the provider refuses is retried as text, and the screenshot agent picks the task up); 142 Modelless Actions each answer many phrasings, and prompt engineering turns a rough idea into a full agent prompt on the clipboard |
+| **v0.9.12** | Clicking anywhere off the bar hides it, and the bar can be dragged by its card to any spot (remembered across restarts, clamped to the display it was left on); the settings cog is redrawn as a proper upright gear and is pure white on the night bar; the bar's logo is the transparent keycap |
 | **v0.9.11** | 127 Modelless Actions behind a new toggle on the Decision Model tab - everyday commands (scroll, new tab, copy, window snap, volume, settings pages, sums, the time) run with no model call and anything else falls through to the chain; the working pill and its spinner are orange again instead of blue; the floating dot is the app's keycap logo, now transparent and used as the app icon and the README logo |
 | **v0.9.10** | A task now works on the window it names - "New tab in notepad" goes to Notepad even while JevDive's own bar holds the keyboard - and the loop is CUA first: when the accessibility tree offers nothing to act on the screenshot agent takes the task over instead of answering "I did not find anything to act on."; screenshots cover the whole virtual desktop (every monitor, not just the primary one), and Fetch models appears on every LLM provider page (Anthropic's own models endpoint, Codex and OpenCode CLIs) |
 | **v0.9.9** | The frozen engine carries the TypeSafe SDK again (a packaged install answered every decision with "the TypeSafe SDK is not installed"), the Setup footer replaces "installing..." once a component finishes, and every local decision model row has a Download button with a progress bar and percentage so Start lights up as soon as its GGUF lands |

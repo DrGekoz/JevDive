@@ -3,6 +3,39 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.13 - 2026-12-26
+
+### Fixed
+
+* **"Payload has too many fields" on Save.** `main.ts` capped an IPC payload at 20 fields while
+  `settings.save` had grown to 21 with the Modelless Actions toggle, so selecting a model and
+  saving was refused. The cap is now `MAX_FIELDS = 64`, with a test that counts the fields the
+  settings page sends and checks the cap clears them.
+* **Dragging the bar.** The main process used to poll the cursor on a 16 ms timer while every
+  layout pass re-placed the window at its remembered corner, so the bar flickered and snapped back.
+  Moves are now sent by the renderer as `bar:drag-move {x, y}` events and the window is moved on the
+  spot; `layoutBar` changes nothing while a drag is in progress; a window that loses the pointer
+  sends `bar:drag-end` so the bar can never stay glued to the cursor.
+* **"The decision model did not answer (model_error)".** The failure code alone told the user
+  nothing: `DecisionResult.detail` now carries `Type: message` and the bar reads
+  `model_error (RuntimeError: ...)`. An image the provider refuses (Jev with images) is retried as
+  a text-only request instead of failing the step, and a decision run that ends in `error` hands the
+  task to the screenshot agent the same way an abstain does, when the caller allows a fallback.
+
+### Added
+
+* **Prompt engineering.** "engineer a prompt for a login form", "write me a prompt for X",
+  "improve this prompt: ...", "prompt: ...", "pe: ..." sends the idea to the text chain
+  (`PROMPT_WRITER`) for one complete, agent-ready prompt - goal, context, constraints, steps,
+  acceptance criteria and verification - copied to the clipboard and shown in the bar.
+* **Every Modelless Action answers more ways of saying it.** Leading and trailing filler words go,
+  verb synonyms are rewritten to the table's own verb (`launch -> open`, `shut -> close`,
+  `hit -> press`, `silence -> mute`, `erase -> delete`, `create -> make`, ...) and a spoken count
+  repeats the command (`press enter twice`, `scroll down 3 times`). 132 fixed actions + 10 dynamic
+  kinds = 142, plus 16 new rows (paste as plain text, cut line, select word, delete to end of line,
+  cursor word left/right, cursor home/end, escape/cancel, save everything and more).
+  Typed text is never rewritten by a synonym.
+
 ## 0.9.12 - 2026-12-26
 
 ### Added

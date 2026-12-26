@@ -77,6 +77,7 @@ export const UI_ACTIONS = [
   'beacon:drag-start',
   'beacon:drag-end',
   'bar:drag-start',
+  'bar:drag-move',
   'bar:drag-end',
   'updates:open',
   'updates:close',

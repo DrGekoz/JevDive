@@ -22,7 +22,36 @@ SCROLL_A_LOT = 15
 VOLUME_STEPS = 5  # each volume key press moves it about 2%
 
 POLITE = re.compile(r"^(?:please|can you|could you|would you|ok(?:ay)?|now|and|then)[\s,]+", re.I)
+# The word wrappers people put round a command: "hey Jev, could you ... real quick"
+LEAD_FILL = re.compile(
+    r"^(?:hey(?:[ ,]+jev)?|jev|yo|ok(?:ay)?|alright|so|now|just|quick|quickly|please|pls|plz|"
+    r"go ahead and|i want you to|i need you to|i'd like you to|could you|can you|would you|"
+    r"will you|mind|let's|lets)[\s,]+",
+    re.I,
+)
 TRAILING = re.compile(r",?\s(?:please|for me|now)$", re.I)
+TAIL_FILL = re.compile(
+    r"[\s,]+(?:please|pls|plz|for me|now|thanks|thank you|right now|asap|real quick|quick|fast|already|ok(?:ay)?)$",
+    re.I,
+)
+# One verb answers many sentences: the synonym is rewritten to the word the table uses.
+SYNONYMS = (
+    (r"\blaunch\b|\bstart up\b|\bfire up\b|\bpull up\b|\bbring up\b", "open"),
+    (r"\bshut\b|\bexit\b|\bdismiss\b", "close"),
+    (r"\bhit\b|\btap\b|\bpunch\b|\bstrike\b", "press"),
+    (r"\bsilence\b|\bkill (?:the )?(?:sound|audio)\b", "mute"),
+    (r"\breveal\b", "show"),
+    (r"\berase\b|\bget rid of\b|\bremove\b", "delete"),
+    (r"\bcreate\b|\bspin up\b", "make"),
+    (r"\bmaximise\b", "maximize"),
+    (r"\bminimise\b", "minimize"),
+    (r"\bnavigate\b|\bhead\b", "go"),
+    (r"\bswap\b|\bchange\b", "switch"),
+    (r"\bcrank up\b|\bturn up\b", "turn up"),
+    (r"\bcrank down\b|\bturn down\b", "turn down"),
+    (r"\bcut off\b", "cut"),
+)
+SYNONYM = [(re.compile(pattern, re.I), replacement) for pattern, replacement in SYNONYMS]
 MAX_COMMAND = 200  # longer than any command; also keeps the matching cheap
 OBJECT = r"(?:\s+(?:it|this|that|the (?:page|text|file|window|tab|screen|document)))?"
 
@@ -61,10 +90,10 @@ ACTIONS: list[Action] = [
     Action("zoom.reset", r"(?:reset (?:the )?zoom|normal size|actual size)", "Zoom reset.", _keys("ctrl", "0")),
     Action("zoom.fullscreen", r"(?:toggle )?full ?screen", "Toggled full screen.", _keys("f11")),
     # -- scrolling ---------------------------------------------------------------------------
-    Action("scroll.down.lot", r"scroll (?:down )?a lot|scroll way down", "Scrolled down.", [("scroll", -SCROLL_A_LOT)]),
-    Action("scroll.up.lot", r"scroll up a lot|scroll way up", "Scrolled up.", [("scroll", SCROLL_A_LOT)]),
-    Action("scroll.down", r"scroll(?: down)?|down a bit", "Scrolled down.", [("scroll", -SCROLL)]),
-    Action("scroll.up", r"scroll up|up a bit", "Scrolled up.", [("scroll", SCROLL)]),
+    Action("scroll.down.lot", r"scroll (?:down )?(?:a lot|a ton|way down|heaps)|scroll way down|scroll down far", "Scrolled down.", [("scroll", -SCROLL_A_LOT)]),
+    Action("scroll.up.lot", r"scroll up (?:a lot|a ton|way up|heaps)|scroll way up|scroll up far", "Scrolled up.", [("scroll", SCROLL_A_LOT)]),
+    Action("scroll.down", r"scroll(?: down)?|(?:a )?(?:bit|little) (?:down|lower)|down a bit|scroll a touch", "Scrolled down.", [("scroll", -SCROLL)]),
+    Action("scroll.up", r"scroll (?:up|up a bit)|(?:a )?(?:bit|little) up|up a bit", "Scrolled up.", [("scroll", SCROLL)]),
     Action("scroll.top", r"(?:scroll |go )?(?:to )?the top", "At the top.", _keys("ctrl", "home")),
     Action("scroll.bottom", r"(?:scroll |go )?(?:to )?the bottom", "At the bottom.", _keys("ctrl", "end")),
     Action("scroll.page.down", r"page down", "Paged down.", _keys("pagedown")),
@@ -85,7 +114,7 @@ ACTIONS: list[Action] = [
     Action("nav.downloads", r"(?:show |open )?(?:the )?downloads(?: page| list)?", "Opened the downloads.", _keys("ctrl", "j")),
     Action("nav.tab.mute", r"mute (?:the|this) tab|mute (?:the )?page", "Muted the tab.", _keys("ctrl", "m")),
     # -- tabs --------------------------------------------------------------------------------
-    Action("tab.new", r"(?:open )?(?:a )?new tab", "Opened a new tab.", _keys("ctrl", "t")),
+    Action("tab.new", r"(?:open |make |give me )?(?:a |me a )?new tab|new tab", "Opened a new tab.", _keys("ctrl", "t")),
     Action("tab.close", r"close (?:the |this )?tab", "Closed the tab.", _keys("ctrl", "w")),
     Action("tab.next", r"(?:go to )?(?:the )?next tab", "Next tab.", _keys("ctrl", "tab")),
     Action("tab.previous", r"(?:go to )?(?:the )?previous tab|last tab", "Previous tab.", _keys("ctrl", "shift", "tab")),
@@ -95,13 +124,13 @@ ACTIONS: list[Action] = [
     # -- windows -----------------------------------------------------------------------------
     Action("window.new", r"(?:open )?(?:a )?new window", "Opened a new window.", _keys("ctrl", "n")),
     Action("window.close", r"close (?:this |the )?window", "Closed the window.", _keys("alt", "f4")),
-    Action("window.minimize", rf"minimi[sz]e{OBJECT}", "Minimized.", _keys("win", "down")),
-    Action("window.maximize", rf"maximi[sz]e{OBJECT}", "Maximized.", _keys("win", "up")),
+    Action("window.minimize", rf"(?:minimi[sz]e|hide){OBJECT}", "Minimized.", _keys("win", "down")),
+    Action("window.maximize", rf"(?:maximi[sz]e|make{OBJECT} full size){OBJECT}", "Maximized.", _keys("win", "up")),
     Action("window.restore", r"restore (?:the |this )?window|unmaximi[sz]e", "Restored the window.", _keys("win", "down")),
-    Action("window.switch", r"switch (?:windows?|apps?)|(?:next|last) window", "Switched windows.", _keys("alt", "tab")),
+    Action("window.switch", r"switch (?:to (?:the )?(?:next |previous |last )?)?(?:windows?|apps?)|(?:next|last|previous) (?:window|app)|app switcher", "Switched windows.", _keys("alt", "tab")),
     Action("window.snap.left", r"(?:snap|move|put) (?:the |this )?window (?:to the )?left|window (?:to the )?left", "Snapped the window left.", _keys("win", "left")),
     Action("window.snap.right", r"(?:snap|move|put) (?:the |this )?window (?:to the )?right|window (?:to the )?right", "Snapped the window right.", _keys("win", "right")),
-    Action("desktop.show", r"show (?:me )?(?:the )?desktop", "Showing the desktop.", _keys("win", "d")),
+    Action("desktop.show", r"(?:show (?:me )?)?(?:the )?desktop(?: please)?|minimize everything|show (?:my )?desktop", "Showing the desktop.", _keys("win", "d")),
     Action("task.view", r"task ?view|show (?:all )?(?:the )?windows", "Opened Task View.", _keys("win", "tab")),
     Action("window.run", r"(?:open )?(?:the )?run (?:dialog|box|window)", "Opened Run.", _keys("win", "r")),
     Action("window.power", r"(?:open )?(?:the )?(?:power|quick link) menu", "Opened the power menu.", _keys("win", "x")),
@@ -118,8 +147,8 @@ ACTIONS: list[Action] = [
     Action("edit.copy", rf"copy{OBJECT}", "Copied.", _keys("ctrl", "c")),
     Action("edit.paste", rf"paste{OBJECT}", "Pasted.", _keys("ctrl", "v")),
     Action("edit.cut", rf"cut{OBJECT}", "Cut.", _keys("ctrl", "x")),
-    Action("edit.undo", rf"undo{OBJECT}", "Undone.", _keys("ctrl", "z")),
-    Action("edit.redo", rf"redo{OBJECT}", "Redone.", _keys("ctrl", "y")),
+    Action("edit.undo", rf"(?:undo|take (?:that|it) back){OBJECT}", "Undone.", _keys("ctrl", "z")),
+    Action("edit.redo", rf"(?:redo|put (?:that|it) back){OBJECT}", "Redone.", _keys("ctrl", "y")),
     Action("edit.select.all", r"select all|select everything", "Selected everything.", _keys("ctrl", "a")),
     Action("edit.save", rf"save{OBJECT}", "Saved.", _keys("ctrl", "s")),
     Action("edit.save.as", r"save as|save it as", "Opened Save As.", _keys("ctrl", "shift", "s")),
@@ -151,9 +180,9 @@ ACTIONS: list[Action] = [
     Action("media.stop", r"stop (?:the )?(?:music|media|playback)", "Stopped the music.", _keys("stop")),
     Action("volume.up.lot", r"(?:turn )?(?:the )?volume (?:way )?up (?:a lot|way)|(?:turn )?(?:the )?volume way up|much louder|volume up a lot", "Volume up.", _keys("volumeup") * (VOLUME_STEPS * 2)),
     Action("volume.down.lot", r"(?:turn )?(?:the )?volume (?:way )?down (?:a lot|way)|(?:turn )?(?:the )?volume way down|much quieter|volume down a lot", "Volume down.", _keys("volumedown") * (VOLUME_STEPS * 2)),
-    Action("volume.up", r"(?:turn )?(?:the )?volume up|louder", "Volume up.", _keys("volumeup") * VOLUME_STEPS),
-    Action("volume.down", r"(?:turn )?(?:the )?volume down|quieter", "Volume down.", _keys("volumedown") * VOLUME_STEPS),
-    Action("volume.mute", r"mute|unmute", "Toggled mute.", _keys("volumemute")),
+    Action("volume.up", r"(?:turn (?:the )?volume up|turn up (?:the )?volume|(?:turn )?(?:the )?volume up|raise (?:the )?volume|increase (?:the )?volume|volume (?:up|higher)|louder|pump (?:the )?volume)", "Volume up.", _keys("volumeup") * VOLUME_STEPS),
+    Action("volume.down", r"(?:turn (?:the )?volume down|turn down (?:the )?volume|(?:turn )?(?:the )?volume down|lower (?:the )?volume|decrease (?:the )?volume|reduce (?:the )?volume|volume (?:down|lower)|quieter)", "Volume down.", _keys("volumedown") * VOLUME_STEPS),
+    Action("volume.mute", rf"(?:mute|unmute){OBJECT}|(?:turn|switch) (?:the )?sound (?:off|on)|sound (?:off|on)", "Toggled mute.", _keys("volumemute")),
     Action("screenshot", r"(?:take )?(?:a )?screenshot|capture (?:the )?screen|screen ?shot", "Opened the snipping tool.", _keys("win", "shift", "s")),
     # -- system pages and folders ------------------------------------------------------------
     Action("open.settings.bluetooth", r"(?:open )?bluetooth (?:settings|devices)", "Opened Bluetooth settings.", _start("ms-settings:bluetooth")),
@@ -180,6 +209,22 @@ ACTIONS: list[Action] = [
     Action("open.file.explorer", r"(?:open )?(?:the )?file explorer|open explorer", "Opened File Explorer.", _start("explorer.exe")),
     Action("open.this.pc", r"(?:open )?this pc|open my computer", "Opened This PC.", _start(["explorer.exe", "shell:MyComputerFolder"])),
     Action("open.trash", r"empty (?:the )?recycle bin", "Opened the Recycle Bin.", _start(["explorer.exe", "shell:RecycleBinFolder"])),
+    # -- more ways to say the same thing ------------------------------------------------------
+    Action("edit.paste.plain", r"paste (?:as (?:plain text|text)|without formatting|unformatted)", "Pasted as plain text.", _keys("ctrl", "shift", "v")),
+    Action("edit.cut.line", r"cut (?:the |this )?line", "Cut the line.", [*_keys("home"), *_keys("shift", "end"), *_keys("ctrl", "x")]),
+    Action("edit.select.word", r"select (?:the )?(?:current )?word", "Selected the word.", _keys("ctrl", "shift", "left")),
+    Action("edit.select.line.all", r"select everything on (?:the |this )?line|select (?:the )?whole line", "Selected the line.", [*_keys("home"), *_keys("shift", "end")]),
+    Action("edit.delete.to.end", r"delete (?:to|until) the end of (?:the |this )?line|delete (?:the )?rest of (?:the |this )?line", "Deleted to the end of the line.", [*_keys("shift", "end"), *_keys("delete")]),
+    Action("edit.delete.forward", r"delete (?:the )?(?:next|forward) (?:character|letter)", "Deleted the next character.", _keys("delete")),
+    Action("edit.cursor.home", r"(?:go to |move (?:the cursor )?to )?(?:the )?(?:start|beginning) of (?:the |this )?line|cursor to (?:the )?start", "Moved to the start of the line.", _keys("home")),
+    Action("edit.cursor.end", r"(?:go to |move (?:the cursor )?to )?(?:the )?end of (?:the |this )?line|cursor to (?:the )?end", "Moved to the end of the line.", _keys("end")),
+    Action("edit.cursor.word.left", r"(?:move )?(?:the cursor )?(?:one )?word (?:to the )?(?:left|back)|previous word|cursor word left", "Moved a word left.", _keys("ctrl", "left")),
+    Action("edit.cursor.word.right", r"(?:move )?(?:the cursor )?(?:one )?word (?:to the )?right|next word|cursor word right", "Moved a word right.", _keys("ctrl", "right")),
+    Action("edit.escape", r"(?:press )?escape|cancel (?:that|this|it)|close (?:the|this) dialog|dismiss (?:the|this) (?:dialog|menu|popup)", "Pressed Escape.", _keys("esc")),
+    Action("edit.save.all", r"save (?:everything|all(?: files| documents)?|all of it)", "Saved everything.", _keys("ctrl", "shift", "s")),
+    Action("edit.select.document", r"select (?:the )?(?:whole|entire) (?:document|page|text)", "Selected everything.", _keys("ctrl", "a")),
+    Action("zoom.in.step", r"(?:zoom|step) (?:in )?one (?:step|level) (?:in|closer)|zoom in (?:one|a) (?:step|notch)", "Zoomed in a step.", _keys("ctrl", "add")),
+    Action("zoom.out.step", r"(?:zoom|step) (?:in )?one (?:step|level) (?:out|further)|zoom out (?:one|a) (?:step|notch)", "Zoomed out a step.", _keys("ctrl", "subtract")),
 ]
 
 # A bare key named in the sentence: "press enter", "hit escape", "press 7".
@@ -361,12 +406,25 @@ def _date() -> str:
 
 
 def _clean(text: str) -> str:
+    """Leading filler gone: "hey Jev, could you save it" -> "save it"."""
     text = text.strip()
-    while True:
-        stripped = POLITE.sub("", text)
+    for _ in range(6):
+        stripped = LEAD_FILL.sub("", POLITE.sub("", text)).strip()
         if stripped == text:
             break
         text = stripped
+    return text
+
+
+def _canon(text: str) -> str:
+    """The table's own words: trailing filler gone and verb synonyms rewritten."""
+    for _ in range(4):
+        stripped = TAIL_FILL.sub("", text).rstrip(" ,.!?").strip()
+        if stripped == text:
+            break
+        text = stripped
+    for pattern, replacement in SYNONYM:
+        text = pattern.sub(replacement, text)
     return text
 
 
@@ -381,7 +439,9 @@ def parse(text: str) -> Command | None:
         if words and not NOT_DICTATION.match(words):
             return Command(f"Typed “{words}”.", [("type", words)])
         return None
-    said = TRAILING.sub("", said.rstrip(" .,!?"))
+    said = _canon(TRAILING.sub("", said.rstrip(" .,!?")))
+    if not said:
+        return None
     for pattern, action in COMPILED:
         if pattern.match(said):
             return Command(action.done, list(action.steps))
@@ -391,12 +451,12 @@ def parse(text: str) -> Command | None:
         pressed = DIGITS.get(name, name)
         pressed = KEY_NAMES.get(pressed, pressed)
         return Command(f"Pressed {pressed}.", [("press", [pressed])])
-    return None
+    return _times(said)
 
 
 def answer(text: str) -> Command | None:
     """The questions that are answers, not actions: "what is 84 times 36", "what time is it"."""
-    said = TRAILING.sub("", _clean(text).rstrip(" .,!?"))
+    said = _canon(TRAILING.sub("", _clean(text).rstrip(" .,!?")))
     if not said or len(said) > MAX_COMMAND:
         return None
     lowered = said.lower()
@@ -425,8 +485,70 @@ def parse_or_answer(text: str) -> Command | None:
     return parse(text) or answer(text)
 
 
+# -- prompt engineering: the one action that hands the work to the LLM --------------------------
+# "engineer a prompt for a login page", "write me a prompt about X", "improve this prompt: ...",
+# "prompt: ..." - the idea goes to the text chain, which writes the prompt to paste into an agent.
+PROMPT_PREFIX = re.compile(r"^(?:prompt engineer(?:ing)?|prompt|pe)\s*[:,-]\s*(?P<text>.+)$", re.I)
+PROMPT_SAID = re.compile(
+    r"^(?:(?:engineer|write|craft|build|make|create|improve|rewrite|sharpen|polish|turn)\s+)?"
+    r"(?:me\s+|up\s+)?(?:a\s+|an\s+|the\s+|my\s+|this\s+|that\s+)?"
+    r"(?:really\s+|super\s+|very\s+|detailed\s+|perfect\s+|proper\s+|solid\s+|great\s+|strong\s+|better\s+)*prompt"
+    r"(?:\s+(?:for|about|to|on|from|of|into))?\s*[:,-]?\s*(?P<text>.+)$",
+    re.I,
+)
+
+
+def prompt_request(text: str) -> str | None:
+    """The idea behind "engineer a prompt for X": a sentence that asks for a prompt, else None."""
+    said = _clean(text).rstrip(" .!?")
+    if not said or len(said) > MAX_COMMAND * 4:
+        return None
+    for pattern in (PROMPT_PREFIX, PROMPT_SAID):
+        hit = pattern.match(said)
+        if hit is not None:
+            idea = hit["text"].strip(" :-,")
+            if idea and not re.fullmatch(r"(?:please|for me|now)", idea, re.I):
+                return idea
+    return None
+
+
 def _repeatable(command: Command) -> bool:
     return all(step[0] == "scroll" or (step[0] == "press" and tuple(step[1]) in AGAIN_PRESSES) for step in command.steps)
+
+
+# "press enter twice", "scroll down 3 times": the same command, said with a count.
+COUNT_WORDS = {"once": 1, "twice": 2, "thrice": 3, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+               "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+COUNT_TAIL = re.compile(
+    r"^(?P<base>.+?)[\s,]+(?P<n>\d+|once|twice|thrice|two|three|four|five|six|seven|eight|nine|ten)"
+    r"(?:\s+more)?\s*(?:times?)?$",
+    re.I,
+)
+
+
+def _times(text: str) -> "Command | None":
+    """A command said with a count: every step repeated that many times."""
+    hit = COUNT_TAIL.match(text)
+    if hit is None:
+        return None
+    raw = hit["n"].lower()
+    count = COUNT_WORDS.get(raw)
+    if count is None:
+        try:
+            count = int(raw)
+        except ValueError:
+            return None
+    if not 1 < count <= 20:
+        return None
+    base = parse(hit["base"])
+    if base is None or not base.steps:
+        return None
+    if not all(step[0] == "scroll" or step[0] == "press" for step in base.steps):
+        return None  # typing or opening something twice is not a repeat
+    steps: list[Step] = []
+    for _ in range(count):
+        steps.extend(base.steps)
+    return Command(base.done, steps)
 
 
 class Recall:

@@ -244,10 +244,15 @@ root.addEventListener('pointerdown', (event) => {
 });
 
 root.addEventListener('pointermove', (event) => {
-  if (!root.hasPointerCapture(event.pointerId) || dragging) return;
-  if (Math.abs(event.screenX - downX) < DRAG_START && Math.abs(event.screenY - downY) < DRAG_START) return;
-  dragging = true;
-  api.ui('bar:drag-start', { x: event.screenX, y: event.screenY });
+  if (!root.hasPointerCapture(event.pointerId)) return;
+  if (!dragging) {
+    if (Math.abs(event.screenX - downX) < DRAG_START && Math.abs(event.screenY - downY) < DRAG_START) return;
+    dragging = true;
+    api.ui('bar:drag-start', { x: event.screenX, y: event.screenY });
+    return;
+  }
+  // Every move is sent on: the window is moved to the cursor as it travels, so the card stays under it.
+  api.ui('bar:drag-move', { x: event.screenX, y: event.screenY });
 });
 
 function release(event: PointerEvent): void {
@@ -261,6 +266,12 @@ root.addEventListener('pointercancel', release);
 // A drag that ends outside the card still lands here.
 window.addEventListener('pointerup', (event) => {
   if (dragging) release(event);
+});
+// A window that loses the pointer mid-drag must not leave the bar glued to the cursor.
+window.addEventListener('blur', () => {
+  if (!dragging) return;
+  dragging = false;
+  api.ui('bar:drag-end');
 });
 
 new ResizeObserver(sendLayout).observe(card);

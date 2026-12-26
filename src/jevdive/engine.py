@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 from typing import Any, Callable
 
 from jevdive import __version__, secrets
+from jevdive import commands
 from jevdive.bridges import BACKENDS
 from jevdive.config import FREE_TIER_HINT, PRESETS, Config, load_config, save_config
 from jevdive.logs import private
@@ -487,6 +488,10 @@ class Engine:
             self.agent.steer(text)
             self.emit({"type": "status", "text": "Got it"})
             return
+        idea = commands.prompt_request(text)  # "engineer a prompt for X": the LLM writes it
+        if idea is not None:
+            self.write_prompt(idea)
+            return
         if self.cfg.modelless_actions:  # the everyday commands first: instant, no model call
             answer = self.quick(text)
             if answer is not None:
@@ -512,6 +517,44 @@ class Engine:
         context = {k: v for k, v in self.context.items() if k in ("window", "selection")}
         self.context.pop("selection", None)  # only send the selection once
         threading.Thread(target=self._work, args=(text, context), daemon=True).start()
+
+    def write_prompt(self, idea: str) -> None:
+        """Prompt engineering: the text chain turns a rough idea into a full prompt to paste into an agent."""
+        from jevdive import composer
+
+        self.emit({"type": "working", "on": True})
+        self.emit({"type": "status", "text": "Writing the prompt"})
+        self.running = True
+
+        def work() -> None:
+            try:
+                result = composer.compose(
+                    self.cfg,
+                    PROMPT_WRITER,
+                    context=idea,
+                    max_tokens=900,
+                    temperature=0.5,
+                    on_switch=lambda switch: self.emit({"type": "decision", "phase": "provider_switched", **switch.to_wire()}),
+                )
+                prompt = str(result["text"]).strip()
+            except Exception as error:
+                self.running = False
+                self.emit({"type": "working", "on": False})
+                self.emit({"type": "finished", "answer": f"I could not write the prompt: {error}"})
+                return
+            copied = True
+            try:
+                import pyperclip
+
+                pyperclip.copy(prompt)
+            except Exception:
+                copied = False
+            self.running = False
+            self.emit({"type": "working", "on": False})
+            head = "Prompt ready and copied to your clipboard:" if copied else "Prompt ready:"
+            self.emit({"type": "finished", "answer": f"{head}\n\n{prompt}"})
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _agent_answer(self, text: str, context: dict) -> tuple[str, bool]:
         """Run the screenshot agent for one task: its answer, and whether it failed."""
@@ -1597,11 +1640,17 @@ class Engine:
                 self.call_goal = goal
             self.emit({"type": "decision", "phase": "done", **result.to_wire()})
             answer = _decision_answer(result)
-            if result.outcome == "abstained" and fallback and is_ready(self.cfg):
-                # CUA first, screenshots after: the accessibility tree offered nothing to act on, so the
-                # screenshot agent looks at the whole desktop before JevDive gives up on the task.
-                self.emit({"type": "decision", "phase": "vision_fallback", "detail": "the accessibility tree offered nothing to act on"})
-                log.info("decision loop found nothing to act on: falling back to the screenshot agent")
+            if result.outcome in ("abstained", "error") and fallback and is_ready(self.cfg):
+                # CUA first, screenshots after: the accessibility tree offered nothing to act on (or the
+                # decision model did not answer), so the screenshot agent looks at the whole desktop
+                # before JevDive gives up on the task.
+                why = (
+                    "the accessibility tree offered nothing to act on"
+                    if result.outcome == "abstained"
+                    else f"the decision model did not answer ({result.detail})"
+                )
+                self.emit({"type": "decision", "phase": "vision_fallback", "detail": why})
+                log.info("decision loop could not finish the task: falling back to the screenshot agent (%s)", why)
                 self.decision_running = False
                 context = {k: v for k, v in self.context.items() if k in ("window", "selection")}
                 self.context.pop("selection", None)
@@ -1957,6 +2006,17 @@ class Engine:
             self.asking = False
             self._voice_gate_open = False
         return self._confirm_ok and not (self.agent and self.agent.stop_event.is_set())
+
+
+# What the text chain is told when the user asks for a prompt: the shape of a prompt an agent can execute.
+PROMPT_WRITER = (
+    "You write prompts for AI coding agents. Rewrite the user's rough idea into the single best prompt "
+    "they could paste into an agent box (Codex, Claude Code, Cursor, JevDive). Be specific and complete: "
+    "the goal, the context, the constraints, the files, stack or tools when they matter, the steps in "
+    "order, the acceptance criteria and how to verify the result. Keep every fact the user gave. Where a "
+    "detail is missing, state a sensible assumption instead of asking a question. Reply with the prompt "
+    "text only: no preamble, no commentary, no code fences."
+)
 
 
 def _decision_answer(result) -> str:

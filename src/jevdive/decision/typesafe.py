@@ -71,16 +71,23 @@ class TypeSafeDecisionModel:
                 raise OpenJevError("missing_base_url", "the TypeSafe SDK has no Image support: update typesafe_sdk") from error
             state["screen"] = Image(image)
             extra["extra_headers"] = {"TypeSafe-Danger-Zone-Images": "true"}
+        question = {"candidate": Choice(instructions=request.goal, criteria=request.criteria)}
         try:
-            response = client.system_one(
-                state=state,
-                questions={"candidate": Choice(instructions=request.goal, criteria=request.criteria)},
-                **extra,
-            )
+            response = client.system_one(state=state, questions=question, **extra)
         except OpenJevError:
             raise
         except Exception as error:
-            raise OpenJevError("http_error", f"TypeSafe request failed: {error}") from error
+            if not image:
+                raise OpenJevError("http_error", f"TypeSafe request failed: {error}") from error
+            # Jev with images: a screen the provider will not take must not lose the whole task -
+            # the same request goes again as text alone.
+            plain = {key: value for key, value in state.items() if key != "screen"}
+            try:
+                response = client.system_one(state=plain, questions=question)
+            except OpenJevError:
+                raise
+            except Exception as retry_error:
+                raise OpenJevError("http_error", f"TypeSafe request failed: {retry_error}") from retry_error
         choices = getattr(response, "choices", None)
         if not isinstance(choices, Mapping) or "candidate" not in choices:
             raise OpenJevError("invalid_response", "TypeSafe response has no candidate choice")

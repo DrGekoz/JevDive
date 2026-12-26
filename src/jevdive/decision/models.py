@@ -88,6 +88,8 @@ class DecisionResult:
     confidence: float | None
     probabilities: Mapping[str, float]
     reason: str | None = None
+    # Why the call failed, for the bar: the reason code alone ("model_error") tells the user nothing.
+    detail: str | None = None
 
     def to_wire(self) -> dict[str, Any]:
         return {
@@ -161,7 +163,8 @@ def choose(model: DecisionModel, request: DecisionRequest) -> DecisionResult:
         model_name = getattr(model, "name", "unknown")
         if not isinstance(model_name, str) or not 0 < len(model_name) <= 128:
             model_name = "unknown"
-        return DecisionResult("error", request.capture_id, None, model_name, None, {}, reason)
+        how = f"{type(error).__name__}: {error}"[:240]
+        return DecisionResult("error", request.capture_id, None, model_name, None, {}, reason, how)
 
 
 class OptionLimitError(ValueError):

@@ -187,3 +187,62 @@ def test_the_time_and_the_date_are_answered_with_no_model():
 
     assert "It's " in answer("what time is it").done
     assert "It's " in answer("what day is it").done
+
+
+@pytest.mark.parametrize("said, steps", [
+    ("hey Jev, could you open a new tab real quick", [("press", ["ctrl", "t"])]),
+    ("shut the tab", [("press", ["ctrl", "w"])]),
+    ("hit enter twice", [("press", ["enter"]), ("press", ["enter"])]),
+    ("scroll down 3 times", [("scroll", -5), ("scroll", -5), ("scroll", -5)]),
+    ("turn the volume up", [("press", ["volumeup"])] * 5),
+    ("raise the volume", [("press", ["volumeup"])] * 5),
+    ("lower the volume", [("press", ["volumedown"])] * 5),
+    ("silence it", [("press", ["volumemute"])]),
+    ("reveal the desktop", [("press", ["win", "d"])]),
+    ("remove the last word", [("press", ["ctrl", "backspace"])]),
+    ("paste without formatting", [("press", ["ctrl", "shift", "v"])]),
+    ("cancel that", [("press", ["esc"])]),
+    ("maximise the window", [("press", ["win", "up"])]),
+    ("make a new tab", [("press", ["ctrl", "t"])]),
+    ("press the space bar twice", [("press", ["space"]), ("press", ["space"])]),
+])
+def test_one_action_answers_many_ways_of_saying_it(said, steps):
+    """Filler words, verb synonyms and a spoken count all land on the same modelless action."""
+    command = parse(said)
+    assert command is not None and command.steps == steps
+
+
+@pytest.mark.parametrize("said", [
+    "write an email to Sam about Friday",
+    "make the title bigger in my slides",
+    "open chrome and search for cats",
+    "write a poem twice",
+])
+def test_synonyms_do_not_make_a_task_into_a_command(said):
+    assert parse(said) is None
+
+
+@pytest.mark.parametrize("said, idea", [
+    ("engineer a prompt for a login form", "a login form"),
+    ("write me a prompt for a todo app in react", "a todo app in react"),
+    ("improve this prompt: make the button blue", "make the button blue"),
+    ("prompt: build a snake game", "build a snake game"),
+    ("pe: a cron job that deletes temp files", "a cron job that deletes temp files"),
+    ("Prompt engineer - migrate the database", "migrate the database"),
+])
+def test_prompt_engineering_picks_the_idea_out_of_the_sentence(said, idea):
+    from jevdive.commands import prompt_request
+
+    assert prompt_request(said) == idea
+
+
+@pytest.mark.parametrize("said", [
+    "prompt",
+    "what is a prompt",
+    "write an email to Sam",
+    "prompt: ",
+])
+def test_a_sentence_that_is_not_a_prompt_request_stays_a_task(said):
+    from jevdive.commands import prompt_request
+
+    assert prompt_request(said) is None

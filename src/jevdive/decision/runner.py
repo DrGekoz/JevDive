@@ -375,7 +375,8 @@ class DecisionRunner:
             })
 
             if decision.kind == "error":
-                return RunResult("error", step, f"The model did not answer: {decision.reason}", last_model, history)
+                why = f"{decision.reason} ({decision.detail})" if decision.detail else decision.reason
+                return RunResult("error", step, f"The model did not answer: {why}", last_model, history)
             if decision.kind == "abstain":
                 return RunResult("abstained", step, "The model abstained", last_model, history)
 

@@ -1297,3 +1297,58 @@ def test_modelless_actions_saves_from_the_decision_tab():
 
 def test_modelless_actions_are_on_by_default():
     assert Config().modelless_actions is True
+
+
+def test_prompt_engineering_asks_the_text_chain_for_the_prompt(monkeypatch):
+    """"engineer a prompt for X": the LLM writes the prompt, the bar shows it and it is on the clipboard."""
+    import jevdive.composer as composer
+
+    seen = {}
+
+    def fake_compose(cfg, instruction, **kwargs):
+        seen["instruction"] = instruction
+        seen["context"] = kwargs.get("context")
+        return {"text": "Build a login form with email and password fields.", "provider": "openai", "model": "m", "ms": 5, "switches": []}
+
+    monkeypatch.setattr(composer, "compose", fake_compose)
+    copies = []
+    monkeypatch.setattr("pyperclip.copy", lambda text: copies.append(text))
+    shell = Shell()
+    shell.send(type="task.run", text="engineer a prompt for a login form")
+    finished = shell.next("finished")
+    assert "Build a login form" in finished["answer"] and "clipboard" in finished["answer"]
+    assert seen["context"] == "a login form" and "prompt" in seen["instruction"].lower()
+    assert copies == ["Build a login form with email and password fields."]
+    assert shell.client.requests == [], "prompt engineering never goes to the screenshot agent"
+
+
+def test_a_failed_prompt_writes_says_so_instead_of_dying(monkeypatch):
+    import jevdive.composer as composer
+
+    def boom(*args, **kwargs):
+        raise ValueError("no LLM provider is configured")
+
+    monkeypatch.setattr(composer, "compose", boom)
+    shell = Shell()
+    shell.send(type="task.run", text="prompt: build a snake game")
+    assert "could not write the prompt" in shell.next("finished")["answer"]
+
+
+def test_a_model_error_names_what_went_wrong(monkeypatch):
+    """The decision model's failure code alone (model_error) left the user with nothing to go on."""
+    from jevdive.decision import models as dm
+
+    class Broken:
+        name = "typesafe"
+
+        def score(self, request):
+            raise RuntimeError("probability IDs do not match the candidate IDs")
+
+    wire = {"schema": dm.REQUEST_SCHEMA, "goal": "x", "capture_id": "c", "regions": [], "history": [],
+            "candidates": [{"id": "reobserve", "description": "look again"}, {"id": "abstain", "description": "give up"}]}
+    from jevdive.decision.request import REQUEST_SCHEMA, validate_request
+
+    wire["schema"] = REQUEST_SCHEMA
+    result = dm.choose(Broken(), dm.DecisionRequest.from_validated(validate_request(wire)))
+    assert result.kind == "error" and result.reason == "model_error"
+    assert "probability IDs do not match" in (result.detail or "")

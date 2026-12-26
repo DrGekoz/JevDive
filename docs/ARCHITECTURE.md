@@ -220,8 +220,23 @@ local Kev reads Jev -> local Kev-4B -> Kev-0.8B.
 ## Modelless Actions
 
 `commands.py` is the table of things JevDive does with **no model call at all** - the same
-idea as airglide's exact commands (`castor639/airglide`), widened to 127 actions
-(`commands.count()` = 117 fixed `Action`s + 10 dynamic kinds).
+idea as airglide's exact commands (`castor639/airglide`), widened to 142 actions
+(`commands.count()` = 132 fixed `Action`s + 10 dynamic kinds).
+
+* One action, many ways of saying it. `_clean` drops the leading filler (`hey Jev, please,
+  could you, I want you to, go ahead and, just, quick, ...`), `_canon` drops the trailing
+  filler (`please, for me, now, thanks, real quick, ...`) and rewrites verb synonyms to the
+  word the table uses (`launch/fire up/start up -> open`, `shut/exit/dismiss -> close`,
+  `hit/tap/punch -> press`, `silence -> mute`, `reveal -> show`, `erase/get rid of/remove ->
+  delete`, `create -> make`, `maximise -> maximize`, `navigate/head -> go`, `swap -> switch`).
+  Synonyms never touch a typed sentence: `_canon` runs after `TYPE_RE`, so "type launch
+  codes" still types "launch codes". "display" is deliberately NOT a synonym - "open display
+  settings" is a Windows settings page.
+* Spoken counts: `_times` matches `press enter twice`, `scroll down 3 times`, `hit 7 twice`
+  and repeats the step list that many times (1..20, scroll or key presses only). A count on a
+  command with a `type`/`start` step is refused - the sentence goes to the model instead.
+* The work `again`/`a little more` repeats is still gated by `_repeatable` (only scrolls and
+  the safe AGAIN_PRESSES), so a stray "again" never re-closes a window.
 
 * `ACTIONS`: each entry is `Action(id, phrase, done, steps)` - a stable id (`tab.new`,
   `window.snap.left`, `open.settings.bluetooth`), the sentence regexes that mean it, the
@@ -244,6 +259,18 @@ idea as airglide's exact commands (`castor639/airglide`), widened to 127 actions
   Decision Model tab. Off: `run_task` never calls `quick`, so everything goes to the
   decision model and the LLM chain. On: anything the table does not match falls through to
   the decision loop, then the screenshot agent, exactly as before.
+
+### Prompt engineering: the one command that asks the LLM for a prompt
+
+`commands.prompt_request(text)` picks the idea out of `engineer a prompt for X`, `write me a
+prompt for X`, `improve this prompt: X`, `prompt: X`, `pe: X`; `run_task` checks it before the
+modelless table (it is not gated by `modelless_actions` - it does call the LLM) and hands it
+to `Engine.write_prompt(idea)`. That runs `composer.compose(cfg, PROMPT_WRITER, context=idea,
+max_tokens=900)`: `PROMPT_WRITER` asks the chain for a single prompt an agent box can execute
+(goal, context, constraints, files, steps, acceptance criteria, verification; facts kept,
+missing details assumed rather than asked). The prompt is copied to the clipboard with
+pyperclip and emitted as `finished` - "Prompt ready and copied to your clipboard:" plus the
+text. A chain failure answers "I could not write the prompt: ..." instead of killing the loop.
 
 ## The Decision Model tab
 
