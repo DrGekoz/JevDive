@@ -497,3 +497,41 @@ def test_the_driver_client_version_matches_the_package_version():
     from jevdive.decision.driver import CLIENT
 
     assert CLIENT["version"] == __version__  # it drifted: 0.5.1 while the package was 0.5.3
+
+
+def test_capture_grabs_every_monitor(monkeypatch):
+    """The screenshot is the whole virtual desktop (all monitors), not only the primary one."""
+    import sys
+    import types
+
+    from jevdive import screen
+
+    grabbed = []
+
+    class FakeShot:
+        size = (7680, 1080)
+        bgra = bytes(7680 * 1080 * 4)
+
+    class FakeSct:
+        monitors = [
+            {"left": 0, "top": 0, "width": 7680, "height": 1080},
+            {"left": 0, "top": 0, "width": 1920, "height": 1080},
+            {"left": 1920, "top": 0, "width": 1920, "height": 1080},
+        ]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def grab(self, mon):
+            grabbed.append(mon)
+            return FakeShot()
+
+    monkeypatch.setitem(sys.modules, "mss", types.SimpleNamespace(MSS=FakeSct))
+    shot = screen.capture(max_width=1280, grid=False)
+    assert grabbed == [FakeSct.monitors[0]]
+    assert shot.scale == 6.0  # 7680 real pixels over a 1280 wide image
+    assert shot.width == 1280
+    assert shot.to_screen(1279, 0) == (7674, 0)

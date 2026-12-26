@@ -50,12 +50,49 @@ def require_vision(cfg: Config, *, provider: str | None = None, model_vision: bo
         raise ValueError(reason)
 
 
-def list_models(base_url: str, api_key: str) -> list[str]:
+def list_models(base_url: str, api_key: str, provider: str = "") -> list[str]:
     """Model ids the endpoint offers to this key, for the settings picker."""
+    name = (provider or "").strip().lower()
+    if name == "anthropic":
+        # Anthropic's /v1/models is not the OpenAI shape: x-api-key, not a bearer token.
+        import httpx
+
+        url = base_url.rstrip("/") + "/models"
+        response = httpx.get(url, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"}, timeout=15)
+        response.raise_for_status()
+        return sorted(str(item.get("id")) for item in response.json().get("data", []) if isinstance(item, dict) and item.get("id"))
     from openai import OpenAI
 
     client = OpenAI(base_url=base_url, api_key=api_key or "not-needed", timeout=15)
     return sorted(m.id for m in client.models.list())
+
+
+def list_cli_models(provider: str) -> list[str]:
+    """The models a subscription CLI offers: each CLI is asked in its own way."""
+    name = (provider or "").strip().lower()
+    if name == "chatgpt":
+        from jevdive.codex_server import AppServer
+
+        rpc = AppServer()
+        try:
+            listed = rpc.call("model/list", {})
+        finally:
+            rpc.close()
+        rows = listed.get("data") if isinstance(listed, dict) else listed
+        return sorted({str(row.get("id") or row.get("model")) for row in rows or [] if isinstance(row, dict)} - {"None"})
+    if name == "opencode":
+        import shutil
+        import subprocess
+
+        exe = shutil.which("opencode")
+        if not exe:
+            raise ValueError("opencode is not installed")
+        done = subprocess.run([exe, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if done.returncode != 0:
+            raise ValueError((done.stderr or done.stdout or "opencode models failed").strip()[:200])
+        return sorted({line.strip() for line in done.stdout.splitlines() if line.strip() and " " not in line.strip()})
+    raise ValueError(f"{name or 'this provider'} does not list its models - type the model name")
 
 
 def make_stt_client(cfg: Config):

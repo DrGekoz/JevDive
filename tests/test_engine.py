@@ -177,7 +177,7 @@ def test_fetching_models_sends_the_env_key_only_to_the_active_provider(monkeypat
     import jevdive.llm
 
     sent = []
-    monkeypatch.setattr(jevdive.llm, "list_models", lambda base, key: sent.append((base, key)) or ["m"])
+    monkeypatch.setattr(jevdive.llm, "list_models", lambda base, key, *_: sent.append((base, key)) or ["m"])
     monkeypatch.setenv("JEVDIVE_API_KEY", "sk-env")
     shell = Shell(cfg=Config(provider="acme", base_url="http://localhost:9999/v1", model="m"))
     for n, msg in enumerate([
@@ -286,7 +286,7 @@ def test_a_typed_endpoint_never_receives_another_providers_saved_key(monkeypatch
     import jevdive.llm
 
     sent = []
-    monkeypatch.setattr(jevdive.llm, "list_models", lambda base, key: sent.append((base, key)) or ["m"])
+    monkeypatch.setattr(jevdive.llm, "list_models", lambda base, key, *_: sent.append((base, key)) or ["m"])
     no_keychain["acme"] = "sk-saved"
     shell = Shell(cfg=Config(provider="acme", base_url="http://localhost:9999/v1", model="m"))
     shell.send(type="models.list", id=1, provider="acme", base_url="https://someone-else.example/v1")
@@ -1166,3 +1166,109 @@ def test_llm_vision_is_a_setting_the_user_can_tick(tmp_path):
     assert shell.engine.cfg.llm_vision is True
     assert vision_state(shell.engine.cfg, provider="magnitude") == (True, "")
     assert shell.engine.llm_status({})["vision"]["capable"] is True
+
+
+def test_a_task_works_on_the_window_the_goal_names(monkeypatch):
+    """CUA first: the open app the goal names is the target, not whatever has the keyboard (JevDive's bar)."""
+    from jevdive import windows as win
+
+    shell = Shell()
+    opened = [
+        win.Window(11, "Lemonade", 100),
+        win.Window(22, "*notes - Notepad", 200),
+        win.Window(33, "New Tab - Opera", 300),
+    ]
+    monkeypatch.setattr(win, "enumerate_windows", lambda: opened)
+    monkeypatch.setattr("jevdive.context.foreground_handle", lambda: 11)
+    monkeypatch.setattr("jevdive.context.window_process", lambda handle: {11: 100, 22: 200, 33: 300}.get(handle, 0))
+    monkeypatch.setattr("jevdive.context.jevdive_in_front", lambda: False)
+    assert shell.engine._decision_target("New tab in notepad") == (22, 200)
+    assert shell.engine._decision_target("press the save button") == (11, 100)  # nothing named: the window in front
+
+
+def test_a_task_whose_bar_took_the_keyboard_goes_back_to_the_window_the_user_was_in(monkeypatch):
+    from jevdive import windows as win
+
+    shell = Shell()
+    shell.engine.context = {"window": "Notepad", "handle": 22}
+    monkeypatch.setattr(win, "enumerate_windows", lambda: [win.Window(11, "JevDive", 100)])
+    monkeypatch.setattr("jevdive.context.foreground_handle", lambda: 11)
+    monkeypatch.setattr("jevdive.context.window_process", lambda handle: 200 if handle == 22 else 100)
+    monkeypatch.setattr("jevdive.context.jevdive_in_front", lambda: True)
+    assert shell.engine._decision_target("do the thing") == (22, 200)
+
+
+def test_an_abstain_hands_the_task_to_the_screenshot_agent(monkeypatch):
+    """CUA first, screenshots after: an abstain on the accessibility tree is not the end of the task."""
+    import jevdive.decision as decision
+    from jevdive.decision.runner import RunResult
+
+    shell = Shell(replies=[reply(content="Opened a new tab in Notepad.")])
+
+    class StubRunner:
+        def __init__(self, *a, **k):
+            pass
+
+        def run(self, *a, **k):
+            return RunResult("abstained", 1, "The model abstained", "jev", [])
+
+    class StubDriver:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(decision, "DecisionRunner", StubRunner)
+    monkeypatch.setattr(decision, "Driver", StubDriver)
+    shell.engine._decision_work("New tab in notepad", 10, 20, True)
+    events = shell.drain()
+    assert any(e.get("phase") == "vision_fallback" for e in events)
+    finished = [e for e in events if e["type"] == "finished"][-1]
+    assert finished["answer"] == "Opened a new tab in Notepad."
+    assert shell.client.requests  # the screenshot agent was asked
+
+
+def test_a_decision_task_from_the_bar_does_not_fall_back_to_the_agent(monkeypatch):
+    import jevdive.decision as decision
+    from jevdive.decision.runner import RunResult
+
+    shell = Shell(replies=[reply(content="should not be asked")])
+
+    class StubRunner:
+        def __init__(self, *a, **k):
+            pass
+
+        def run(self, *a, **k):
+            return RunResult("abstained", 1, "The model abstained", "jev", [])
+
+    class StubDriver:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(decision, "DecisionRunner", StubRunner)
+    monkeypatch.setattr(decision, "Driver", StubDriver)
+    shell.engine._decision_work("press Seven", 10, 20)
+    finished = [e for e in shell.drain() if e["type"] == "finished"][-1]
+    assert finished["answer"] == "I did not find anything to act on."
+    assert not shell.client.requests
+
+
+def test_fetching_models_for_a_plan_provider_asks_its_cli(monkeypatch):
+    import jevdive.llm as llm
+
+    shell = Shell()
+    monkeypatch.setattr(llm, "list_cli_models", lambda provider: ["gpt-5-codex", "gpt-5.2-codex"])
+    shell.send(type="models.list", id=1, provider="chatgpt")
+    assert shell.reply_to(1) == {"type": "reply", "id": 1, "ok": True, "result": ["gpt-5-codex", "gpt-5.2-codex"]}
+
+
+def test_a_cli_that_cannot_list_its_models_says_so(monkeypatch):
+    shell = Shell()
+    monkeypatch.setattr("jevdive.llm.list_cli_models", lambda provider: (_ for _ in ()).throw(ValueError("gemini-cli does not list its models - type the model name")))
+    shell.send(type="models.list", id=1, provider="gemini-cli")
+    reply_ = shell.reply_to(1)
+    assert reply_["ok"] is False and "does not list its models" in reply_["error"]

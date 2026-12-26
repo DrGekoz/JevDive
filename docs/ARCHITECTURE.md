@@ -90,8 +90,11 @@ already open only comes forward, and one already in front is recognised by its o
 name - the part after the last `" - "` - so `"Notepad++"` never passes for
 `"notepad"`. The reply names the window and says whether it is in front; when
 nothing came forward, or the window sits on a monitor the screenshot does not
-cover (capture is the primary display), the reply says so and the model is told to
-look before typing rather than type into whatever still had the focus.
+cover, the reply says so and the model is told to
+look before typing rather than type into whatever still had the focus. A
+screenshot is the whole virtual desktop (`screen.capture` grabs
+`sct.monitors[0]`, the union of every monitor, and maps image pixels back through
+its `left`/`top` origin), so a window on a second monitor is in the picture too.
 
 A packaged (UWP) app - Calculator, Settings - is hosted in a frame window owned by
 `ApplicationFrameHost.exe` while its controls belong to the app's own process.
@@ -161,10 +164,25 @@ user allows or denies the step in the bar.
    `get_window_state` then verifies the window changed. Nothing changed, the
    driver refused, or the model abstained all mean no dispatch.
 
-Engine command: `decision.run {goal, pid?, window_id?}` (defaults to the focused
-window). Terminal: `jevdive decide "press Seven" --provider mock|kev|openjev|drex|typesafe [--fallback a,b]`.
+Engine command: `decision.run {goal, pid?, window_id?}` (defaults to the window the
+goal names: `Engine._decision_target` asks the OS window list first, so
+"New tab in notepad" works on the Notepad window even while JevDive's own bar holds
+the keyboard - its window has no controls to act on; with no app named it falls back
+to the window the user was in when they summoned JevDive, then the foreground one).
+Terminal: `jevdive decide "press Seven" --provider mock|kev|openjev|drex|typesafe [--fallback a,b]`.
 Config: `decision_provider`, `decision_fallback`, `decision_base_url`,
 `decision_model`, `decision_min_score`, `decision_min_margin`, `decision_max_steps`.
+
+**CUA first, screenshots after.** The closed-candidate loop is the primary path: the
+UIA tree is read with `get_window_state` and only its controls are offered. A task
+spoken or typed into the bar (`decision.run` with `fallback: "agent"`) whose loop
+ends in `abstain` - the tree offered nothing that matches, an empty or occluded
+Chromium tree, the wrong window - is handed to the screenshot agent instead of
+answering "I did not find anything to act on.": the engine emits
+`{"type": "decision", "phase": "vision_fallback"}`, runs the LLM agent
+(`_agent_answer`, the same path as a normal task) and reports its answer. A
+`decision.run` from the Decision Model tab's Test button passes no fallback and
+keeps the abstain answer.
 
 ### Fallback chain
 
@@ -261,6 +279,13 @@ Face search and the downloads list.
   `llm.chain.set {providers}` (saves the config, emits `{type: "llm", phase: "chain"}`),
   `llm.vision` (the active provider's verdict) and `llm.compose {instruction, context, image}`
   (the vision planner, below).
+  `models.list {provider, api_key?, base_url?}` is the LLM tab's **Fetch models**
+  button, offered on every provider page: an OpenAI-compatible endpoint answers
+  `GET /models`; Anthropic is asked its own way (`GET /v1/models` with `x-api-key`
+  and `anthropic-version: 2023-06-01`, `llm.list_models(base, key, provider)`); a
+  subscription CLI goes through `llm.list_cli_models` - Codex's app-server
+  `model/list`, `opencode models` - and one that cannot list its models raises a
+  ValueError naming it ("gemini-cli does not list its models - type the model name").
   `desktop/src/ui/llm.ts` draws that chain as a full-width strip at the bottom of
   the LLM tab: add a provider, move the extras up/down, remove one.
 * `resolve_named` reads the key in the same order as `Config.resolve()` - the

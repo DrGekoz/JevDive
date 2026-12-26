@@ -441,11 +441,11 @@ class Engine:
             threading.Thread(target=_quietly, args=(ahead,), daemon=True).start()
 
     def list_models(self, msg: dict) -> list[str]:
-        from jevdive.llm import list_models
+        from jevdive.llm import list_cli_models, list_models
 
         provider = msg.get("provider")
         if provider in BACKENDS:
-            return []
+            return list_cli_models(str(provider))
         explicit = _base_url(msg.get("base_url"))
         active = provider == self.cfg.provider
         if explicit:
@@ -462,7 +462,7 @@ class Engine:
             key = (msg.get("api_key") or "").strip()  # only a key typed for this endpoint, never a saved one
         else:
             key = (msg.get("api_key") or "").strip() or env or secrets.get_key(provider) or ""
-        return list_models(base, key)
+        return list_models(base, key, str(provider or ""))
 
     def list_microphones(self, _msg: dict) -> list[str]:
         """Input device names for the settings picker; empty when voice support is missing."""
@@ -492,8 +492,9 @@ class Engine:
         if self.cfg.decision_images:
             # Jev with images: the decision model reads the screenshot and picks every action, so
             # the LLM vision loop is skipped and the LLM stays conversational (compose, replies).
+            # A loop that finds nothing to act on still hands the task to the screenshot agent.
             try:
-                self.run_decision({"goal": text})
+                self.run_decision({"goal": text, "fallback": "agent"})
                 return
             except Exception as error:  # no window or no provider: fall back to the agent, never abort
                 log.info("the decision loop could not take the task: %s", error)
@@ -509,20 +510,28 @@ class Engine:
         self.context.pop("selection", None)  # only send the selection once
         threading.Thread(target=self._work, args=(text, context), daemon=True).start()
 
-    def _work(self, text: str, context: dict) -> None:
-        started, failed, agent = time.monotonic(), False, self.agent
+    def _agent_answer(self, text: str, context: dict) -> tuple[str, bool]:
+        """Run the screenshot agent for one task: its answer, and whether it failed."""
+        if self.agent is None:
+            self.agent = self.make_agent(self)
+        started = time.monotonic()
         self.captions = []
         log.info("task: %s", private(text))
         try:
             answer = self.agent.run(text, context)
         except Exception as e:
             log.exception("task failed")
-            answer, failed = f"Something went wrong: {e}", True
+            return f"Something went wrong: {e}", True
         log.info("answer after %.1f s: %s", time.monotonic() - started, private(answer))
+        return answer, False
+
+    def _work(self, text: str, context: dict) -> None:
+        answer, failed = self._agent_answer(text, context)
         self.running = False
         self.emit({"type": "working", "on": False})
         self.emit({"type": "finished", "answer": answer})
-        if self.speaks and not failed and not self.running and not agent.stop_event.is_set():
+        stopped = self.agent is not None and self.agent.stop_event.is_set()
+        if self.speaks and not failed and not self.running and not stopped:
             last = closing_caption(answer, self.captions)
             if last:
                 self.emit({"type": "overlay", "op": "say", "args": {"text": last}})
@@ -1489,18 +1498,70 @@ class Engine:
             raise ValueError("a decision task is already running")
         from jevdive import context as ctx
 
-        window = int(msg.get("window_id") or 0) or ctx.foreground_handle() or 0
-        pid = int(msg.get("pid") or 0) or ctx.window_process(window) or 0
+        window = int(msg.get("window_id") or 0) or 0
+        pid = int(msg.get("pid") or 0) or 0
+        if not window:
+            window, pid = self._decision_target(goal)
+        if not pid:
+            pid = ctx.window_process(window) or 0
         if not pid or not window:
             raise ValueError("No window to work on: pass pid and window_id, or focus the window first")
         self.decision_provider()  # validate the provider before announcing a run
         self.decision_stop.clear()
         self.decision_running = True
         self.emit({"type": "working", "on": True})
-        threading.Thread(target=self._decision_work, args=(goal, pid, window), daemon=True).start()
+        # "agent": this task was spoken or typed, so a loop that finds nothing to act on falls back to
+        # the screenshot agent instead of answering "I did not find anything to act on."
+        fallback = str(msg.get("fallback") or "") == "agent"
+        threading.Thread(target=self._decision_work, args=(goal, pid, window, fallback), daemon=True).start()
         return {"started": True, "pid": pid, "window_id": window}
 
-    def _decision_work(self, goal: str, pid: int, window: int) -> None:
+    def _decision_target(self, goal: str) -> tuple[int, int]:
+        """The window a task works on, CUA-first: the open app the goal names, else the window the user was in.
+
+        JevDive's own bar takes the keyboard to show the transcript, and its window has no controls to
+        act on, so a task aimed at whatever is in front finds nothing. The OS window list is asked
+        first: a window whose title carries a word of the goal wins (a longer word counts for more, so
+        "notepad" beats "new"), then the window remembered when the user summoned JevDive, then the
+        foreground window.
+        """
+        from jevdive import context as ctx
+        from jevdive import windows as win
+
+        front = ctx.foreground_handle() or 0
+        try:
+            from jevdive.decision.runner import _words
+
+            wanted = _words(goal)
+        except Exception:
+            wanted = set()
+        best: tuple[int, int, int] | None = None  # (score, handle, pid)
+        try:
+            for found in win.enumerate_windows():
+                title = found.title.lower()
+                score = sum(len(word) for word in wanted if word in title)
+                if not score:
+                    continue
+                if found.handle == front:
+                    score += 1  # the user's own window breaks a tie
+                if best is None or score > best[0]:
+                    best = (score, found.handle, found.pid)
+        except Exception:
+            log.info("could not enumerate windows for the decision target", exc_info=True)
+        if best is not None:
+            log.info("decision target: window %s (pid %s) named by the goal", best[1], best[2])
+            return best[1], best[2]
+        if front and ctx.jevdive_in_front():
+            remembered = int(self.context.get("handle") or 0)
+            pid = ctx.window_process(remembered) or 0
+            if remembered and pid:
+                log.info("decision target: the window the user was in (%s)", remembered)
+                return remembered, pid
+        if front:
+            return front, ctx.window_process(front) or 0
+        return 0, 0
+
+    def _decision_work(self, goal: str, pid: int, window: int, fallback: bool = False) -> None:
         from jevdive.decision import DecisionRunner, Driver
 
         def shot() -> bytes:
@@ -1533,6 +1594,15 @@ class Engine:
                 self.call_goal = goal
             self.emit({"type": "decision", "phase": "done", **result.to_wire()})
             answer = _decision_answer(result)
+            if result.outcome == "abstained" and fallback and is_ready(self.cfg):
+                # CUA first, screenshots after: the accessibility tree offered nothing to act on, so the
+                # screenshot agent looks at the whole desktop before JevDive gives up on the task.
+                self.emit({"type": "decision", "phase": "vision_fallback", "detail": "the accessibility tree offered nothing to act on"})
+                log.info("decision loop found nothing to act on: falling back to the screenshot agent")
+                self.decision_running = False
+                context = {k: v for k, v in self.context.items() if k in ("window", "selection")}
+                self.context.pop("selection", None)
+                answer, _failed = self._agent_answer(goal, context)
             self.emit({"type": "status", "text": answer})
         except Exception as error:
             log.exception("decision task failed")

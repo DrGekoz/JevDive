@@ -3,7 +3,32 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
-## 0.9.9 - 2026-12-26
+## 0.9.10 - 2026-12-26
+
+### Fixed
+
+* **"New tab in notepad" no longer answers "I did not find anything to act on."** A decision task
+  worked on whatever window had the keyboard, and JevDive's own bar takes the keyboard to show the
+  transcript - its window has no controls to act on, so the model saw only `reobserve`/`abstain` and
+  abstained. `Engine._decision_target` asks the OS window list first: a window whose title carries a
+  word of the goal wins (a longer word counts for more, so "notepad" beats "new"), then the window the
+  user was in when they summoned JevDive, then the foreground window.
+* **CUA first, screenshots after.** A task spoken or typed into the bar whose closed-candidate loop
+  ends in `abstain` is handed to the screenshot agent instead of ending there: the engine emits
+  `{"type": "decision", "phase": "vision_fallback"}` and runs the LLM agent for that task. A
+  `decision.run` from the Decision Model tab's Test button keeps the abstain answer.
+* **Screenshots cover every monitor.** `screen.capture` grabbed `sct.monitors[1]` (the primary
+  display) and now grabs `sct.monitors[0]`, the union of all screens, mapping image pixels back
+  through its `left`/`top` origin (measured here: a 7680x1080 desktop, scale 6.0, origin -3840, 0).
+
+### Added
+
+* **Fetch models on every LLM provider page.** The button was hidden for subscription CLIs. It now
+  lists models from `llm.list_cli_models` (Codex app-server `model/list`, `opencode models`) and
+  asks Anthropic's own `/v1/models` with `x-api-key` + `anthropic-version` instead of the
+  OpenAI-shaped bearer call, which always answered 401. A CLI that cannot list its models says so.
+
+
 
 ### Fixed
 

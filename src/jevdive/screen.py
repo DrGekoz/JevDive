@@ -96,8 +96,9 @@ def capture(max_width: int = 1280, grid: bool = True) -> Screenshot:
 
     factory = getattr(mss, "MSS", None) or mss.mss  # mss >= 10 renamed the class
     with factory() as sct:
-        # monitors[0] is the union of all screens; [1] is the primary one.
-        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        # monitors[0] is the union of every screen: the whole desktop, not only the primary monitor.
+        # A window on a second monitor must be visible, and its coordinates map through left/top.
+        mon = sct.monitors[0]
         raw = sct.grab(mon)
     image = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
     shot = fit(image, max_width, mon["left"], mon["top"])
