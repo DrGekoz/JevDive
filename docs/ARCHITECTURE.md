@@ -190,12 +190,14 @@ calls the active provider directly and validates its scores with the vendored
   provider for the rest of the task; the goal and history carry over because
   they live in each request.
 
-The default chain is Jev then the local Kev server: `decision_provider = "typesafe"`
-and `decision_fallback = "kev"` (the extra `typesafe` installs the SDK; Setup installs
-it with the engine). Inside that one Kev entry the supervisor supplies the last step
-itself: a crashed server is restarted once, then `KevSupervisor.check()` starts the
-small `kev-0.8b` model (`kev.serve`, no GGUF to download) and only then goes
-unhealthy. So the default chain reads Jev -> local Kev-4B -> Kev-0.8B.
+The default chain is Jev alone: `decision_provider = "typesafe"` and `decision_fallback = ""`
+(the extra `typesafe` installs the SDK; Setup installs it with the engine). Nothing is tried
+behind the user's back, so a Jev failure surfaces as the failure it was instead of being handed
+to a provider that is not running; a fallback is opt-in through the Decision Model tab's chain
+editor. When the local Kev server is in the chain its supervisor supplies the last step itself:
+a crashed server is restarted once, then `KevSupervisor.check()` starts the small `kev-0.8b`
+model (`kev.serve`, no GGUF to download) and only then goes unhealthy - so a chain of Jev ->
+local Kev reads Jev -> local Kev-4B -> Kev-0.8B.
 
 ## The Decision Model tab
 

@@ -39,7 +39,11 @@ def build_provider(name: str, cfg) -> DecisionModel:
             base = f"http://127.0.0.1:{int(getattr(cfg, 'kev_port', 0) or 0) or 8010}"
         if not base:
             raise ValueError("Set decision_base_url for the OpenJev-compatible endpoint")
-        return OpenJevDecisionModel(OpenJevConfig(base_url=base, model=model or "kev", timeout_ms=DECISION_TIMEOUT_MS))
+        adapter = OpenJevDecisionModel(OpenJevConfig(base_url=base, model=model or "kev", timeout_ms=DECISION_TIMEOUT_MS))
+        # The local Kev server and Cua-S1 speak the OpenJev protocol but are not OpenJev: a
+        # failover must name the provider the user put in the chain, not the adapter class.
+        adapter.name = key
+        return adapter
     if key == "drex":
         config = read_drex_config()
         return DrexDecisionModel(
@@ -47,7 +51,9 @@ def build_provider(name: str, cfg) -> DecisionModel:
         )
     if key == "cua-s1":
         base = (getattr(cfg, "decision_base_url", "") or "").strip() or "http://127.0.0.1:8012"
-        return OpenJevDecisionModel(OpenJevConfig(base_url=base, model="cua-s1", timeout_ms=DECISION_TIMEOUT_MS))
+        adapter = OpenJevDecisionModel(OpenJevConfig(base_url=base, model="cua-s1", timeout_ms=DECISION_TIMEOUT_MS))
+        adapter.name = key
+        return adapter
     if key == "typesafe":
         return TypeSafeDecisionModel(model=model or "jev")
     raise ValueError(f"unknown decision provider {key!r} ({', '.join(PROVIDERS)})")

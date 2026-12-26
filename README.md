@@ -34,7 +34,7 @@ An Electron shell, a transparent overlay, a safety gate and a Python engine over
 
 The point of the split: a decision model asked a closed choice cannot hallucinate a coordinate. Every click is one of the candidates built from the focused window's own controls, then validated, gated behind Allow if it is risky, performed by cua-driver and verified from a fresh observation.
 
-Both the decision model and the LLM have **ordered fallback chains** (default `Jev -> local Kev-4B -> Kev-0.8B`): a quota, 402/429, timeout, transport error or malformed answer moves to the next provider mid-task and the goal and history carry on.
+Both the decision model and the LLM support **ordered fallback chains**: a quota, 402/429, timeout, transport error or malformed answer moves to the next provider mid-task and the goal and history carry on. The decision model ships with **Jev (TypeSafe) alone** - nothing is tried behind your back, so a Jev failure is reported as it happened - and a fallback (OpenJev-compatible, Drex, local Kev, Cua-S1) is added deliberately in the Decision Model tab's chain editor.
 
 ## Use cases
 

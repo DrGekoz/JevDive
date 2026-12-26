@@ -30,7 +30,7 @@ def test_reordering_the_chain_changes_which_provider_answers_first():
     assert provider_names(cfg) == ["mock", "kev"]
 
     chain = build_decision_model(cfg, on_switch=switches.append)
-    assert chain_names(chain) == ["mock", "openjev"]  # the kev provider is the OpenJev adapter
+    assert chain_names(chain) == ["mock", "kev"]  # the kev provider names itself Kev, not OpenJev
     chain.score(_request())
     assert chain.active_name == "mock" and switches == []
 
@@ -38,10 +38,10 @@ def test_reordering_the_chain_changes_which_provider_answers_first():
     # first and fails over to mock, so the switch is logged from kev
     assert decision_tab.set_chain(cfg, ["kev", "mock"]) == ["kev", "mock"]
     chain = build_decision_model(cfg, on_switch=switches.append)
-    assert chain_names(chain) == ["openjev", "mock"]
+    assert chain_names(chain) == ["kev", "mock"]
     chain.score(_request())
     assert chain.active_name == "mock"
-    assert [(s.from_provider, s.to_provider, s.reason) for s in chain.switches] == [("openjev", "mock", "transport")]
+    assert [(s.from_provider, s.to_provider, s.reason) for s in chain.switches] == [("kev", "mock", "transport")]
 
 
 def _events(shell, timeout=1.0):

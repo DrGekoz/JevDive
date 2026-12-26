@@ -699,7 +699,7 @@ class Setup:
         """Install this checkout when there is one, the wheel shipped with the app, or PyPI.
 
         The typesafe extra brings the TypeSafe Jev SDK, the default cloud decision provider, so a
-        fresh install's default chain (Jev -> the local Kev server) works without a pip command.
+        fresh install's default decision provider (Jev) works without a pip command.
         JevDive is not on PyPI: a release carries the whole wheelhouse beside the frozen engine
         (packaging/bundle.py: every wheel jevdive[typesafe,speak] needs plus this version's own), so an
         installed copy installs that exact version with ``--offline --no-index``; a release without

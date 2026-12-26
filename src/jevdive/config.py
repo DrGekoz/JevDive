@@ -72,9 +72,11 @@ class Config:
 
     # The closed-candidate decision loop (cua-driver). "mock" picks the first offered
     # action; "kev" is a local Kev llama-server (/v1/systemone); "openjev" is any
-    # System One endpoint. The default chain is Jev (TypeSafe) -> the local Kev server.
+    # System One endpoint. The default chain is Jev (TypeSafe) alone: a failure is reported
+    # as it happened, never handed silently to another provider. Fallbacks are opt-in, set in
+    # the Decision Model tab's chain editor.
     decision_provider: str = "typesafe"
-    decision_fallback: str = "kev"  # comma-separated providers tried, in order, when the primary fails
+    decision_fallback: str = ""  # comma-separated providers tried, in order, when the primary fails
     decision_base_url: str = ""  # e.g. http://127.0.0.1:8010 for a local Kev llama-server
     decision_model: str = "kev"
     llm_chain: str = ""  # comma-separated LLM providers tried in order when composing text (empty: the active one)
