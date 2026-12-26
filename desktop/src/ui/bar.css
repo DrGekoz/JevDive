@@ -274,9 +274,10 @@ body.bar-page {
   height: 48px;
   padding: 0 6px 0 12px;
   border-radius: var(--radius-pill);
-  background: oklch(21% 0.04 250 / 0.94);
+  /* warm near-black in the app's own orange family, not the old blue */
+  background: oklch(23% 0.025 55 / 0.94);
   color: var(--accent-ink);
-  box-shadow: 0 12px 28px -10px oklch(15% 0.04 250 / 0.55);
+  box-shadow: 0 12px 28px -10px oklch(20% 0.05 50 / 0.55);
   font-size: 14px;
   animation: rise var(--dur-short) var(--ease-out);
 }
@@ -286,7 +287,7 @@ body.bar-page {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, oklch(80% 0.1 220), oklch(62% 0.15 240), oklch(92% 0.05 200), oklch(80% 0.1 220));
+  background: conic-gradient(from 0deg, oklch(78% 0.17 55), oklch(68% 0.21 38), oklch(90% 0.09 70), oklch(78% 0.17 55));
   animation: spin 1.6s linear infinite;
 }
 
@@ -302,12 +303,12 @@ body.bar-page {
   flex: none;
   width: 32px;
   height: 32px;
-  background: oklch(30% 0.04 250);
+  background: oklch(32% 0.04 55);
   color: var(--accent-ink);
 }
 
 .mic--small:hover {
-  background: oklch(36% 0.05 250);
+  background: oklch(39% 0.055 55);
 }
 
 .pill__stop {
@@ -319,8 +320,8 @@ body.bar-page {
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: oklch(96% 0.01 240);
-  color: oklch(25% 0.04 250);
+  background: oklch(96% 0.012 60);
+  color: oklch(25% 0.03 55);
   font: inherit;
   font-weight: 600;
   transition:
@@ -329,7 +330,7 @@ body.bar-page {
 }
 
 .pill__stop:hover {
-  background: oklch(100% 0 0);
+  background: oklch(100% 0.005 60);
 }
 
 .pill__stop:active {
@@ -337,7 +338,7 @@ body.bar-page {
 }
 
 .pill button:focus-visible {
-  outline: 2px solid oklch(80% 0.1 220);
+  outline: 2px solid oklch(74% 0.19 55);
   outline-offset: 2px;
 }
 

@@ -110,6 +110,10 @@
             <p class="dp__test" role="status" aria-live="polite"></p>
           </div>
 
+          <h3 class="behaviour">Modelless Actions</h3>
+          <label class="check"><input id="modelless_actions" type="checkbox" /> Run everyday actions on the spot, without a model</label>
+          <p class="field__help">Over 100 everyday actions run the moment you say them - scroll, zoom, new tab, copy and paste, switch apps, volume and media keys, window snapping, "press 7", "type hello", "what is 12 times 7", "what time is it". No model call, so they are instant and free. Anything more complex, or anything that does not match one of them, goes on to the decision model and the LLM chain as usual. Turn this off to send everything through the chain.</p>
+
           <h3 class="behaviour">Jev with images <span class="field__note">experimental</span></h3>
           <label class="check"><input id="decision_images" type="checkbox" /> Send the screenshot to Jev so it picks each action from what is on screen</label>
           <p class="field__help">Experimental. TypeSafe ships images behind its Danger Zone header (TypeSafe-Danger-Zone-Images: true), so the request format, the answers and the accuracy can change between releases. An image is billed as input tokens, so API costs go up while this is on. It turns the LLM vision loop off: the decision model reads the screen and the LLM is only used to write text and answer you.</p>

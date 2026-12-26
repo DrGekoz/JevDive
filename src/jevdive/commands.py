@@ -1,17 +1,21 @@
-"""Everyday commands that need no model: "make it bigger", "scroll down", "write who are you".
+"""Everyday actions that need no model: "make it bigger", "scroll down", "new tab", "write who are you".
 
-Each one is a fixed list of key presses, typing or scrolling, so it runs at once
-instead of waiting seconds for a model turn. Anything that doesn't match a
-command exactly goes to the model as usual.
+Each one is a fixed list of key presses, typing, scrolling or a fixed target, so it
+runs at once instead of waiting seconds for a model turn. The table is modelled on
+airglide's exact commands (castor639/airglide) and widened well past 100 actions.
+Anything that doesn't match one of them goes to the decision model and the LLM
+chain as usual.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import math
+import os
 import re
 from dataclasses import dataclass, replace
 
-Step = tuple  # ("press", [keys]) | ("type", text) | ("scroll", clicks, + is up)
+Step = tuple  # ("press", [keys]) | ("type", text) | ("scroll", clicks, + is up) | ("start", target)
 
 SCROLL = 5
 SCROLL_A_LOT = 15
@@ -22,6 +26,8 @@ TRAILING = re.compile(r",?\s(?:please|for me|now)$", re.I)
 MAX_COMMAND = 200  # longer than any command; also keeps the matching cheap
 OBJECT = r"(?:\s+(?:it|this|that|the (?:page|text|file|window|tab|screen|document)))?"
 
+HOME = "%USERPROFILE%"
+
 
 @dataclass(frozen=True)
 class Command:
@@ -29,58 +35,169 @@ class Command:
     steps: list[Step]
 
 
+@dataclass(frozen=True)
+class Action:
+    """One modelless action: a stable id, the sentences that mean it, and what it does."""
+
+    id: str
+    phrase: str  # regex, matched against the whole sentence
+    done: str
+    steps: list[Step]
+
+
 def _keys(*keys: str) -> list[Step]:
     return [("press", list(keys))]
 
 
-# (phrase, what was done, steps); phrases are matched against the whole sentence.
-TABLE: list[tuple[str, str, list[Step]]] = [
-    (rf"(?:zoom in|make{OBJECT} (?:bigger|larger)|bigger|enlarge{OBJECT})", "Zoomed in.", _keys("ctrl", "add")),
-    (rf"(?:zoom out|make{OBJECT} smaller|smaller)", "Zoomed out.", _keys("ctrl", "subtract")),
-    (r"(?:reset (?:the )?zoom|normal size|actual size)", "Zoom reset.", _keys("ctrl", "0")),
-    (r"scroll (?:down )?a lot|scroll way down", "Scrolled down.", [("scroll", -SCROLL_A_LOT)]),
-    (r"scroll up a lot|scroll way up", "Scrolled up.", [("scroll", SCROLL_A_LOT)]),
-    (r"scroll(?: down)?|down a bit", "Scrolled down.", [("scroll", -SCROLL)]),
-    (r"scroll up|up a bit", "Scrolled up.", [("scroll", SCROLL)]),
-    (r"(?:scroll |go )?(?:to )?the top", "At the top.", _keys("ctrl", "home")),
-    (r"(?:scroll |go )?(?:to )?the bottom", "At the bottom.", _keys("ctrl", "end")),
-    (r"(?:open )?find(?: on| in)?(?: the| this)? page|find|open find|find bar|search this page", "Opened find.", _keys("ctrl", "f")),
-    (r"print", "Opened the print dialog.", _keys("ctrl", "p")),
-    (r"(?:toggle )?full ?screen", "Toggled full screen.", _keys("f11")),
-    (r"(?:go to (?:the )?)?address bar", "Focused the address bar.", _keys("ctrl", "l")),
-    (r"page down", "Paged down.", _keys("pagedown")),
-    (r"page up", "Paged up.", _keys("pageup")),
-    (r"go back|back", "Went back.", _keys("alt", "left")),
-    (r"go forward|forward", "Went forward.", _keys("alt", "right")),
-    (r"(?:open )?(?:a )?new tab", "Opened a new tab.", _keys("ctrl", "t")),
-    (r"close (?:the |this )?tab", "Closed the tab.", _keys("ctrl", "w")),
-    (r"(?:go to )?(?:the )?next tab", "Next tab.", _keys("ctrl", "tab")),
-    (r"(?:go to )?(?:the )?previous tab|last tab", "Previous tab.", _keys("ctrl", "shift", "tab")),
-    (r"reopen (?:the )?(?:closed )?tab", "Reopened the tab.", _keys("ctrl", "shift", "t")),
-    (r"(?:open )?(?:a )?new window", "Opened a new window.", _keys("ctrl", "n")),
-    (r"(?:refresh|reload)(?: the page| it| this)?", "Reloaded.", _keys("f5")),
-    (rf"copy{OBJECT}", "Copied.", _keys("ctrl", "c")),
-    (rf"paste{OBJECT}", "Pasted.", _keys("ctrl", "v")),
-    (rf"cut{OBJECT}", "Cut.", _keys("ctrl", "x")),
-    (rf"undo{OBJECT}", "Undone.", _keys("ctrl", "z")),
-    (rf"redo{OBJECT}", "Redone.", _keys("ctrl", "y")),
-    (r"select all|select everything", "Selected everything.", _keys("ctrl", "a")),
-    (rf"save{OBJECT}", "Saved.", _keys("ctrl", "s")),
-    (r"bold", "Toggled bold.", _keys("ctrl", "b")),
-    (r"italic", "Toggled italic.", _keys("ctrl", "i")),
-    (r"underline", "Toggled underline.", _keys("ctrl", "u")),
-    (r"(?:hit |press )?(enter|escape|tab|space|delete|backspace|home|end)(?: key)?", "Pressed {0}.", []),
-    (rf"minimi[sz]e{OBJECT}", "Minimized.", _keys("win", "down")),
-    (rf"maximi[sz]e{OBJECT}", "Maximized.", _keys("win", "up")),
-    (r"show (?:me )?(?:the )?desktop", "Showing the desktop.", _keys("win", "d")),
-    (r"switch (?:windows?|apps?)", "Switched windows.", _keys("alt", "tab")),
-    (r"close (?:this |the )?window", "Closed the window.", _keys("alt", "f4")),
-    (r"(?:turn )?(?:the )?volume up|louder", "Volume up.", _keys("volumeup") * VOLUME_STEPS),
-    (r"(?:turn )?(?:the )?volume down|quieter", "Volume down.", _keys("volumedown") * VOLUME_STEPS),
-    (r"mute|unmute", "Toggled mute.", _keys("volumemute")),
+def _start(target: str | list[str]) -> list[Step]:
+    return [("start", target)]
+
+
+# The table: first match wins, so keep the specific sentences above the general ones.
+ACTIONS: list[Action] = [
+    # -- zoom --------------------------------------------------------------------------------
+    Action("zoom.in", rf"(?:zoom in|make{OBJECT} (?:bigger|larger)|bigger|enlarge{OBJECT})", "Zoomed in.", _keys("ctrl", "add")),
+    Action("zoom.out", rf"(?:zoom out|make{OBJECT} smaller|smaller)", "Zoomed out.", _keys("ctrl", "subtract")),
+    Action("zoom.reset", r"(?:reset (?:the )?zoom|normal size|actual size)", "Zoom reset.", _keys("ctrl", "0")),
+    Action("zoom.fullscreen", r"(?:toggle )?full ?screen", "Toggled full screen.", _keys("f11")),
+    # -- scrolling ---------------------------------------------------------------------------
+    Action("scroll.down.lot", r"scroll (?:down )?a lot|scroll way down", "Scrolled down.", [("scroll", -SCROLL_A_LOT)]),
+    Action("scroll.up.lot", r"scroll up a lot|scroll way up", "Scrolled up.", [("scroll", SCROLL_A_LOT)]),
+    Action("scroll.down", r"scroll(?: down)?|down a bit", "Scrolled down.", [("scroll", -SCROLL)]),
+    Action("scroll.up", r"scroll up|up a bit", "Scrolled up.", [("scroll", SCROLL)]),
+    Action("scroll.top", r"(?:scroll |go )?(?:to )?the top", "At the top.", _keys("ctrl", "home")),
+    Action("scroll.bottom", r"(?:scroll |go )?(?:to )?the bottom", "At the bottom.", _keys("ctrl", "end")),
+    Action("scroll.page.down", r"page down", "Paged down.", _keys("pagedown")),
+    Action("scroll.page.up", r"page up", "Paged up.", _keys("pageup")),
+    # -- browser navigation ------------------------------------------------------------------
+    Action("nav.back", r"go back|back", "Went back.", _keys("alt", "left")),
+    Action("nav.forward", r"go forward|forward", "Went forward.", _keys("alt", "right")),
+    Action("nav.reload", r"(?:refresh|reload)(?: the page| it| this)?", "Reloaded.", _keys("f5")),
+    Action("nav.reload.hard", r"(?:hard refresh|force (?:reload|refresh)|clear cache and reload)", "Reloaded from scratch.", _keys("ctrl", "f5")),
+    Action("nav.address", r"(?:go to (?:the )?)?address bar", "Focused the address bar.", _keys("ctrl", "l")),
+    Action("nav.home", r"(?:go to (?:the )?)?home ?page|go home", "Home page.", _keys("alt", "home")),
+    Action("nav.private", r"(?:new )?(?:incognito|private) window|incognito", "Opened a private window.", _keys("ctrl", "shift", "n")),
+    Action("nav.devtools", r"(?:open )?(?:dev ?tools|developer tools|inspect element)", "Opened developer tools.", _keys("f12")),
+    Action("nav.source", r"(?:view|show) (?:page )?source", "Viewing the page source.", _keys("ctrl", "u")),
+    Action("nav.bookmark", r"(?:bookmark (?:this )?page|add (?:a )?bookmark|bookmark it)", "Bookmarked the page.", _keys("ctrl", "d")),
+    Action("nav.bookmarks", r"(?:show |open )?(?:the )?bookmarks(?: bar| manager)?", "Opened the bookmarks.", _keys("ctrl", "shift", "o")),
+    Action("nav.history", r"(?:show |open )?(?:my |the |browser )?history", "Opened the history.", _keys("ctrl", "h")),
+    Action("nav.downloads", r"(?:show |open )?(?:the )?downloads(?: page| list)?", "Opened the downloads.", _keys("ctrl", "j")),
+    Action("nav.tab.mute", r"mute (?:the|this) tab|mute (?:the )?page", "Muted the tab.", _keys("ctrl", "m")),
+    # -- tabs --------------------------------------------------------------------------------
+    Action("tab.new", r"(?:open )?(?:a )?new tab", "Opened a new tab.", _keys("ctrl", "t")),
+    Action("tab.close", r"close (?:the |this )?tab", "Closed the tab.", _keys("ctrl", "w")),
+    Action("tab.next", r"(?:go to )?(?:the )?next tab", "Next tab.", _keys("ctrl", "tab")),
+    Action("tab.previous", r"(?:go to )?(?:the )?previous tab|last tab", "Previous tab.", _keys("ctrl", "shift", "tab")),
+    Action("tab.reopen", r"reopen (?:the )?(?:closed )?tab|restore (?:the )?tab", "Reopened the tab.", _keys("ctrl", "shift", "t")),
+    Action("tab.first", r"(?:go to )?(?:the )?first tab|tab one", "First tab.", _keys("ctrl", "1")),
+    Action("tab.last", r"(?:go to )?(?:the )?last tab|tab nine", "Last tab.", _keys("ctrl", "9")),
+    # -- windows -----------------------------------------------------------------------------
+    Action("window.new", r"(?:open )?(?:a )?new window", "Opened a new window.", _keys("ctrl", "n")),
+    Action("window.close", r"close (?:this |the )?window", "Closed the window.", _keys("alt", "f4")),
+    Action("window.minimize", rf"minimi[sz]e{OBJECT}", "Minimized.", _keys("win", "down")),
+    Action("window.maximize", rf"maximi[sz]e{OBJECT}", "Maximized.", _keys("win", "up")),
+    Action("window.restore", r"restore (?:the |this )?window|unmaximi[sz]e", "Restored the window.", _keys("win", "down")),
+    Action("window.switch", r"switch (?:windows?|apps?)|(?:next|last) window", "Switched windows.", _keys("alt", "tab")),
+    Action("window.snap.left", r"(?:snap|move|put) (?:the |this )?window (?:to the )?left|window (?:to the )?left", "Snapped the window left.", _keys("win", "left")),
+    Action("window.snap.right", r"(?:snap|move|put) (?:the |this )?window (?:to the )?right|window (?:to the )?right", "Snapped the window right.", _keys("win", "right")),
+    Action("desktop.show", r"show (?:me )?(?:the )?desktop", "Showing the desktop.", _keys("win", "d")),
+    Action("task.view", r"task ?view|show (?:all )?(?:the )?windows", "Opened Task View.", _keys("win", "tab")),
+    Action("window.run", r"(?:open )?(?:the )?run (?:dialog|box|window)", "Opened Run.", _keys("win", "r")),
+    Action("window.power", r"(?:open )?(?:the )?(?:power|quick link) menu", "Opened the power menu.", _keys("win", "x")),
+    Action("window.clipboard", r"(?:open )?clipboard history|show (?:the )?clipboard", "Opened clipboard history.", _keys("win", "v")),
+    Action("window.emoji", r"(?:open )?(?:the )?emoji (?:panel|picker|keyboard)", "Opened the emoji panel.", _keys("win", ".")),
+    Action("desktop.virtual.new", r"(?:create |open )?(?:a )?new (?:virtual )?desktop", "Opened a new desktop.", _keys("win", "ctrl", "d")),
+    Action("desktop.virtual.left", r"(?:go to )?(?:the )?(?:previous|last) desktop|desktop to the left", "Previous desktop.", _keys("win", "ctrl", "left")),
+    Action("desktop.virtual.right", r"(?:go to )?(?:the )?(?:next )?desktop|desktop to the right", "Next desktop.", _keys("win", "ctrl", "right")),
+    Action("window.taskmgr", r"(?:open )?task manager", "Opened Task Manager.", _keys("ctrl", "shift", "esc")),
+    Action("window.settings", r"(?:open )?(?:the )?(?:windows )?settings(?: app| window)?", "Opened Settings.", _keys("win", "i")),
+    Action("window.actioncenter", r"(?:open )?(?:the )?action cent(?:er|re)|(?:open )?notifications panel", "Opened the action centre.", _keys("win", "a")),
+    Action("window.lock", r"lock (?:the )?(?:computer|pc|screen|windows)", "Locked the computer.", _keys("win", "l")),
+    # -- editing -----------------------------------------------------------------------------
+    Action("edit.copy", rf"copy{OBJECT}", "Copied.", _keys("ctrl", "c")),
+    Action("edit.paste", rf"paste{OBJECT}", "Pasted.", _keys("ctrl", "v")),
+    Action("edit.cut", rf"cut{OBJECT}", "Cut.", _keys("ctrl", "x")),
+    Action("edit.undo", rf"undo{OBJECT}", "Undone.", _keys("ctrl", "z")),
+    Action("edit.redo", rf"redo{OBJECT}", "Redone.", _keys("ctrl", "y")),
+    Action("edit.select.all", r"select all|select everything", "Selected everything.", _keys("ctrl", "a")),
+    Action("edit.save", rf"save{OBJECT}", "Saved.", _keys("ctrl", "s")),
+    Action("edit.save.as", r"save as|save it as", "Opened Save As.", _keys("ctrl", "shift", "s")),
+    Action("edit.find", r"(?:open )?find(?: on| in)?(?: the| this)? page|find|open find|find bar|search this page", "Opened find.", _keys("ctrl", "f")),
+    Action("edit.replace", r"(?:open )?replace(?: it| the text)?|find and replace", "Opened replace.", _keys("ctrl", "h")),
+    Action("edit.find.next", r"(?:find )?next match|find next", "Next match.", _keys("f3")),
+    Action("edit.find.previous", r"(?:find )?previous match|find previous", "Previous match.", _keys("shift", "f3")),
+    Action("edit.print", r"print", "Opened the print dialog.", _keys("ctrl", "p")),
+    Action("edit.bold", r"bold", "Toggled bold.", _keys("ctrl", "b")),
+    Action("edit.italic", r"italic", "Toggled italic.", _keys("ctrl", "i")),
+    Action("edit.underline", r"underline", "Toggled underline.", _keys("ctrl", "u")),
+    Action("edit.newline", r"(?:new line|line break|add a line)", "New line.", _keys("shift", "enter")),
+    Action("edit.delete.word", r"delete (?:the )?(?:last|previous) word|delete (?:a|the) word", "Deleted the last word.", _keys("ctrl", "backspace")),
+    Action("edit.delete.line", r"delete (?:the |this )?line", "Deleted the line.", [*_keys("home"), *_keys("shift", "end"), *_keys("delete")]),
+    Action("edit.select.line", r"select (?:the |this )?line", "Selected the line.", [*_keys("home"), *_keys("shift", "end")]),
+    Action("edit.select.paragraph", r"select (?:the |this )?paragraph", "Selected the paragraph.", _keys("ctrl", "shift", "down")),
+    Action("edit.duplicate", r"duplicate(?: (?:the )?line)?|duplicate it", "Duplicated the line.", _keys("ctrl", "d")),
+    Action("edit.comment", r"(?:toggle )?comment(?: (?:the |this )?line)?", "Toggled the comment.", _keys("ctrl", "/")),
+    Action("edit.goto.line", r"(?:go|jump) to (?:the )?line", "Opened Go To Line.", _keys("ctrl", "g")),
+    Action("edit.indent", r"indent(?: (?:the |this )?line)?", "Indented.", _keys("tab")),
+    Action("edit.outdent", r"outdent|unindent", "Outdented.", _keys("shift", "tab")),
+    Action("edit.rename", r"rename(?: (?:the )?(?:file|folder))?", "Renamed.", _keys("f2")),
+    Action("edit.new.folder", r"(?:make|create|new) (?:a )?new folder|new folder", "Created a new folder.", _keys("ctrl", "shift", "n")),
+    Action("edit.up.folder", r"(?:go )?up (?:one )?(?:folder|level)", "Went up a folder.", _keys("alt", "up")),
+    # -- media and sound ---------------------------------------------------------------------
+    Action("media.playpause", r"(?:play|pause)(?: (?:the )?(?:music|media|video|song))?|play ?pause", "Toggled play.", _keys("playpause")),
+    Action("media.next", r"(?:next|skip) (?:track|song)|next song", "Next track.", _keys("nexttrack")),
+    Action("media.previous", r"(?:previous|last) (?:track|song)|previous song", "Previous track.", _keys("prevtrack")),
+    Action("media.stop", r"stop (?:the )?(?:music|media|playback)", "Stopped the music.", _keys("stop")),
+    Action("volume.up.lot", r"(?:turn )?(?:the )?volume (?:way )?up (?:a lot|way)|(?:turn )?(?:the )?volume way up|much louder|volume up a lot", "Volume up.", _keys("volumeup") * (VOLUME_STEPS * 2)),
+    Action("volume.down.lot", r"(?:turn )?(?:the )?volume (?:way )?down (?:a lot|way)|(?:turn )?(?:the )?volume way down|much quieter|volume down a lot", "Volume down.", _keys("volumedown") * (VOLUME_STEPS * 2)),
+    Action("volume.up", r"(?:turn )?(?:the )?volume up|louder", "Volume up.", _keys("volumeup") * VOLUME_STEPS),
+    Action("volume.down", r"(?:turn )?(?:the )?volume down|quieter", "Volume down.", _keys("volumedown") * VOLUME_STEPS),
+    Action("volume.mute", r"mute|unmute", "Toggled mute.", _keys("volumemute")),
+    Action("screenshot", r"(?:take )?(?:a )?screenshot|capture (?:the )?screen|screen ?shot", "Opened the snipping tool.", _keys("win", "shift", "s")),
+    # -- system pages and folders ------------------------------------------------------------
+    Action("open.settings.bluetooth", r"(?:open )?bluetooth (?:settings|devices)", "Opened Bluetooth settings.", _start("ms-settings:bluetooth")),
+    Action("open.settings.wifi", r"(?:open )?(?:wi ?fi|wireless) settings", "Opened Wi-Fi settings.", _start("ms-settings:network-wifi")),
+    Action("open.settings.network", r"(?:open )?network settings", "Opened network settings.", _start("ms-settings:network")),
+    Action("open.settings.display", r"(?:open )?display settings", "Opened display settings.", _start("ms-settings:display")),
+    Action("open.settings.sound", r"(?:open )?sound settings", "Opened sound settings.", _start("ms-settings:sound")),
+    Action("open.settings.apps", r"(?:open )?(?:installed )?apps settings", "Opened installed apps.", _start("ms-settings:appsfeatures")),
+    Action("open.settings.updates", r"(?:open )?(?:windows )?update settings|check for updates", "Opened Windows Update.", _start("ms-settings:windowsupdate")),
+    Action("open.settings.power", r"(?:open )?power (?:settings|and sleep)", "Opened power settings.", _start("ms-settings:powersleep")),
+    Action("open.settings.about", r"(?:open )?about (?:this )?(?:pc|computer)", "Opened About this PC.", _start("ms-settings:about")),
+    Action("open.settings.privacy", r"(?:open )?privacy settings", "Opened privacy settings.", _start("ms-settings:privacy")),
+    Action("open.settings.notifications", r"(?:open )?notification settings", "Opened notification settings.", _start("ms-settings:notifications")),
+    Action("open.settings.defaults", r"(?:open )?default (?:apps|programs)", "Opened default apps.", _start("ms-settings:defaultapps")),
+    Action("open.settings.time", r"(?:open )?(?:date and time|time) settings", "Opened date and time settings.", _start("ms-settings:dateandtime")),
+    Action("open.settings.storage", r"(?:open )?storage settings", "Opened storage settings.", _start("ms-settings:storagesense")),
+    Action("open.folder.downloads", r"(?:open )?(?:the )?downloads folder|show (?:my )?downloads folder", "Opened Downloads.", _start(HOME + "\\Downloads")),
+    Action("open.folder.documents", r"(?:open )?(?:the )?documents folder|show (?:my )?documents", "Opened Documents.", _start(HOME + "\\Documents")),
+    Action("open.folder.pictures", r"(?:open )?(?:the )?pictures folder|show (?:my )?pictures", "Opened Pictures.", _start(HOME + "\\Pictures")),
+    Action("open.folder.desktop", r"(?:open )?(?:the )?desktop folder", "Opened the Desktop folder.", _start(HOME + "\\Desktop")),
+    Action("open.folder.home", r"(?:open )?(?:the )?home folder|open my files", "Opened your home folder.", _start(HOME)),
+    Action("open.recycle.bin", r"(?:open )?(?:the )?recycle bin", "Opened the Recycle Bin.", _start(["explorer.exe", "shell:RecycleBinFolder"])),
+    Action("open.control.panel", r"(?:open )?(?:the )?control panel", "Opened Control Panel.", _start("control.exe")),
+    Action("open.file.explorer", r"(?:open )?(?:the )?file explorer|open explorer", "Opened File Explorer.", _start("explorer.exe")),
+    Action("open.this.pc", r"(?:open )?this pc|open my computer", "Opened This PC.", _start(["explorer.exe", "shell:MyComputerFolder"])),
+    Action("open.trash", r"empty (?:the )?recycle bin", "Opened the Recycle Bin.", _start(["explorer.exe", "shell:RecycleBinFolder"])),
 ]
 
-# "Again" right after one of these does it once more: moving through a page, a zoom, the volume, tabs.
+# A bare key named in the sentence: "press enter", "hit escape", "press 7".
+KEY_NAMES = {
+    "enter": "enter", "return": "enter", "escape": "esc", "esc": "esc", "tab": "tab", "space": "space",
+    "delete": "delete", "backspace": "backspace", "home": "home", "end": "end", "up": "up", "down": "down",
+    "left": "left", "right": "right", "page up": "pageup", "page down": "pagedown", "f2": "f2", "f5": "f5",
+    "f11": "f11",
+}
+DIGITS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+          "seven": "7", "eight": "8", "nine": "9"}
+KEY_RE = re.compile(rf"^(?:hit |press |push |tap )?(?:the )?(?P<key>{'|'.join(KEY_NAMES)}|zero|one|two|three|four|five|six|seven|eight|nine|[0-9])(?: key| bar)?$", re.I)
+
+# What the table cannot name as a fixed phrase still counts as a modelless action:
+# every one of these is a distinct thing JevDive can do with no model call.
+DYNAMIC_ACTIONS = ("key.press", "text.type", "app.open", "control.press", "math.sum", "math.percent",
+                   "unit.convert", "answer.time", "answer.date", "answer.day")
+
 AGAIN_PRESSES = {("ctrl", "add"), ("ctrl", "subtract"), ("volumeup",), ("volumedown",), ("pagedown",), ("pageup",),
                  ("ctrl", "tab"), ("ctrl", "shift", "tab")}
 AGAIN_SECONDS = 15.0
@@ -88,9 +205,159 @@ AGAIN = re.compile(r"^(?:again|once more|one more time|more|keep (?:going|scroll
                    r"|a little|a bit more)$", re.I)
 LITTLE = re.compile(r"little|bit", re.I)
 
-COMPILED = [(re.compile(rf"^(?:{phrase})$", re.I), done, steps) for phrase, done, steps in TABLE]
+COMPILED = [(re.compile(rf"^(?:{a.phrase})$", re.I), a) for a in ACTIONS]
 TYPE_RE = re.compile(r"^(?:type|write)\s*:?\s+(?P<text>.+)$", re.I | re.S)
 NOT_DICTATION = re.compile(r"^(?:an?|the|my|me|some|up|down|out|about)\b", re.I)  # "write an email": a task
+
+# -- sums, percentages and units -----------------------------------------------------------
+NUMBER = r"-?\d+(?:\.\d+)?"
+WORDS = {"plus": "+", "and": "+", "minus": "-", "less": "-", "times": "*", "multiplied by": "*", "x": "*",
+         "divided by": "/", "over": "/", "divided": "/", "by": "/", "to the power of": "**", "squared": "**2",
+         "cubed": "**3", "percent of": "%", "% of": "%", "mod": "%", "modulo": "%"}
+MATH_RE = re.compile(r"^(?:what(?:'s| is| are)|how much is|how many is|calculate|compute|whats|what does)?\s*(?P<expr>.+?)\s*(?:equal|=|\?)*$", re.I)
+MATH_ONLY = re.compile(r"^[\d\s+\-*/^%().]+$")
+PERCENT_RE = re.compile(rf"^(?P<a>{NUMBER})\s*(?:percent|%)\s*of\s*(?P<b>{NUMBER})$", re.I)
+
+# unit -> (dimension, factor to the base unit)
+UNITS = {
+    "km": ("length", 1000.0), "kilometre": ("length", 1000.0), "kilometres": ("length", 1000.0),
+    "kilometer": ("length", 1000.0), "kilometers": ("length", 1000.0),
+    "m": ("length", 1.0), "metre": ("length", 1.0), "metres": ("length", 1.0), "meter": ("length", 1.0), "meters": ("length", 1.0),
+    "mile": ("length", 1609.344), "miles": ("length", 1609.344), "mi": ("length", 1609.344),
+    "ft": ("length", 0.3048), "foot": ("length", 0.3048), "feet": ("length", 0.3048),
+    "inch": ("length", 0.0254), "inches": ("length", 0.0254), "in": ("length", 0.0254),
+    "cm": ("length", 0.01), "centimetre": ("length", 0.01), "centimetres": ("length", 0.01),
+    "kg": ("mass", 1.0), "kilo": ("mass", 1.0), "kilos": ("mass", 1.0), "kilogram": ("mass", 1.0), "kilograms": ("mass", 1.0),
+    "g": ("mass", 0.001), "gram": ("mass", 0.001), "grams": ("mass", 0.001),
+    "lb": ("mass", 0.45359237), "lbs": ("mass", 0.45359237), "pound": ("mass", 0.45359237), "pounds": ("mass", 0.45359237),
+    "oz": ("mass", 0.028349523125), "ounce": ("mass", 0.028349523125), "ounces": ("mass", 0.028349523125),
+    "stone": ("mass", 6.35029318), "stones": ("mass", 6.35029318),
+    "l": ("volume", 1.0), "litre": ("volume", 1.0), "litres": ("volume", 1.0), "liter": ("volume", 1.0), "liters": ("volume", 1.0),
+    "ml": ("volume", 0.001), "millilitre": ("volume", 0.001), "millilitres": ("volume", 0.001),
+    "gallon": ("volume", 3.785411784), "gallons": ("volume", 3.785411784), "pint": ("volume", 0.473176473), "pints": ("volume", 0.473176473),
+    "c": ("temp", 1.0), "celsius": ("temp", 1.0), "centigrade": ("temp", 1.0),
+    "f": ("temp", 1.0), "fahrenheit": ("temp", 1.0),
+}
+CONVERT_RE = re.compile(rf"^(?:convert\s+)?(?P<value>{NUMBER})\s*(?P<from>[a-z]+)\s+(?:to|in|into|as)\s+(?P<to>[a-z]+)$", re.I)
+
+
+def _words(expr: str) -> str:
+    """Turn the spoken arithmetic into symbols: "12 times 7" -> "12 * 7"."""
+    out = expr.lower().strip().rstrip("?= ")
+    for word in sorted(WORDS, key=len, reverse=True):
+        out = re.sub(rf"\b{re.escape(word)}\b", WORDS[word], out)
+    return out.strip()
+
+
+def _sum(expr: str) -> str | None:
+    """"what is 84 times 36" -> "84 times 36 is 3024." - a closed arithmetic expression, no eval."""
+    said = _words(expr)
+    if not said or len(said) > 80 or not MATH_ONLY.match(said):
+        return None
+    if not re.search(r"\d", said) or not re.search(r"[-+*/^%]", said):
+        return None  # "what is 7" is not a sum
+    try:
+        value = _evaluate(said)
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return None
+    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+        return None
+    shown = f"{value:,.6g}" if isinstance(value, float) else f"{value:,}"
+    return f"{expr.strip().rstrip('?=').strip()} is {shown}."
+
+
+def _evaluate(text: str) -> float:
+    """A tiny arithmetic parser: numbers, + - * / % ^ and parentheses. Nothing is ever evaluated as code."""
+    tokens = re.findall(r"\d+\.?\d*|\*\*|[-+*/^%()]", text.replace(" ", ""))
+    position = 0
+
+    def peek() -> str:
+        return tokens[position] if position < len(tokens) else ""
+
+    def take() -> str:
+        nonlocal position
+        position += 1
+        return tokens[position - 1]
+
+    def factor() -> float:
+        token = peek()
+        if token in "+-":
+            take()
+            return -factor() if token == "-" else factor()
+        if token == "(":
+            take()
+            value = expr()
+            if peek() != ")":
+                raise ValueError("unbalanced")
+            take()
+            return value
+        if not token:
+            raise ValueError("empty")
+        return float(take())
+
+    def power() -> float:
+        base = factor()
+        if peek() in ("^", "**"):
+            take()
+            return base ** power()
+        return base
+
+    def term() -> float:
+        value = power()
+        while peek() in ("*", "/", "%"):
+            operator = take()
+            right = power()
+            if operator == "*":
+                value *= right
+            elif operator == "/":
+                value /= right
+            else:
+                value %= right
+        return value
+
+    def expr() -> float:
+        value = term()
+        while peek() in ("+", "-"):
+            operator = take()
+            right = term()
+            value = value + right if operator == "+" else value - right
+        return value
+
+    result = expr()
+    if position != len(tokens):
+        raise ValueError("trailing")
+    return result
+
+
+def _percent(match: re.Match) -> str:
+    a, b = float(match["a"]), float(match["b"])
+    return f"{a:g}% of {b:g} is {a * b / 100:g}."
+
+
+def _convert(match: re.Match) -> str | None:
+    value, source, target = float(match["value"]), match["from"].lower(), match["to"].lower()
+    if source not in UNITS or target not in UNITS:
+        return None
+    dimension, a = UNITS[source]
+    other, b = UNITS[target]
+    if dimension != other:
+        return None
+    if dimension == "temp":  # celsius and fahrenheit only
+        celsius = value if source in ("c", "celsius", "centigrade") else (value - 32) * 5 / 9
+        answer = celsius if target in ("c", "celsius", "centigrade") else celsius * 9 / 5 + 32
+    else:
+        answer = value * a / b
+    return f"{value:g} {source} is {answer:,.4g} {target}."
+
+
+def _time() -> str:
+    now = dt.datetime.now()
+    return f"It's {now.strftime('%I:%M %p').lstrip('0')}."
+
+
+def _date() -> str:
+    now = dt.datetime.now()
+    return f"It's {now.strftime('%A')}, {now.day} {now.strftime('%B %Y')}."
 
 
 def _clean(text: str) -> str:
@@ -115,14 +382,47 @@ def parse(text: str) -> Command | None:
             return Command(f"Typed “{words}”.", [("type", words)])
         return None
     said = TRAILING.sub("", said.rstrip(" .,!?"))
-    for pattern, done, steps in COMPILED:
-        match = pattern.match(said)
-        if match:
-            if not steps:  # a key named in the sentence
-                key = match.group(1).lower()
-                return Command(done.format(key), [("press", [key])])
-            return Command(done, list(steps))
+    for pattern, action in COMPILED:
+        if pattern.match(said):
+            return Command(action.done, list(action.steps))
+    key = KEY_RE.match(said)
+    if key:
+        name = key["key"].lower()
+        pressed = DIGITS.get(name, name)
+        pressed = KEY_NAMES.get(pressed, pressed)
+        return Command(f"Pressed {pressed}.", [("press", [pressed])])
     return None
+
+
+def answer(text: str) -> Command | None:
+    """The questions that are answers, not actions: "what is 84 times 36", "what time is it"."""
+    said = TRAILING.sub("", _clean(text).rstrip(" .,!?"))
+    if not said or len(said) > MAX_COMMAND:
+        return None
+    lowered = said.lower()
+    if lowered in ("what time is it", "what's the time", "whats the time", "the time", "time"):
+        return Command(_time(), [])
+    if lowered in ("what's the date", "whats the date", "what is the date", "what day is it", "what's today's date", "todays date", "today's date", "the date"):
+        return Command(_date(), [])
+    asked = re.sub(r"^(?:what(?:'s| is| are)|how much is|how many is|convert|tell me|give me)\s+", "", lowered).strip()
+    percent = PERCENT_RE.match(asked)
+    if percent:
+        return Command(_percent(percent), [])
+    convert = CONVERT_RE.match(asked)
+    if convert:
+        done = _convert(convert)
+        if done:
+            return Command(done, [])
+    match = MATH_RE.match(lowered)
+    if match:
+        done = _sum(match["expr"])
+        if done:
+            return Command(done, [])
+    return None
+
+
+def parse_or_answer(text: str) -> Command | None:
+    return parse(text) or answer(text)
 
 
 def _repeatable(command: Command) -> bool:
@@ -146,10 +446,19 @@ class Recall:
                 return self.last
             return replace(self.last, steps=[("scroll", round(s[1] / 2)) if s[0] == "scroll" else s
                                              for s in self.last.steps])  # a key press can't be halved
-        command = parse(text)
+        command = parse_or_answer(text)
         if command is not None and _repeatable(command):
             self.last, self.at = command, now
         return command
+
+
+SEQUENCE = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*", re.I)
+
+
+def sequence(text: str) -> list[str] | None:
+    """Two or three everyday commands in one breath: "open notepad and type hello"."""
+    parts = [part.strip(" ,.!?") for part in SEQUENCE.split(text) if part.strip(" ,.!?")]
+    return parts if len(parts) > 1 else None
 
 
 def run(command: Command, executor) -> None:
@@ -161,3 +470,12 @@ def run(command: Command, executor) -> None:
             executor.type_text(step[1])
         elif kind == "scroll":
             executor.scroll(step[1])
+        elif kind == "start":
+            executor.start(step[1])
+        else:
+            raise ValueError(f"unknown step {kind!r}")
+
+
+def count() -> int:
+    """How many modelless actions JevDive has: the fixed table plus the dynamic ones."""
+    return len({a.id for a in ACTIONS}) + len(DYNAMIC_ACTIONS)

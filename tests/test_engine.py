@@ -1272,3 +1272,28 @@ def test_a_cli_that_cannot_list_its_models_says_so(monkeypatch):
     shell.send(type="models.list", id=1, provider="gemini-cli")
     reply_ = shell.reply_to(1)
     assert reply_["ok"] is False and "does not list its models" in reply_["error"]
+
+
+def test_modelless_actions_off_sends_everything_through_the_chain():
+    shell = Shell(replies=[reply(content="Done.")])
+    shell.engine.cfg.modelless_actions = False
+    asked = []
+    shell.engine.quick = lambda text: asked.append(text) or "Opened chrome."
+    shell.send(type="task.run", text="open chrome")
+    assert shell.next("finished")["answer"] == "Done."
+    assert asked == [] and shell.client.requests  # the quick path never ran: the model did
+
+
+def test_modelless_actions_saves_from_the_decision_tab():
+    shell = Shell()
+    shell.send(type="settings.save", id=1, provider="openai", model="m", modelless_actions=False)
+    shell.reply_to(1)
+    assert shell.engine.cfg.modelless_actions is False
+    assert shell.saved and shell.saved[-1].modelless_actions is False
+    shell.send(type="settings.save", id=2, provider="openai", model="m", modelless_actions=True)
+    shell.reply_to(2)
+    assert shell.engine.cfg.modelless_actions is True
+
+
+def test_modelless_actions_are_on_by_default():
+    assert Config().modelless_actions is True

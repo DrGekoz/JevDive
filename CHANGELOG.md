@@ -3,6 +3,38 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.11 - 2026-12-26
+
+### Added
+
+* **Modelless Actions - 127 actions that never call a model.** `commands.py` is now a table of
+  `Action(id, phrase, done, steps)` entries modelled on airglide's exact commands and widened
+  past 100: zoom (4), scrolling (8), browser navigation (14), tabs (7), windows, desktops and
+  task view (21), editing (29), media, sound and screenshot (10), Windows settings pages and
+  folders (24) - plus the dynamic kinds: "press 7" / "hit the space bar", "type hello", "open
+  notepad", "click Save", "what is 84 times 36" (a closed arithmetic parser, never `eval`),
+  percentages, unit conversions ("convert 10 km to miles"), the time and the date.
+* **The Modelless Actions toggle** on the Decision Model tab (`config.modelless_actions`,
+  on by default) with a description under it. Off: every task goes to the decision model and
+  the LLM chain. On: anything the table does not match falls through to the decision loop, then
+  the screenshot agent, exactly as before.
+* **Two commands in one breath**: `commands.sequence` splits "open notepad and type hello" on
+  and/then and runs each part; if one part is not a modelless action the whole sentence becomes
+  a task.
+
+### Changed
+
+* **The working pill is orange, not blue.** The "Looking at the screen" pill at the bottom of
+  the screen had a blue spinner, a blue-black background, a blue mic button and a blue focus
+  ring; all four now use the app's orange family.
+* **The floating dot is the app logo.** The beacon renders the keycap mark (transparent PNG)
+  instead of a plain orange circle, still dim when muted, bright while listening and breathing
+  while working.
+* **The app logo is transparent.** A transparent version of the keycap was generated through
+  the Codex image route (reference-guided, `gpt-image-2.5-sunburst` max) and derived into
+  `desktop/src/logo.png`, `docs/assets/logo-256.png` (the README logo), `icon-1024.png`,
+  `icon.ico` and `tray.png`; the previous tile versions are kept in `assets/logo-backups/`.
+
 ## 0.9.10 - 2026-12-26
 
 ### Fixed

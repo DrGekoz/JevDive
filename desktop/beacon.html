@@ -6,7 +6,8 @@
     <title>JevDive beacon</title>
     <style>
       :root {
-        /* Orange at every state: dimmer when the microphone is off, brighter while it hears you. */
+        /* Orange at every state, matching the app: dimmer when the microphone is off,
+           brighter while it hears you. The mark is the JevDive key, not a plain dot. */
         --listening: oklch(74% 0.19 55);
         --working: oklch(70% 0.19 45);
         --muted: oklch(62% 0.12 55);
@@ -21,20 +22,27 @@
       }
       .beacon {
         --level: 0;
-        --tone: var(--muted);
         all: unset;
         position: absolute;
         inset: 0;
         margin: auto;
-        width: 22px;
-        height: 22px;
-        border-radius: 50%;
-        background: var(--tone);
-        box-shadow: 0 0 0 2px var(--halo), 0 2px 8px oklch(45% 0.12 55 / 0.45);
-        opacity: 0.92;
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        opacity: 0.66;
         cursor: grab;
-        transition: transform 80ms linear, opacity 160ms ease-out, background-color 160ms ease-out;
-        transform: scale(calc(1 + var(--level) * 3));
+        transition: transform 80ms linear, opacity 160ms ease-out, filter 160ms ease-out;
+        transform: scale(calc(1 + var(--level) * 2));
+        filter: drop-shadow(0 1px 3px oklch(35% 0.1 50 / 0.5));
+      }
+      .beacon__mark {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        pointer-events: none;
+        -webkit-user-drag: none;
       }
       .beacon:hover {
         opacity: 1;
@@ -45,18 +53,21 @@
       .beacon:focus-visible {
         outline: 2px solid var(--listening);
         outline-offset: 3px;
+        border-radius: 8px;
         transition: none;
       }
       .beacon[data-state='listening'] {
-        --tone: var(--listening);
+        opacity: 1;
+        filter: drop-shadow(0 0 7px oklch(74% 0.19 55 / 0.8));
       }
       .beacon[data-state='working'] {
-        --tone: var(--working);
+        opacity: 1;
         animation: breathe 1.2s ease-in-out infinite;
       }
       @keyframes breathe {
         50% {
-          opacity: 0.55;
+          opacity: 0.5;
+          transform: scale(0.96);
         }
       }
       @media (prefers-reduced-motion: reduce) {
@@ -71,7 +82,9 @@
     </style>
   </head>
   <body>
-    <button type="button" class="beacon" data-state="muted" aria-label="JevDive: open the bar" title="JevDive"></button>
+    <button type="button" class="beacon" data-state="muted" aria-label="JevDive: open the bar" title="JevDive">
+      <img class="beacon__mark" alt="" width="32" height="32" />
+    </button>
     <script type="module" src="/src/ui/beacon.ts"></script>
   </body>
 </html>

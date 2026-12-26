@@ -133,6 +133,23 @@ class Executor:
                 g.hotkey(*keys)
             self._mark()
 
+    def start(self, target) -> None:
+        """Open one of JevDive's own fixed targets: a settings page, a folder, a shell folder.
+
+        Only the constants in commands.ACTIONS reach this - never the user's words - so the
+        URL-scheme guard in open() does not apply: ms-settings: pages and shell: folders are
+        the point.
+        """
+        with self._lock:
+            self._mark(extra=0.6)
+            if isinstance(target, (list, tuple)):
+                subprocess.Popen(list(target))
+            elif sys.platform == "win32":
+                os.startfile(os.path.expandvars(target))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["open", os.path.expandvars(target)])
+            self._mark()
+
     def open(self, target: str) -> str:
         """Start `target` and say what was started: "url", "app" (an app we resolved) or "file".
 

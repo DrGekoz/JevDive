@@ -185,7 +185,8 @@ def _instructions(value) -> str:
 
 SETTABLE = ("provider", "model", "base_url", "mouse_speed", "confirm_all_actions", "grab_selection", "wake_word",
             "instructions", "microphone", "speak_captions", "speaker_voice", "stop_key", "theme",
-            "voice_allow_words", "voice_deny_words", "gate_threshold", "llm_vision", "decision_images")
+            "voice_allow_words", "voice_deny_words", "gate_threshold", "llm_vision", "decision_images",
+            "modelless_actions")
 
 # The Voice Allow gate: what a spoken answer may be to approve or refuse a pending prompt.
 ALLOW_WORDS = ("allow", "granted", "continue", "go ahead", "yes", "do it", "confirm", "ok", "okay", "yeah", "yep", "sure")
@@ -398,6 +399,7 @@ class Engine:
             "gate_threshold": _gate_threshold(msg.get("gate_threshold", cfg.gate_threshold)),
             "llm_vision": bool(msg.get("llm_vision", cfg.llm_vision)),  # the user says this provider reads images
             "decision_images": bool(msg.get("decision_images", cfg.decision_images)),  # Jev with images
+            "modelless_actions": bool(msg.get("modelless_actions", cfg.modelless_actions)),  # instant commands
         }
         key = (msg.get("api_key") or "").strip()
         if key and provider not in BACKENDS and not secrets.set_key(provider, key):
@@ -485,10 +487,11 @@ class Engine:
             self.agent.steer(text)
             self.emit({"type": "status", "text": "Got it"})
             return
-        answer = self.quick(text)
-        if answer is not None:
-            self.emit({"type": "finished", "answer": answer})
-            return
+        if self.cfg.modelless_actions:  # the everyday commands first: instant, no model call
+            answer = self.quick(text)
+            if answer is not None:
+                self.emit({"type": "finished", "answer": answer})
+                return
         if self.cfg.decision_images:
             # Jev with images: the decision model reads the screenshot and picks every action, so
             # the LLM vision loop is skipped and the LLM stays conversational (compose, replies).
@@ -2172,10 +2175,19 @@ def serve() -> int:
 
     def quick(text: str) -> str | None:
         """Open an app, or run an everyday command, at once and without the model."""
-        from jevdive.apps import quick_open
-
         if engine.cfg.confirm_all_actions:
             return None
+        parts = commands.sequence(text)  # "open notepad and type hello": every part must be one
+        if parts:
+            answers = [one(part) for part in parts]
+            if any(answer is None for answer in answers):
+                return None  # a part the table does not know: the whole sentence is a task
+            return " ".join(answer for answer in answers if answer)
+        return one(text)
+
+    def one(text: str) -> str | None:
+        from jevdive.apps import quick_open
+
         hit = quick_open(text)
         if hit is not None:
             name, program = hit

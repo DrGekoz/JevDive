@@ -84,6 +84,9 @@ class Config:
     # Jev with images (experimental): the screenshot rides along in the decision request so the
     # decision model can see the screen. Turns the LLM back into the conversational writer only.
     decision_images: bool = False
+    # Modelless Actions: the everyday commands (scroll, new tab, copy, open chrome, 12 x 7...)
+    # run on the spot with no model call; anything they do not match goes to the chain as usual.
+    modelless_actions: bool = True
     call_key: str = "<ctrl>+<shift>+<space>"  # starts and ends a call (an open session)
     voice_allow_words: str = ""  # extra words that approve a pending Allow prompt (comma-separated)
     voice_deny_words: str = ""  # extra words that refuse a pending Allow prompt (comma-separated)

@@ -75,3 +75,115 @@ def test_again_needs_something_recent_and_harmless_to_repeat():
     assert recall.parse("again", now=20) is None  # too long ago
     recall.parse("close the tab", now=30)
     assert recall.parse("again", now=31) is None  # closing is not repeated on one word
+
+
+def test_more_than_a_hundred_actions_need_no_model():
+    """The table is the promise: 100+ everyday actions run with no model call at all."""
+    from jevdive.commands import ACTIONS, DYNAMIC_ACTIONS, count
+
+    ids = [a.id for a in ACTIONS]
+    assert len(ids) == len(set(ids)), "every action has its own id"
+    assert count() >= 100
+    assert len(ACTIONS) >= 90 and len(DYNAMIC_ACTIONS) >= 8
+    for action in ACTIONS:  # each one compiles and matches something
+        assert action.phrase and action.done
+
+
+@pytest.mark.parametrize("said, steps", [
+    ("new tab", [("press", ["ctrl", "t"])]),
+    ("reopen the closed tab", [("press", ["ctrl", "shift", "t"])]),
+    ("next tab", [("press", ["ctrl", "tab"])]),
+    ("incognito window", [("press", ["ctrl", "shift", "n"])]),
+    ("open dev tools", [("press", ["f12"])]),
+    ("bookmark this page", [("press", ["ctrl", "d"])]),
+    ("show my history", [("press", ["ctrl", "h"])]),
+    ("hard refresh", [("press", ["ctrl", "f5"])]),
+    ("snap the window left", [("press", ["win", "left"])]),
+    ("task view", [("press", ["win", "tab"])]),
+    ("lock the computer", [("press", ["win", "l"])]),
+    ("open task manager", [("press", ["ctrl", "shift", "esc"])]),
+    ("take a screenshot", [("press", ["win", "shift", "s"])]),
+    ("clipboard history", [("press", ["win", "v"])]),
+    ("new virtual desktop", [("press", ["win", "ctrl", "d"])]),
+    ("next track", [("press", ["nexttrack"])]),
+    ("play pause", [("press", ["playpause"])]),
+    ("save as", [("press", ["ctrl", "shift", "s"])]),
+    ("replace", [("press", ["ctrl", "h"])]),
+    ("find next", [("press", ["f3"])]),
+    ("go to line", [("press", ["ctrl", "g"])]),
+    ("rename", [("press", ["f2"])]),
+    ("duplicate the line", [("press", ["ctrl", "d"])]),
+    ("comment", [("press", ["ctrl", "/"])]),
+    ("new folder", [("press", ["ctrl", "shift", "n"])]),
+    ("delete the last word", [("press", ["ctrl", "backspace"])]),
+    ("delete the line", [("press", ["home"]), ("press", ["shift", "end"]), ("press", ["delete"])]),
+    ("press 7", [("press", ["7"])]),
+    ("press the space bar", [("press", ["space"])]),
+])
+def test_the_wider_table_runs_without_a_model(said, steps):
+    command = parse(said)
+    assert command is not None and command.steps == steps
+
+
+@pytest.mark.parametrize("said, target", [
+    ("open bluetooth settings", "ms-settings:bluetooth"),
+    ("open display settings", "ms-settings:display"),
+    ("check for updates", "ms-settings:windowsupdate"),
+    ("open the downloads folder", "%USERPROFILE%\\Downloads"),
+    ("open control panel", "control.exe"),
+])
+def test_settings_pages_and_folders_open_without_a_model(said, target):
+    command = parse(said)
+    assert command is not None and command.steps == [("start", target)]
+
+
+@pytest.mark.parametrize("said", [
+    "open chrome and search for cats",
+    "open notepad and save the file",
+    "make the title bigger in my slides",
+    "write an email to Sam about Friday",
+    "what's on my screen",
+])
+def test_a_sentence_with_a_part_the_table_does_not_know_stays_a_task(said):
+    assert parse(said) is None
+
+
+def test_two_everyday_commands_in_one_breath_are_two_commands():
+    from jevdive.commands import sequence
+
+    assert sequence("open notepad and type hello") == ["open notepad", "type hello"]
+    assert sequence("copy and paste") == ["copy", "paste"]
+    assert sequence("scroll down then page up") == ["scroll down", "page up"]
+    assert sequence("open chrome") is None  # one command is not a sequence
+    assert sequence("make the title bigger in my slides") is None
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("what is 84 times 36", "84 times 36 is 3,024."),
+    ("what's 2 plus 2", "2 plus 2 is 4."),
+    ("how much is 100 divided by 4", "100 divided by 4 is 25."),
+    ("what is 5 squared", "5 squared is 25."),
+    ("what is 10 percent of 50", "10% of 50 is 5."),
+    ("convert 10 km to miles", "10 km is 6.214 miles."),
+    ("convert 100 f to c", "100 f is 37.78 c."),
+])
+def test_sums_and_conversions_are_answered_with_no_model(said, expected):
+    from jevdive.commands import answer
+
+    result = answer(said)
+    assert result is not None and result.done == expected and result.steps == []
+
+
+def test_a_question_that_is_not_a_sum_is_left_to_the_model():
+    from jevdive.commands import answer
+
+    assert answer("what is the capital of france") is None
+    assert answer("what is 7") is None
+    assert answer("what is on my screen") is None
+
+
+def test_the_time_and_the_date_are_answered_with_no_model():
+    from jevdive.commands import answer
+
+    assert "It's " in answer("what time is it").done
+    assert "It's " in answer("what day is it").done

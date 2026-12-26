@@ -1,10 +1,12 @@
-// The always-visible orange orb: dim when muted, bright while listening, breathing while working;
+// The always-visible JevDive key: dim when muted, bright while listening, breathing while working;
 // it swells with the voice it hears. Drag it anywhere (the main process moves the window with the
 // mouse and remembers where you left it); a click without a drag opens the bar.
+import beaconImage from '../beacon.png';
 import type { EngineEvent } from '../shared/ipc';
 
 const api = window.jevdive;
 const beacon = document.querySelector<HTMLButtonElement>('.beacon')!;
+document.querySelector<HTMLImageElement>('.beacon__mark')!.src = beaconImage;
 let listening = false;
 let working = false;
 

@@ -125,6 +125,7 @@ export interface Settings {
     gate_threshold: number;
     llm_vision: boolean;
     decision_images: boolean;
+    modelless_actions: boolean;
   };
   hotkey: string;
   can_speak: boolean;

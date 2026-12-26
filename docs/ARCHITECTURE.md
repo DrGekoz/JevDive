@@ -217,6 +217,34 @@ a crashed server is restarted once, then `KevSupervisor.check()` starts the smal
 model (`kev.serve`, no GGUF to download) and only then goes unhealthy - so a chain of Jev ->
 local Kev reads Jev -> local Kev-4B -> Kev-0.8B.
 
+## Modelless Actions
+
+`commands.py` is the table of things JevDive does with **no model call at all** - the same
+idea as airglide's exact commands (`castor639/airglide`), widened to 127 actions
+(`commands.count()` = 117 fixed `Action`s + 10 dynamic kinds).
+
+* `ACTIONS`: each entry is `Action(id, phrase, done, steps)` - a stable id (`tab.new`,
+  `window.snap.left`, `open.settings.bluetooth`), the sentence regexes that mean it, the
+  reply, and the steps. Steps are `("press", keys)`, `("type", text)`, `("scroll", clicks)`
+  or `("start", target)`. Groups: zoom (4), scrolling (8), browser navigation (14), tabs (7),
+  windows, desktops and task view (21), editing (29), media, sound and screenshot (10),
+  Windows settings pages and folders (24).
+* Dynamic kinds, counted in `DYNAMIC_ACTIONS`: `key.press` ("press 7", "hit the space bar"),
+  `text.type` ("type hello"), `app.open` (`apps.quick_open`), `control.press` (the one
+  on-screen control with that name, via `elements.match`), `math.sum` ("what is 84 times 36"
+  - a closed arithmetic parser, never `eval`), `math.percent`, `unit.convert`, and the
+  answers `answer.time` / `answer.date` / `answer.day`.
+* `commands.sequence(text)` splits "open notepad and type hello" on and/then and runs every
+  part; if any part is not a modelless action the whole sentence goes to the chain as a task.
+* `Engine.quick` (set in `engine.main`) is the single entry point: `apps.quick_open`, then
+  `commands.Recall.parse` (which repeats the last action on "again"/"a little more"), then
+  the named-control press. `commands.run(command, executor)` runs the steps; `start` uses
+  `Executor.start`, which only ever receives the fixed targets in the table.
+* **Config `modelless_actions` (default on)** - the **Modelless Actions** toggle in the
+  Decision Model tab. Off: `run_task` never calls `quick`, so everything goes to the
+  decision model and the LLM chain. On: anything the table does not match falls through to
+  the decision loop, then the screenshot agent, exactly as before.
+
 ## The Decision Model tab
 
 `decision_tab.py` is what the tab asks the engine for (engine commands in brackets):
