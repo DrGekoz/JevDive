@@ -3,6 +3,25 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.9 - 2026-12-26
+
+### Fixed
+
+* **The installed app can reach TypeSafe Jev again.** The frozen engine was built without the
+  `typesafe` extra, so every decision answered "the TypeSafe SDK is not installed
+  (pip install typesafe_sdk)" - the SDK was in the venv and in the release wheelhouse, but not
+  inside `jevdive-engine.exe`. The engine build now installs `.[voice,speak,typesafe]` and
+  collects `typesafe_sdk`.
+* The Setup footer no longer keeps reading "jevdive-stt: installing..." once a component has
+  installed: the finished state replaces that line ("Speech to text (jevdive-stt) installed.").
+
+### Added
+
+* **Download on every local decision model row that cannot start yet.** Kev-4B Artemis, Kev-9B and
+  Kev-27B each name their Hugging Face repository and file, so their row carries a Download button
+  with the same progress bar and percentage as the GGUF finder; the GGUF lands under the file name
+  the supervisor looks for, and Start turns on as soon as the download finishes.
+
 ## 0.9.8 - 2026-12-26
 
 ### Fixed

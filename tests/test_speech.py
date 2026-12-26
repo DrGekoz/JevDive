@@ -221,6 +221,15 @@ def test_the_packaged_engine_builds_in_the_speaking_extra():
     from pathlib import Path
 
     script = (Path(__file__).resolve().parents[1] / "packaging" / "build_engine.ps1").read_text(encoding="utf-8")
-    assert '".[voice,speak]"' in script
+    assert '".[voice,speak,typesafe]"' in script
     for module in ("kokoro_onnx", "phonemizer", "espeakng_loader"):
         assert f"--collect-all {module}" in script
+
+
+def test_the_packaged_engine_builds_in_the_typesafe_extra():
+    """Without the SDK in the frozen engine every decision answers 'the TypeSafe SDK is not installed'."""
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[1] / "packaging" / "build_engine.ps1").read_text(encoding="utf-8")
+    assert "--collect-all typesafe_sdk" in script
+    assert "typesafe" in script.split("pip install -e", 1)[1].splitlines()[0]

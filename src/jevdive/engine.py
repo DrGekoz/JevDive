@@ -704,8 +704,11 @@ class Engine:
         if not repo or not filename:
             raise ValueError("repo and filename are required")
         destination = Path(self.cfg.kev_models_dir) if self.cfg.kev_models_dir else (data_dir() / "models" / "kev")
+        # name: save under this file name instead of the repository's own (kev.download uses it
+        # so the GGUF lands under the name the Kev supervisor looks for)
+        name = str(msg.get("name") or "").strip()
         key = repo + "/" + filename
-        download = decision_tab.Download(repo, filename, destination / Path(filename).name)
+        download = decision_tab.Download(repo, filename, destination / (name or Path(filename).name))
         self.downloads[key] = download
 
         def work() -> None:
@@ -722,6 +725,7 @@ class Engine:
                     destination,
                     revision=str(msg.get("revision") or "main"),
                     sha256=str(msg.get("sha256") or ""),
+                    name=name,
                     on_progress=progress,
                     cancel=download.cancel,
                 )
@@ -733,6 +737,16 @@ class Engine:
 
         threading.Thread(target=work, daemon=True).start()
         return download.to_wire()
+
+    def kev_download(self, msg: dict) -> dict:
+        """The Download button on a local decision model's row: fetch its GGUF into the models folder."""
+        model_id = str(msg.get("model") or "").strip()
+        if not model_id:
+            raise ValueError("model is required (kev-4b, kev-9b, kev-27b)")
+        spec = self.kev_supervisor().spec(model_id)
+        if not spec.repo or not spec.repo_file:
+            raise ValueError(f"{spec.label} has no GGUF to download")
+        return self.model_download({"repo": spec.repo, "filename": spec.repo_file, "name": spec.filename})
 
     def downloads_list(self, _msg: dict) -> list:
         return [download.to_wire() for download in self.downloads.values()]
@@ -1901,6 +1915,7 @@ COMMANDS: dict[str, Callable[[Engine, dict], Any]] = {
     "kev.stop": Engine.kev_stop,
     "kev.status": Engine.kev_status,
     "kev.models": Engine.kev_models,
+    "kev.download": Engine.kev_download,
     "magnitude.status": Engine.magnitude_status,
     "magnitude.explore": Engine.magnitude_explore,
     "magnitude.installed": Engine.magnitude_installed,

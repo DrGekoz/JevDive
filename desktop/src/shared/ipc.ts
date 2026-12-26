@@ -65,6 +65,7 @@ export const ENGINE_COMMANDS = [
   'setup.install',
   'kev.select',
   'kev.stop',
+  'kev.download',
   'call.start',
   'call.stop',
 ] as const;
@@ -196,6 +197,8 @@ export interface KevModel {
   fits: boolean;
   downloaded: boolean;
   filename: string;
+  repo: string;
+  repo_file: string;
   running: boolean;
   state: string;
 }

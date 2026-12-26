@@ -216,12 +216,20 @@ local Kev reads Jev -> local Kev-4B -> Kev-0.8B.
   `{ok, selected, confidence, probabilities, model, ms}` or `{ok: false, reason,
   error, ms}` and records the failure for the status badge.
 * `kev_models` (`kev.models`): the supervisor's models with `fits` (against
-  `nvidia-smi` total VRAM), `downloaded`, `running`, `state`.
+  `nvidia-smi` total VRAM), `downloaded`, `running`, `state`, and the Hugging
+  Face `repo` / `repo_file` the model's Download button fetches.
+* `kev_download` (`kev.download {model}`): the Download button on a local model
+  row. `LocalDecisionModel.repo` / `.repo_file` name the GGUF (Kev-4B Artemis
+  from `turintech/Kev-4B-Artemis-GGUF`, Kev-9B from `ggml-org/Kev-9B-GGUF`,
+  Kev-27B from `mradermacher/kev-27b-GGUF`); it runs `model_download` with
+  `name=spec.filename` so the file lands under the name the supervisor looks
+  for (`kev-4b-artemis-q4_k_m.gguf`), not the repository's own.
 * `search_gguf` (`hf.search {query, limit}`), `gguf_files` (`hf.files {repo}`) and
-  `download_gguf` (`models.download {repo, filename, sha256}`): Hugging Face GGUF
-  repos, their files (size, quant, LFS sha256), and a resumable (HTTP Range)
-  download into the Kev models folder that deletes the `.part` file and raises
-  when the sha256 does not match. Progress is emitted as `{"type": "download"}`.
+  `download_gguf` (`models.download {repo, filename, sha256, name}`): Hugging
+  Face GGUF repos, their files (size, quant, LFS sha256), and a resumable (HTTP
+  Range) download into the Kev models folder that deletes the `.part` file and
+  raises when the sha256 does not match. `name` saves it under that file name
+  instead of the repository's own. Progress is emitted as `{"type": "download"}`.
 * `key_set` (`key.set {provider, api_key}`): stores a decision provider's key in
   the OS keychain (`jevdive.secrets`); config.json never holds a key.
 

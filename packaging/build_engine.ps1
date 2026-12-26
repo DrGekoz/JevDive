@@ -12,7 +12,9 @@ if (-not (Test-Path $python)) { $python = "python" }
 
 # The engine speaks captions itself (Kokoro through kokoro-onnx), so the speaking extra is bundled:
 # without it an installed app reports "the speaking extra is not installed" and TTS stays dead.
-& $python -m pip install -e ".[voice,speak]" pyinstaller
+# The typesafe extra is bundled for the same reason: without it the frozen engine answers every
+# decision with "the TypeSafe SDK is not installed (pip install typesafe_sdk)".
+& $python -m pip install -e ".[voice,speak,typesafe]" pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 $version = & $python -c "from jevdive import __version__; print(__version__)"
@@ -52,6 +54,7 @@ VSVersionInfo(
   --collect-submodules comtypes `
   --collect-submodules jevdive `
   --collect-data jevdive `
+  --collect-all typesafe_sdk `
   --collect-all faster_whisper `
   --collect-all onnx_asr `
   --collect-all ctranslate2 `

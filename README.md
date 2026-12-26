@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.8-12100e">
+  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.9-12100e">
 </p>
 
 ---
@@ -125,7 +125,7 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 
 **Models**
 
-- Decision Model tab: provider rows with keys (in the credential store) and live status, a chain editor, a Test button that sends a fixed choice and shows the pick, confidence and latency, the local Kev models with a fits-your-GPU badge, and a Hugging Face GGUF search with resumable sha256-checked downloads.
+- Decision Model tab: provider rows with keys (in the credential store) and live status, a chain editor, a Test button that sends a fixed choice and shows the pick, confidence and latency, the local Kev models with a fits-your-GPU badge, a Download button on any local model whose GGUF is not on disk yet (progress bar, percentage, and Start enabled the moment it finishes), and a Hugging Face GGUF search with resumable sha256-checked downloads.
 - **Jev with images (experimental)**: a toggle on the Decision Model tab sends the screenshot with each decision request (`TypeSafe-Danger-Zone-Images: true`, the screen as `screen` in the state) so Jev picks actions from what is on the screen. The panel warns that it is experimental and that image tokens raise API costs; turning it on switches the LLM vision loop off and leaves the LLM conversational only (write text, answer you).
 - Local Kev servers: one supervised server at a time (Kev-4B/9B/27B on the CUDA llama-server, Kev-0.8B via `kev.serve`, Cua-S1-4B), switched by model with a VRAM wait, one restart after a crash then unhealthy, and no orphan left on exit.
 - GPU-only local inference: the managed llama-server is the CUDA build, `jevdive gpu` and `jevdive doctor` verify the GPU and the build, and every launch goes through `gpu.llama_args` (`--device CUDA0 --gpu-layers 99`, flash attention, `--spec-type` with a drafter). There is no CPU fallback.
@@ -177,8 +177,9 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 | **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 | **v0.9.0** | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
+| **v0.9.9** (this release) | The frozen engine carries the TypeSafe SDK again (a packaged install answered every decision with "the TypeSafe SDK is not installed"), the Setup footer replaces "installing..." once a component finishes, and every local decision model row has a Download button with a progress bar and percentage so Start lights up as soon as its GGUF lands |
 | **v0.9.7** | Housekeeping: the release workflow moves to Node 24 actions (no more deprecation warnings), the flaky Kev download test is held until it is listening, and the 0.9.5 changelog wording is corrected |
-| **v0.9.8** (this release) | The decision model stops falling back to OpenJev: Jev (TypeSafe) is the default chain on its own, a fallback is opt-in through the chain editor, and the local Kev adapter names itself Kev in the failover line |
+| **v0.9.8** | The decision model stops falling back to OpenJev: Jev (TypeSafe) is the default chain on its own, a fallback is opt-in through the chain editor, and the local Kev adapter names itself Kev in the failover line |
 | **v0.9.6** | The hot bar stays in the frame while a screenshot tool takes it: a blurred bar now waits 600 ms before stepping aside instead of vanishing the instant it loses focus |
 | **v0.9.5** | Speaking captions out loud works in the installed app: the packaged engine now bundles the speaking extra (kokoro_onnx, phonemizer, espeakng_loader), so the voice installs and speaks instead of reporting "the speaking extra is not installed" |
 | **v0.9.4** | Jev with images (experimental) on the Decision Model tab - screenshots ride with each decision request and turn the LLM vision loop off; Jev uses the key saved in Settings; typed tasks in the bar when the mic is off; load progress (chip, bar, percentage, stage) for JevDive Inference models; the speech sidecar starts with the app with no Start/Stop; the local Kev model starts at launch when it is in the chain; the bar no longer hides itself mid-task |

@@ -255,6 +255,8 @@ def kev_models(supervisor, *, vram_gb: float | None = None, models_dir: str | Pa
                 "fits": vram_gb is None or spec.min_vram_gb <= vram_gb,
                 "downloaded": downloaded,
                 "filename": spec.filename,
+                "repo": getattr(spec, "repo", ""),
+                "repo_file": getattr(spec, "repo_file", ""),
                 "running": current.get("state") == "running" and current.get("model") == spec.id,
                 "state": current.get("state", "stopped") if current.get("model") == spec.id else "stopped",
             }
@@ -350,12 +352,17 @@ def download_gguf(
     *,
     revision: str = "main",
     sha256: str = "",
+    name: str = "",
     on_progress: Callable[[int, int], None] | None = None,
     cancel: threading.Event | None = None,
     timeout: float = 60.0,
 ) -> Path:
-    """Download one GGUF with resume; a sha256 mismatch deletes it and raises."""
-    destination = Path(dest_dir) / Path(filename).name
+    """Download one GGUF with resume; a sha256 mismatch deletes it and raises.
+
+    ``name`` saves it under that file name in ``dest_dir`` instead of the repository's
+    own (a Kev model row wants the name its supervisor looks for).
+    """
+    destination = Path(dest_dir) / (name or Path(filename).name)
     destination.parent.mkdir(parents=True, exist_ok=True)
     part = destination.with_name(destination.name + ".part")
     existing = part.stat().st_size if part.exists() else 0

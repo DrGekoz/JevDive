@@ -755,6 +755,12 @@ function installComponent(id: string): void {
   say(id === 'all' ? 'Installing everything JevDive needs…' : 'Installing…');
 }
 
+/** The component's name as its row shows it, for the footer line ("jevdive-stt" -> "Speech to text (jevdive-stt)"). */
+function setupName(row: HTMLElement, id: string): string {
+  const name = row.querySelector<HTMLElement>('.setup__name')?.firstChild?.textContent?.trim() ?? '';
+  return name || id;
+}
+
 function onSetupEvent(event: EngineEvent): void {
   const id = String(event.id ?? '');
   const row = setupList.querySelector<HTMLElement>(`.setup__row[data-id="${CSS.escape(id)}"]`);
@@ -785,12 +791,16 @@ function onSetupEvent(event: EngineEvent): void {
     badge.textContent = 'Installed';
     bar.hidden = true;
     detail.textContent = '';
+    // The footer still said "jevdive-stt: installing…" once the row went Installed:
+    // the completion has to replace that line with the finished state.
+    say(`${setupName(row, id)} installed.`, 'ok');
     void loadSetup();
   } else if (state === 'error') {
     row.dataset.state = 'error';
     badge.textContent = 'Failed';
     bar.hidden = true;
     detail.textContent = String(event.text ?? 'Failed');
+    say(`${setupName(row, id)} did not install.`, 'error');
     void loadSetup();
   }
 }

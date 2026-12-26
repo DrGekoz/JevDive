@@ -51,12 +51,45 @@ class LocalDecisionModel:
     run: str = ""  # kev-serve: the checkpoint directory or Hub id passed as --run
     command: tuple[str, ...] = ()  # kev-serve / cua-s1: argv with {python}, {port}, {model}
     min_vram_gb: float = 0.0
+    # where the Download button on the model's row fetches the GGUF from: the Hugging Face
+    # repository and the file inside it (the file lands in the models folder as ``filename``)
+    repo: str = ""
+    repo_file: str = ""
 
 
 DEFAULT_MODELS: tuple[LocalDecisionModel, ...] = (
-    LocalDecisionModel("kev-4b", "Kev-4B Artemis (Q4_K_M)", "llama", "kev-4b-artemis-q4_k_m.gguf", port=8010, min_vram_gb=3.2),
-    LocalDecisionModel("kev-9b", "Kev-9B (Q4_K_M)", "llama", "kev-9b-q4_k_m.gguf", port=8010, context=8192, min_vram_gb=6.0),
-    LocalDecisionModel("kev-27b", "Kev-27B (Q4_K_M)", "llama", "kev-27b-q4_k_m.gguf", port=8010, context=4096, min_vram_gb=16.0),
+    LocalDecisionModel(
+        "kev-4b",
+        "Kev-4B Artemis (Q4_K_M)",
+        "llama",
+        "kev-4b-artemis-q4_k_m.gguf",
+        port=8010,
+        min_vram_gb=3.2,
+        repo="turintech/Kev-4B-Artemis-GGUF",
+        repo_file="Kev-4B-Artemis-Q4_K_M.gguf",
+    ),
+    LocalDecisionModel(
+        "kev-9b",
+        "Kev-9B (Q4_K_M)",
+        "llama",
+        "kev-9b-q4_k_m.gguf",
+        port=8010,
+        context=8192,
+        min_vram_gb=6.0,
+        repo="ggml-org/Kev-9B-GGUF",
+        repo_file="Kev-9B-Q4_K_M.gguf",
+    ),
+    LocalDecisionModel(
+        "kev-27b",
+        "Kev-27B (Q4_K_M)",
+        "llama",
+        "kev-27b-q4_k_m.gguf",
+        port=8010,
+        context=4096,
+        min_vram_gb=16.0,
+        repo="mradermacher/kev-27b-GGUF",
+        repo_file="kev-27b.Q4_K_M.gguf",
+    ),
     LocalDecisionModel(
         "kev-0.8b",
         "Kev-0.8B (kev.serve)",

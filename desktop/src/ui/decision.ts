@@ -299,11 +299,37 @@ function renderLocal(): void {
       if (stats) row.append(stats);
 
       if (!model.downloaded) {
-        const note = el('p', 'field__help', `Not downloaded yet: ${model.filename || 'no file name'}. Find it on Hugging Face below and download it into the Kev folder.`);
+        const note = el(
+          'p',
+          'field__help',
+          `Not downloaded yet: ${model.filename || 'no file name'}.${model.repo ? ` Download it from ${model.repo}, or find it on Hugging Face below.` : ' Find it on Hugging Face below and download it into the Kev folder.'}`,
+        );
         row.append(note);
       }
 
+      // The row's own download: progress bar and percentage while it runs, the error if it failed.
+      const active = model.repo ? downloads.find((item) => item.repo === model.repo && item.filename === model.repo_file) : undefined;
+      if (active && (active.state === 'starting' || active.state === 'downloading')) {
+        const share = active.total ? Math.min(100, Math.round((active.done * 100) / active.total)) : 0;
+        const bar = el('progress', 'dp__bar');
+        bar.max = 100;
+        bar.value = share;
+        row.append(bar);
+        row.append(
+          el('p', 'field__help dp__pct', active.total ? `${share}% — ${bytes(active.done)} of ${bytes(active.total)}` : `${bytes(active.done)} downloaded`),
+        );
+      } else if (active && active.state === 'error') {
+        row.append(el('p', 'field__help dp__pct', active.error || 'The download failed.'));
+      }
+
       const actions = el('span', 'dp__actions');
+      if (!model.downloaded && model.repo && model.repo_file && !(active && (active.state === 'starting' || active.state === 'downloading'))) {
+        const fetch = el('button', 'btn btn--small', active && active.state === 'error' ? 'Retry download' : 'Download');
+        fetch.type = 'button';
+        fetch.dataset.action = 'dp-download';
+        fetch.dataset.id = model.id;
+        actions.append(fetch);
+      }
       if (model.running) {
         const stop = el('button', 'btn btn--small', 'Stop');
         stop.type = 'button';
@@ -476,6 +502,7 @@ export function onDecisionEvent(event: EngineEvent): boolean {
     const key = `${state.repo}/${state.filename}`;
     downloads = [...downloads.filter((d) => `${d.repo}/${d.filename}` !== key), state];
     renderDownloads();
+    renderLocal(); // the model's own row shows the same bar, percentage and error
     const leafName = state.filename.split('/').pop() ?? state.filename;
     if (state.state === 'downloading' || state.state === 'starting') {
       const share = state.total ? ` ${Math.min(100, Math.round((state.done * 100) / state.total))}%` : '';
@@ -537,6 +564,12 @@ export function initDecisionTab(notify: (text: string, tone?: 'ok' | 'error' | '
       const next = [...chain];
       [next[index], next[swap]] = [next[swap], next[index]];
       void setChain(next);
+    }
+    if (action === 'dp-download') {
+      const id = target!.dataset.id ?? '';
+      api.command('kev.download', { model: id });
+      const row = local.find((model) => model.id === id);
+      say(`Downloading ${row?.label ?? id}…`);
     }
     if (action === 'dp-start') {
       api.command('kev.select', { model: target!.dataset.id ?? '' });

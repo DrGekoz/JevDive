@@ -305,6 +305,40 @@ def test_the_model_download_command_reports_a_bad_checksum_as_an_error(monkeypat
     assert list(tmp_path.iterdir()) == []
 
 
+def test_the_kev_download_command_fetches_the_model_row_gguf_under_its_own_name(monkeypatch, tmp_path):
+    body = b"GGUF" * 200
+    seen = _serve(monkeypatch, body)
+    cfg = Config(model="m", kev_models_dir=str(tmp_path))
+    shell = Shell(cfg=cfg)
+    shell.send(type="kev.download", id=1, model="kev-4b")
+    assert shell.reply_to(1)["ok"]
+    download = shell.engine.downloads["turintech/Kev-4B-Artemis-GGUF/Kev-4B-Artemis-Q4_K_M.gguf"]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and download.state not in ("error", "done", "cancelled"):
+        time.sleep(0.02)
+    assert download.state == "done", download.error
+    # the repo's own file name is not the one the supervisor looks for: it lands as the spec's
+    assert seen["url"] == "https://huggingface.co/turintech/Kev-4B-Artemis-GGUF/resolve/main/Kev-4B-Artemis-Q4_K_M.gguf"
+    assert (tmp_path / "kev-4b-artemis-q4_k_m.gguf").read_bytes() == body
+
+
+def test_a_local_model_with_no_gguf_to_download_is_refused(monkeypatch):
+    shell = Shell(cfg=Config(model="m"))
+    shell.send(type="kev.download", id=1, model="cua-s1")
+    reply = shell.reply_to(1)
+    assert not reply["ok"] and "no GGUF to download" in reply["error"]
+
+
+def test_every_local_gguf_model_offers_a_download_from_hugging_face():
+    from jevdive.kev_servers import DEFAULT_MODELS
+
+    for spec in DEFAULT_MODELS:
+        if spec.kind == "llama":
+            assert spec.repo and spec.repo_file and spec.filename, spec.id
+        else:
+            assert not spec.repo_file, spec.id
+
+
 # -- keys --------------------------------------------------------------------
 
 
