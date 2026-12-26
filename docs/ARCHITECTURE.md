@@ -578,10 +578,25 @@ Voice & STT tab. While the sidecar runs, `Engine._stt_running()` keeps the in-pr
 ### The bar takes typing when the microphone is off
 
 `main.ts` tracks `barListening` from `recording` events. While listening, the bar is shown
-`showInactive()` and hides on blur or after 12 s idle, as before. With the microphone off it shows
-with focus (`bar.show()`), the renderer reveals the `.ask__type` text box and Enter sends
-`task.run {text}` - the same command the recorder path uses. Blur and the linger timer only retract a
-voice-driven bar, so a typed task is never hidden mid-typing.
+`showInactive()`, so the user's app keeps the keyboard. With the microphone off it shows with
+focus (`bar.show()`), the renderer reveals the `.ask__type` text box and Enter sends
+`task.run {text}` - the same command the recorder path uses.
+
+### Click away hides the bar, drag it to move it
+
+`bar.on('blur')` hides the bar in `idle` and `done` after the 600 ms `BLUR_GRACE_MS` (a screenshot
+tool takes focus before it captures), whoever has the microphone - so clicking anywhere off the bar
+puts it away. `working` (the pill) and `confirm` (the Allow gate) never hide on blur. The bar also
+retracts itself after the 12 s `BAR_LINGER_MS` when idle or done.
+
+Dragging the card moves the window: `bar.ts` captures the pointer on `.bar` (never on a `button`,
+`input` or `textarea`), and once the press travels 3 px it sends `bar:drag-start {x, y}` with the
+cursor's screen point; `dragBar` polls `screen.getCursorScreenPoint()` every 16 ms and calls
+`bar.setPosition`, `bar:drag-end` writes `bar-position.json` under `userData`. `layoutBar` places
+every size (card and pill) through `barSpot`, which uses that remembered corner clamped into the
+nearest display's work area, else the default centred / 18% height spot. The gear and the logo in
+the bar are the same art as the app icon: `.icon-btn` paints `currentColor`, pure white under
+`:root[data-theme='night']`, and `.ask__logo` is the transparent keycap `logo.png`.
 
 ### Magnitude load progress
 

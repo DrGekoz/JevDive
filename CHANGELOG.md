@@ -3,6 +3,26 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.12 - 2026-12-26
+
+### Added
+
+* **Click away hides the bar.** `bar.on('blur')` now hides the bar in `idle` and `done` whoever has
+  the microphone (it used to only retract the voice-driven one, so a typed bar stayed up). The
+  working pill and the Allow gate never hide on blur, and the 600 ms grace still lets a screenshot
+  tool take focus first.
+* **Drag the bar to move it.** Press the card (not a button or the text box), move 3 px and the
+  window follows the cursor - the same pointer-drag the beacon uses. The spot is saved to
+  `bar-position.json` under `userData` and reused for both the card and the pill, clamped into the
+  work area of the display it was left on.
+
+### Fixed
+
+* **The settings cog in the bar.** The old path was a mangled gear that read as skewed and clipped;
+  it is now a clean 19 px gear (`fill-rule="evenodd"` so the centre is a round hole) painted in
+  `currentColor`, pure white on the night bar and ink on the paper one.
+* **The bar's logo** is the transparent keycap `logo.png` - no tile behind it.
+
 ## 0.9.11 - 2026-12-26
 
 ### Added

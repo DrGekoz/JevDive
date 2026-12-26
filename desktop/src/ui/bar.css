@@ -136,16 +136,30 @@ body.bar-page {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: var(--muted);
+  color: var(--ink);
   transition:
     background-color var(--dur-micro) var(--ease-out),
     color var(--dur-micro) var(--ease-out),
     transform var(--dur-micro) var(--ease-out);
 }
 
+/* the gear is pure white on the night card; the paper theme keeps it ink so it stays visible */
+:root[data-theme='night'] .icon-btn {
+  color: #fff;
+}
+
+.icon-btn svg {
+  display: block;
+  flex: none;
+}
+
 .icon-btn:hover {
   background: var(--paper-2);
   color: var(--ink);
+}
+
+:root[data-theme='night'] .icon-btn:hover {
+  color: #fff;
 }
 
 .icon-btn:active {

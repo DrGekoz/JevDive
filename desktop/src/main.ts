@@ -234,6 +234,60 @@ function createBeacon(): void {
   });
 }
 
+// -- where the bar sits ------------------------------------------------------------
+
+const BAR_PLACE = () => path.join(app.getPath('userData'), 'bar-position.json'); // lazy: only after ready
+let barPlace: { x: number; y: number } | null = null; // the corner the user last dragged the bar to
+let barDragTimer: NodeJS.Timeout | undefined;
+let barDragOffset = { x: 0, y: 0 };
+
+/** The remembered corner, kept inside a display that still exists. */
+function barPlaceLoad(): { x: number; y: number } | null {
+  try {
+    const saved = JSON.parse(fs.readFileSync(BAR_PLACE(), 'utf8')) as { x?: number; y?: number };
+    if (typeof saved.x !== 'number' || typeof saved.y !== 'number') return null;
+    return { x: Math.round(saved.x), y: Math.round(saved.y) };
+  } catch {
+    return null; // never dragged, or the file went missing: the default place stands
+  }
+}
+
+/** Where the bar goes: the place it was dragged to, else the default spot the caller asks for. */
+function barSpot(size: { width: number; height: number }, fallback: { x: number; y: number }): { x: number; y: number } {
+  if (!barPlace) return fallback;
+  const area = screen.getDisplayNearestPoint(barPlace).workArea;
+  const x = Math.min(Math.max(barPlace.x, area.x), area.x + area.width - size.width);
+  const y = Math.min(Math.max(barPlace.y, area.y), area.y + area.height - size.height);
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+// Drag the bar by its card: the main process follows the cursor and remembers where it was left.
+function dragBar(pointer: { x?: number; y?: number }): void {
+  if (!bar || barDragTimer) return;
+  const cursor = screen.getCursorScreenPoint();
+  const at = bar.getBounds();
+  const start = typeof pointer.x === 'number' && typeof pointer.y === 'number' ? { x: pointer.x, y: pointer.y } : cursor;
+  barDragOffset = { x: start.x - at.x, y: start.y - at.y };
+  barDragTimer = setInterval(() => {
+    if (!bar || bar.isDestroyed()) return stopBarDrag();
+    const now = screen.getCursorScreenPoint();
+    bar.setPosition(Math.round(now.x - barDragOffset.x), Math.round(now.y - barDragOffset.y));
+  }, 16);
+}
+
+function stopBarDrag(): void {
+  if (barDragTimer) clearInterval(barDragTimer);
+  barDragTimer = undefined;
+  if (!bar || bar.isDestroyed()) return;
+  const at = bar.getBounds();
+  barPlace = { x: at.x, y: at.y };
+  try {
+    fs.writeFileSync(BAR_PLACE(), JSON.stringify(barPlace));
+  } catch {
+    // A read-only userData folder only costs us the remembered place.
+  }
+}
+
 function createBar(): void {
   bar = create(
     {
@@ -257,13 +311,14 @@ function createBar(): void {
     if (!quitting) createBar(); // however it went, JevDive keeps its bar until Quit
   });
   bar.on('blur', () => {
-    // Only a voice-driven bar steps aside on blur; a bar with the microphone off is where a task is typed.
-    if (!(barListening && (barMode === 'idle' || barMode === 'done'))) return;
+    // Clicking anywhere off the bar hides it: it is a summons, not a window to leave lying around.
+    // A running task (the pill) and the Allow gate keep their place; nothing else survives the click away.
+    if (barMode === 'working' || barMode === 'confirm') return;
     // A screenshot tool takes the focus before it captures, so the bar waits a moment before stepping aside.
     clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
       blurTimer = undefined;
-      if (barListening && (barMode === 'idle' || barMode === 'done') && bar && !bar.isFocused()) bar.hide();
+      if ((barMode === 'idle' || barMode === 'done') && bar && !bar.isFocused()) bar.hide();
     }, BLUR_GRACE_MS);
   });
   bar.on('focus', () => clearTimeout(blurTimer));
@@ -303,8 +358,10 @@ function layoutBar(mode: BarMode, height: number): void {
     bar.setBounds({
       width: PILL.width,
       height: PILL.height,
-      x: Math.round(area.x + (area.width - PILL.width) / 2),
-      y: area.y + area.height - PILL.height - 12,
+      ...barSpot(
+        { width: PILL.width, height: PILL.height },
+        { x: Math.round(area.x + (area.width - PILL.width) / 2), y: area.y + area.height - PILL.height - 12 },
+      ),
     });
     if (!bar.isVisible()) bar.showInactive();
     return;
@@ -314,8 +371,10 @@ function layoutBar(mode: BarMode, height: number): void {
   bar.setBounds({
     width: BAR_WIDTH,
     height: h,
-    x: Math.round(area.x + (area.width - BAR_WIDTH) / 2),
-    y: Math.round(area.y + area.height * 0.18),
+    ...barSpot(
+      { width: BAR_WIDTH, height: h },
+      { x: Math.round(area.x + (area.width - BAR_WIDTH) / 2), y: Math.round(area.y + area.height * 0.18) },
+    ),
   });
   if (mode === 'confirm' || mode === 'done') {
     bar.show();
@@ -536,6 +595,8 @@ function listen(): void {
     if (action === 'updates:close') updatesWindow?.close();
     if (action === 'beacon:drag-start' && event.sender === beacon?.webContents) dragBeacon(data);
     if (action === 'beacon:drag-end') stopBeaconDrag();
+    if (action === 'bar:drag-start' && event.sender === bar?.webContents) dragBar(data);
+    if (action === 'bar:drag-end' && event.sender === bar?.webContents) stopBarDrag();
   });
 }
 
@@ -553,6 +614,7 @@ void app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
   listen();
+  barPlace = barPlaceLoad(); // the bar opens where it was last dragged to, if it ever was
   createOverlay();
   createBar();
   createBeacon();

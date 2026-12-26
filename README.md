@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.11-12100e">
+  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.12-12100e">
 </p>
 
 ---
@@ -75,7 +75,7 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 
 ## Stats
 
-**JevDive itself** (v0.9.11, `git rev-list --count HEAD` = 49 commits, 11 tagged releases):
+**JevDive itself** (v0.9.12, `git rev-list --count HEAD` = 49 commits, 11 tagged releases):
 
 | | |
 | --- | --- |
@@ -115,6 +115,9 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 - Opening an app waits for the window it launched and brings it to the front before anything is typed into it - a launch started from the background lands behind the focused window - and says so when nothing came forward or the window opened on another monitor.
 - Reads the controls of the app in front through Windows UI Automation (password fields excluded) and builds the closed candidate table from them; a packaged (UWP) app such as Calculator is read through its own window inside the ApplicationFrameHost frame.
 - Verifies each action from a fresh observation instead of assuming it landed.
+- The bar steps aside the moment you click anywhere off it (a running task's pill and the Allow
+  gate stay put), and you can drag it by its card to wherever you want it - it remembers that spot
+  in `bar-position.json`, clamped to whichever display it was left on.
 - Draws on a transparent overlay: circles, boxes, arrows, labels, captions.
 - Picks up the active window and selected text when summoned.
 - Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**.
@@ -183,7 +186,8 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 | **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 | **v0.9.0** | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
-| **v0.9.11** (this release) | 127 Modelless Actions behind a new toggle on the Decision Model tab - everyday commands (scroll, new tab, copy, window snap, volume, settings pages, sums, the time) run with no model call and anything else falls through to the chain; the working pill and its spinner are orange again instead of blue; the floating dot is the app's keycap logo, now transparent and used as the app icon and the README logo |
+| **v0.9.12** (this release) | Clicking anywhere off the bar hides it, and the bar can be dragged by its card to any spot (remembered across restarts, clamped to the display it was left on); the settings cog is redrawn as a proper upright gear and is pure white on the night bar; the bar's logo is the transparent keycap |
+| **v0.9.11** | 127 Modelless Actions behind a new toggle on the Decision Model tab - everyday commands (scroll, new tab, copy, window snap, volume, settings pages, sums, the time) run with no model call and anything else falls through to the chain; the working pill and its spinner are orange again instead of blue; the floating dot is the app's keycap logo, now transparent and used as the app icon and the README logo |
 | **v0.9.10** | A task now works on the window it names - "New tab in notepad" goes to Notepad even while JevDive's own bar holds the keyboard - and the loop is CUA first: when the accessibility tree offers nothing to act on the screenshot agent takes the task over instead of answering "I did not find anything to act on."; screenshots cover the whole virtual desktop (every monitor, not just the primary one), and Fetch models appears on every LLM provider page (Anthropic's own models endpoint, Codex and OpenCode CLIs) |
 | **v0.9.9** | The frozen engine carries the TypeSafe SDK again (a packaged install answered every decision with "the TypeSafe SDK is not installed"), the Setup footer replaces "installing..." once a component finishes, and every local decision model row has a Download button with a progress bar and percentage so Start lights up as soon as its GGUF lands |
 | **v0.9.7** | Housekeeping: the release workflow moves to Node 24 actions (no more deprecation warnings), the flaky Kev download test is held until it is listening, and the 0.9.5 changelog wording is corrected |

@@ -226,6 +226,43 @@ document.addEventListener('keydown', (event) => {
   else if (mode === 'idle' || mode === 'done') api.ui('bar:hide');
 });
 
+// -- drag the bar to move it --------------------------------------------------------
+// A press on the card (not on a control) that travels 3 px moves the window with the mouse; the
+// main process follows the cursor and remembers the spot for next time.
+const DRAG_START = 3;
+let downX = 0;
+let downY = 0;
+let dragging = false;
+
+root.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  if ((event.target as HTMLElement).closest('button, input, textarea, a')) return; // controls keep their clicks
+  downX = event.screenX;
+  downY = event.screenY;
+  dragging = false;
+  root.setPointerCapture(event.pointerId);
+});
+
+root.addEventListener('pointermove', (event) => {
+  if (!root.hasPointerCapture(event.pointerId) || dragging) return;
+  if (Math.abs(event.screenX - downX) < DRAG_START && Math.abs(event.screenY - downY) < DRAG_START) return;
+  dragging = true;
+  api.ui('bar:drag-start', { x: event.screenX, y: event.screenY });
+});
+
+function release(event: PointerEvent): void {
+  if (root.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId);
+  if (dragging) api.ui('bar:drag-end');
+  dragging = false;
+}
+
+root.addEventListener('pointerup', release);
+root.addEventListener('pointercancel', release);
+// A drag that ends outside the card still lands here.
+window.addEventListener('pointerup', (event) => {
+  if (dragging) release(event);
+});
+
 new ResizeObserver(sendLayout).observe(card);
 setListening(false);
 setMode('idle');

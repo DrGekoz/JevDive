@@ -22,6 +22,17 @@ def test_the_blurred_bar_waits_a_moment_before_hiding():
     assert "bar.on('focus', () => clearTimeout(blurTimer))" in MAIN, "refocusing must cancel the pending hide"
 
 
-def test_the_bar_only_steps_aside_for_a_voice_driven_bar():
+def test_clicking_away_hides_the_bar_whatever_the_microphone_is_doing():
+    """Clicking anywhere off the bar puts it away; a running task and the Allow gate stay put."""
     block = blur_block()
-    assert "barListening && (barMode === 'idle' || barMode === 'done')" in block
+    assert "barListening" not in block, "the microphone must no longer decide whether a click away hides the bar"
+    assert "if (barMode === 'working' || barMode === 'confirm') return;" in block
+    assert "(barMode === 'idle' || barMode === 'done') && bar && !bar.isFocused()" in block
+
+
+def test_the_bar_can_be_dragged_by_its_card():
+    assert "bar:drag-start" in MAIN and "bar:drag-end" in MAIN
+    assert "function dragBar(" in MAIN and "function stopBarDrag(" in MAIN
+    assert "BAR_PLACE()" in MAIN, "the spot it was dragged to is remembered"
+    bar_ts = (Path(__file__).resolve().parents[1] / "desktop" / "src" / "ui" / "bar.ts").read_text(encoding="utf-8")
+    assert "api.ui('bar:drag-start'" in bar_ts and "closest('button, input, textarea, a')" in bar_ts
