@@ -3,6 +3,20 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.9.8 - 2026-12-26
+
+### Fixed
+
+* **The decision model no longer falls back to OpenJev.** The default chain was Jev (TypeSafe)
+  followed by the local Kev entry, and that entry is an OpenJev-protocol adapter that announced
+  itself as `openjev` - so one Jev hiccup (a 429, a timeout) moved the task to a local server that
+  is usually not running, and the bar read "Jev failed (rate limit) - switched to OpenJev" followed
+  by "The decision model did not answer (model error)". Jev is now the whole default chain
+  (`decision_fallback = ""`); a fallback is added deliberately in the Decision Model tab's chain
+  editor.
+* The local Kev server and Cua-S1 name themselves `kev` / `cua-s1` in a failover instead of
+  reporting the OpenJev adapter class, so a switch log says which provider the user actually chose.
+
 ## 0.9.7 - 2026-12-24
 
 ### Changed

@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5a1f"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-ff5a1f">
   <img alt="Node 22" src="https://img.shields.io/badge/node-22-ff5a1f">
-  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.7-12100e">
+  <img alt="status v0.9.1" src="https://img.shields.io/badge/status-v0.9.8-12100e">
 </p>
 
 ---
@@ -177,7 +177,8 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 | **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 | **v0.9.0** | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
-| **v0.9.7** (this release) | Housekeeping: the release workflow moves to Node 24 actions (no more deprecation warnings), the flaky Kev download test is held until it is listening, and the 0.9.5 changelog wording is corrected |
+| **v0.9.7** | Housekeeping: the release workflow moves to Node 24 actions (no more deprecation warnings), the flaky Kev download test is held until it is listening, and the 0.9.5 changelog wording is corrected |
+| **v0.9.8** (this release) | The decision model stops falling back to OpenJev: Jev (TypeSafe) is the default chain on its own, a fallback is opt-in through the chain editor, and the local Kev adapter names itself Kev in the failover line |
 | **v0.9.6** | The hot bar stays in the frame while a screenshot tool takes it: a blurred bar now waits 600 ms before stepping aside instead of vanishing the instant it loses focus |
 | **v0.9.5** | Speaking captions out loud works in the installed app: the packaged engine now bundles the speaking extra (kokoro_onnx, phonemizer, espeakng_loader), so the voice installs and speaks instead of reporting "the speaking extra is not installed" |
 | **v0.9.4** | Jev with images (experimental) on the Decision Model tab - screenshots ride with each decision request and turn the LLM vision loop off; Jev uses the key saved in Settings; typed tasks in the bar when the mic is off; load progress (chip, bar, percentage, stage) for JevDive Inference models; the speech sidecar starts with the app with no Start/Stop; the local Kev model starts at launch when it is in the chain; the bar no longer hides itself mid-task |
