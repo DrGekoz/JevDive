@@ -274,8 +274,20 @@ to `Engine.write_prompt(idea)`. That runs `composer.compose(cfg, PROMPT_WRITER, 
 max_tokens=900)`: `PROMPT_WRITER` asks the chain for a single prompt an agent box can execute
 (goal, context, constraints, files, steps, acceptance criteria, verification; facts kept,
 missing details assumed rather than asked). The prompt is copied to the clipboard with
-pyperclip and emitted as `finished` - "Prompt ready and copied to your clipboard:" plus the
-text. A chain failure answers "I could not write the prompt: ..." instead of killing the loop.
+pyperclip and then typed into the app the request came from: `Engine.type_prompt` refocuses
+`context["handle"]` when one of JevDive's own windows holds the keyboard
+(`context.jevdive_in_front()`) and runs `Executor.type_text`, so the bar answers with one line
+("Prompt typed into Codex and copied to your clipboard.") instead of printing the prompt. If
+typing fails the prompt falls back into the bar answer as before. A chain failure answers
+"I could not write the prompt: ..." instead of killing the loop.
+
+### Dragging: pin the size, never `setPosition`
+
+On Windows `BrowserWindow.setPosition` on a transparent frameless window re-derives the size
+from the DPI-scaled rect and rounds it up on every call: a 40x40 beacon grew ~1.75 px per
+16 ms tick (measured 218x212 after one hold) and the bar grew on every pointer move, snapping
+back only when `layoutBar` reshaped it after release. `dragBeacon` and `barDragMove` therefore
+call `setBounds` with the size captured at drag start (`BEACON.size` / `barDragSize`).
 
 ## The Decision Model tab
 

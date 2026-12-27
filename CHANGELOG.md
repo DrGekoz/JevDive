@@ -3,6 +3,20 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.10.1 - 2026-12-27
+
+- A written prompt is typed into the app you were in. "engineer a prompt for X" / "write me a
+  prompt for X" used to print the whole prompt into the bar's answer area; now it goes to the
+  clipboard, the bar gets the keyboard back if it took it, and the prompt is typed into the window
+  the request came from. The bar answers with one line ("Prompt typed into Codex and copied to your
+  clipboard."). If the text cannot be typed the prompt still lands in the bar as before.
+- The beacon and the bar no longer swell while you drag them. `setPosition` on a transparent
+  frameless window on Windows re-derives the size from the DPI-scaled rect and rounds it up on every
+  call: the beacon's 16 ms follow loop grew it ~1.75 px per tick (a 40x40 window was measured at
+  218x212 after one hold) and the bar grew with every pointer move, snapping back only when
+  `layoutBar` ran on release. Both drags now pin the size with `setBounds`, which holds 42x42 across
+  100 ticks in the same harness.
+
 ## 0.10.0 - 2026-12-27
 
 ### Added

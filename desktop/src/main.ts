@@ -200,10 +200,17 @@ function dragBeacon(pointer: { x?: number; y?: number }): void {
   const at = beacon.getBounds();
   const start = typeof pointer.x === 'number' && typeof pointer.y === 'number' ? { x: pointer.x, y: pointer.y } : cursor;
   beaconDragOffset = { x: start.x - at.x, y: start.y - at.y };
+  // setBounds, never setPosition: on Windows setPosition re-derives the size from the DPI-scaled
+  // rect and rounds it up on every call, so a 16 ms follow loop swells the window while it is held.
+  const size = { width: at.width, height: at.height };
   beaconDragTimer = setInterval(() => {
     if (!beacon || beacon.isDestroyed()) return stopBeaconDrag();
     const now = screen.getCursorScreenPoint();
-    beacon.setPosition(Math.round(now.x - beaconDragOffset.x), Math.round(now.y - beaconDragOffset.y));
+    beacon.setBounds({
+      x: Math.round(now.x - beaconDragOffset.x),
+      y: Math.round(now.y - beaconDragOffset.y),
+      ...size,
+    });
   }, 16);
 }
 
@@ -240,6 +247,7 @@ const BAR_PLACE = () => path.join(app.getPath('userData'), 'bar-position.json');
 let barPlace: { x: number; y: number } | null = null; // the corner the user last dragged the bar to
 let barDragging = false; // the renderer has the pointer: layoutBar leaves the window where the drag put it
 let barDragOffset = { x: 0, y: 0 };
+let barDragSize = { width: BAR_WIDTH, height: BAR_HEIGHT.min };
 
 /** The remembered corner, kept inside a display that still exists. */
 function barPlaceLoad(): { x: number; y: number } | null {
@@ -270,6 +278,7 @@ function barDragStart(pointer: { x?: number; y?: number }): void {
   const at = bar.getBounds();
   const start = typeof pointer.x === 'number' && typeof pointer.y === 'number' ? { x: pointer.x, y: pointer.y } : cursor;
   barDragOffset = { x: start.x - at.x, y: start.y - at.y };
+  barDragSize = { width: at.width, height: at.height }; // pinned: setPosition alone grows the window
   barDragging = true;
 }
 
@@ -277,7 +286,11 @@ function barDragMove(pointer: { x?: number; y?: number }): void {
   if (!bar || !barDragging) return;
   const now =
     typeof pointer.x === 'number' && typeof pointer.y === 'number' ? { x: pointer.x, y: pointer.y } : screen.getCursorScreenPoint();
-  bar.setPosition(Math.round(now.x - barDragOffset.x), Math.round(now.y - barDragOffset.y));
+  bar.setBounds({
+    x: Math.round(now.x - barDragOffset.x),
+    y: Math.round(now.y - barDragOffset.y),
+    ...barDragSize,
+  });
 }
 
 function stopBarDrag(): void {

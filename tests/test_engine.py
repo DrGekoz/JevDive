@@ -1300,8 +1300,9 @@ def test_modelless_actions_are_on_by_default():
 
 
 def test_prompt_engineering_asks_the_text_chain_for_the_prompt(monkeypatch):
-    """"engineer a prompt for X": the LLM writes the prompt, the bar shows it and it is on the clipboard."""
+    """"engineer a prompt for X": the LLM writes the prompt, it is typed into the app and copied."""
     import jevdive.composer as composer
+    from jevdive.actions import Executor
 
     seen = {}
 
@@ -1313,10 +1314,14 @@ def test_prompt_engineering_asks_the_text_chain_for_the_prompt(monkeypatch):
     monkeypatch.setattr(composer, "compose", fake_compose)
     copies = []
     monkeypatch.setattr("pyperclip.copy", lambda text: copies.append(text))
+    typed = []
+    monkeypatch.setattr(Executor, "type_text", lambda self, text: typed.append(text))
+    monkeypatch.setattr("jevdive.context.jevdive_in_front", lambda: False)
     shell = Shell()
     shell.send(type="task.run", text="engineer a prompt for a login form")
     finished = shell.next("finished")
-    assert "Build a login form" in finished["answer"] and "clipboard" in finished["answer"]
+    assert typed == ["Build a login form with email and password fields."], "the prompt is typed into the app"
+    assert "Build a login form" not in finished["answer"], "the bar does not repeat the prompt"
     assert seen["context"] == "a login form" and "prompt" in seen["instruction"].lower()
     assert copies == ["Build a login form with email and password fields."]
     assert shell.client.requests == [], "prompt engineering never goes to the screenshot agent"

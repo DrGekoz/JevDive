@@ -672,12 +672,34 @@ class Engine:
                 pyperclip.copy(prompt)
             except Exception:
                 copied = False
+            typed = self.type_prompt(prompt)
             self.running = False
             self.emit({"type": "working", "on": False})
-            head = "Prompt ready and copied to your clipboard:" if copied else "Prompt ready:"
-            self.emit({"type": "finished", "answer": f"{head}\n\n{prompt}"})
+            if typed:
+                where = str(self.context.get("window") or "").strip() or "the app you were in"
+                head = f"Prompt typed into {where}" + (" and copied to your clipboard." if copied else ".")
+                self.emit({"type": "finished", "answer": head})
+            else:
+                head = "Prompt ready and copied to your clipboard:" if copied else "Prompt ready:"
+                self.emit({"type": "finished", "answer": f"{head}\n\n{prompt}"})
 
         threading.Thread(target=work, daemon=True).start()
+
+    def type_prompt(self, prompt: str) -> bool:
+        """Type a written prompt into the app the user was working in - never into JevDive's own bar."""
+        from jevdive import context as ctx
+        from jevdive.actions import Executor
+
+        try:
+            if ctx.jevdive_in_front():  # the bar took the keyboard to show the request
+                ctx.focus_handle(self.context.get("handle"))
+                time.sleep(0.15)
+            self.emit({"type": "tool", "text": f"type({len(prompt)} chars)"})
+            Executor(self.cfg.mouse_speed).type_text(prompt)
+            return True
+        except Exception as error:
+            log.info("could not type the prompt: %s", error)
+            return False
 
     def _agent_answer(self, text: str, context: dict) -> tuple[str, bool]:
         """Run the screenshot agent for one task: its answer, and whether it failed."""
