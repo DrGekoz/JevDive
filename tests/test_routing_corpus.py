@@ -5,6 +5,8 @@ A new miss becomes a row here (the ``route`` telemetry event carries kind, actio
 target, score and margin for every input).
 """
 
+import sys
+
 import pytest
 
 from jevdive import route
@@ -14,12 +16,8 @@ CFG = Config()
 
 # (utterance, kind, action id or None, target or None)
 CORPUS = [
-    ("open opera gx", "table", None, "opera gx"),
-    ("Can you open Opera GX", "table", None, "Opera GX"),
     ("new tab", "table", "tab.new", None),
     ("Make a new tab", "table", "tab.new", None),
-    ("new tab in opera gx", "table", "tab.new", "opera gx"),
-    ("make a new tab in opera gx", "table", "tab.new", "opera gx"),
     ("close tab", "table", "tab.close", None),
     ("scroll down", "table", "scroll.down", None),
     ("copy", "table", "edit.copy", None),
@@ -27,9 +25,26 @@ CORPUS = [
     ("write me a prompt for a landing page", "prompt", None, None),
 ]
 
+# App names come from the Windows Start menu, so these rows only mean anything there.
+WINDOWS_CORPUS = [
+    ("open opera gx", "table", None, "opera gx"),
+    ("Can you open Opera GX", "table", None, "Opera GX"),
+    ("new tab in opera gx", "table", "tab.new", "opera gx"),
+    ("make a new tab in opera gx", "table", "tab.new", "opera gx"),
+]
+
 
 @pytest.mark.parametrize("text,kind,action_id,target", CORPUS)
 def test_the_route_is_what_the_corpus_says(text, kind, action_id, target):
+    result = route.classify(text, CFG)
+    assert result["kind"] == kind, (text, result)
+    assert (result.get("action_id") or result.get("best_action_id")) == action_id, (text, result)
+    assert result.get("target") == target, (text, result)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="app names come from the Windows Start menu")
+@pytest.mark.parametrize("text,kind,action_id,target", WINDOWS_CORPUS)
+def test_app_routes_are_what_the_corpus_says(text, kind, action_id, target):
     result = route.classify(text, CFG)
     assert result["kind"] == kind, (text, result)
     assert (result.get("action_id") or result.get("best_action_id")) == action_id, (text, result)

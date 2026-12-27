@@ -2,6 +2,8 @@ import json
 import queue
 import time
 
+import sys
+
 import pytest
 
 from conftest import FakeClient, FakeExecutor, build_gguf, make_shot, reply, tool_call
@@ -353,6 +355,7 @@ def test_a_new_chat_warms_its_conversation():
         time.sleep(0.01)
     assert warmed == [1]  # only the system prompt: the conversation is fresh
 
+@pytest.mark.skipif(sys.platform != "win32", reason="app names come from the Windows Start menu")
 def test_simple_commands_are_answered_without_the_model():
     shell = Shell()
     shell.engine.quick = lambda text: "Opened chrome." if text == "open chrome" else None

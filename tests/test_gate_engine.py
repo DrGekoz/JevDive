@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from jevdive.decision.models import ModelScores
@@ -87,6 +89,7 @@ def test_after_ten_seconds_the_pending_sentence_is_dropped():
     assert shell.engine.gate_pending["text"] == "yes"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="app names come from the Windows Start menu")
 def test_a_forced_name_skips_the_gate_model_and_acts():
     shell = Shell()
     model = GateModel(side=0.9)  # would say side-conversation for anything else
