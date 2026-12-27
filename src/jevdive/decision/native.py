@@ -178,6 +178,9 @@ class NativeObservation:
     truncated: bool
     degraded_reason: str | None
     tree_markdown: str
+    title: str | None = None
+    selected_text: str | None = None
+    ui_tree_revision: int | None = None
 
     @property
     def partial(self) -> bool:
@@ -220,6 +223,9 @@ class NativeObservation:
             truncated=payload.get("truncated") is True or bool(payload.get("truncation_reason")),
             degraded_reason=degraded,
             tree_markdown=_string(payload.get("tree_markdown")) or "",
+            title=_string(payload.get("window_title")) or _string(payload.get("title")),
+            selected_text=_string(payload.get("selected_text")),
+            ui_tree_revision=payload.get("ui_tree_revision") if type(payload.get("ui_tree_revision")) is int else None,
         )
 
 

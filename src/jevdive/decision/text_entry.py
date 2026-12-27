@@ -17,13 +17,14 @@ from .native_roles import Platform
 _SNAPSHOT = re.compile(r"s[0-9a-f]{8}\Z")
 
 
-def _occluded(observation: NativeObservation) -> bool:
+def is_occluded(observation: NativeObservation) -> bool:
+    """Whether the driver says the Chromium accessibility tree may be stale."""
     return (observation.degraded_reason or "").startswith("chromium_occluded_possibly_stale")
 
 
 def reveal_target(observation: NativeObservation, tools: Mapping[str, Any]) -> dict[str, int] | None:
     """Arguments for an Allow-gated reveal followed by a new observation, never a write."""
-    if "bring_to_front" in tools and _occluded(observation):
+    if "bring_to_front" in tools and is_occluded(observation):
         return {"pid": observation.pid, "window_id": observation.window_id}
     return None
 
@@ -81,7 +82,7 @@ def text_entries(
     snapshot = observation.snapshot_id
     if not snapshot or not _SNAPSHOT.fullmatch(snapshot):
         return ()
-    if _occluded(observation):
+    if observation.degraded_reason:
         return ()
     tool = next((name for name in ("type_text", "set_value") if name in tools), None)
     if tool is None:

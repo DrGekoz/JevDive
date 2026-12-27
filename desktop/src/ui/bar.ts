@@ -151,8 +151,11 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
   },
   finished: (event) => {
     const text = String(event.answer ?? '');
-    answerText.textContent = text;
-    answerText.toggleAttribute('hidden', !text);
+    // A reply the engine drew on screen (annotation: text/point/box/circle/arrow) is not printed here;
+    // only annotation "none" (or none at all) lands in the bar.
+    const onScreen = Boolean(event.annotation) && event.annotation !== 'none';
+    answerText.textContent = onScreen ? '' : text;
+    answerText.toggleAttribute('hidden', !answerText.textContent);
     setMode('done');
   },
   jev_reply: (event) => {

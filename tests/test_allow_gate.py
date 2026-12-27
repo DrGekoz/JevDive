@@ -41,8 +41,11 @@ def test_custom_words_added_in_settings_work_after_save():
     assert answer_by_voice(shell, "go for", "go for it") is True
 
 
-def test_speech_heard_before_the_prompt_appeared_never_approves():
+def test_speech_heard_before_the_prompt_appeared_never_approves(monkeypatch):
     shell = Shell()
+    # The stale final can still reach normal task routing. This test exercises
+    # voice approval, so it must not run a real decision against the desktop.
+    monkeypatch.setattr(shell.engine, "run_decision", lambda msg: None)
     shell.engine._stt_event({"type": "partial", "text": "grant"})  # spoken before the prompt
     result = {}
     thread = threading.Thread(target=lambda: result.update(ok=shell.engine.ask("Press Delete")), daemon=True)

@@ -85,11 +85,11 @@ function create(options: Electron.BrowserWindowConstructorOptions, page: Page): 
     console.error(`[${page}] renderer ${details.reason}; reloading`);
     load(win, page);
   });
-  if (page !== 'settings') {
+  if (page === 'bar') {
     win.on('close', (event) => {
       if (quitting) return;
       event.preventDefault(); // Alt+F4 on the bar hides it; JevDive keeps listening
-      if (page === 'bar') win.hide();
+      win.hide();
     });
   }
   return win;

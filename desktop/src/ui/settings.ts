@@ -968,6 +968,7 @@ async function load(): Promise<void> {
   $<HTMLInputElement>('#llm_vision').checked = Boolean(config.llm_vision);
   $<HTMLInputElement>('#decision_images').checked = Boolean(config.decision_images);
   $<HTMLInputElement>('#modelless_actions').checked = config.modelless_actions !== false;
+  $<HTMLInputElement>('#annotate_answers').checked = config.annotate_answers !== false;
   await loadMicrophones(config.microphone ?? '');
   setHotkey(loaded.hotkey);
   setStopKey(config.stop_key);
@@ -1001,6 +1002,7 @@ async function save(): Promise<void> {
       llm_vision: $<HTMLInputElement>('#llm_vision').checked,
       decision_images: $<HTMLInputElement>('#decision_images').checked,
       modelless_actions: $<HTMLInputElement>('#modelless_actions').checked,
+      annotate_answers: $<HTMLInputElement>('#annotate_answers').checked,
       speaker_voice: document.querySelector<HTMLInputElement>('input[name="voice"]:checked')?.value ?? settings!.config.speaker_voice,
       instructions: $<HTMLTextAreaElement>('#instructions').value,
       microphone: microphone.value,

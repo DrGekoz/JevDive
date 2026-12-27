@@ -55,7 +55,9 @@ def sdk_error(kind: str):
 
 
 class TypingDriver(FakeDriver):
-    """FakeDriver plus the driver's type_text tool."""
+    """FakeDriver plus the driver's advertised type_text tool."""
+
+    tools = {"type_text": {}}
 
     def call(self, name, arguments=None, timeout=60.0):
         if name == "type_text":
@@ -68,9 +70,14 @@ class TypingDriver(FakeDriver):
         return [args for name, args in self.calls if name == "type_text"]
 
 
-def typing_states() -> TypingDriver:
+SUBJECT_ID = "type:ax:text_input:subject"
+
+
+def typing_states(typed_value: str = "Polite subject line") -> TypingDriver:
     before = state("s00000001", [("Edit", "Subject"), ("Button", "Send")])
-    after = state("s00000002", [("Edit", "Subject: Polite subject line"), ("Button", "Send")])
+    after = state("s00000002", [("Edit", "Subject"), ("Button", "Send")])
+    before["elements"][0]["value"] = ""
+    after["elements"][0]["value"] = typed_value
     return TypingDriver(before, after)
 
 
@@ -270,25 +277,26 @@ def test_the_type_text_candidate_composes_gates_and_types_the_text():
         return "Polite subject line"
 
     events: list[dict] = []
-    runner = DecisionRunner(driver, Scripted(picks("type-text")), on_event=events.append, compose=write, review=review)
+    runner = DecisionRunner(driver, Scripted(picks(SUBJECT_ID)), on_event=events.append, compose=write, review=review)
     result = runner.run("write a short polite email subject into the subject field", 10, 20)
 
     assert result.outcome == "verified" and result.steps == 1
     assert composed and composed[0][0] == "write a short polite email subject into the subject field"
     assert reviewed == ["Polite subject line"]  # the Allow gate saw the LLM's text
-    assert driver.typed == [{"pid": 10, "window_id": 20, "text": "Polite subject line", "delivery_mode": "background"}]
+    assert driver.typed == [{"pid": 10, "window_id": 20, "element_token": "s00000001:0",
+                              "text": "Polite subject line", "delivery_mode": "background", "literal": True}]
     assert driver.clicks == []
     phases = [e["phase"] for e in events if e["type"] == "decision"]
     assert phases == ["decided", "acting", "verified"]
-    assert result.history == [{"selected_id": "type-text", "outcome": "verified"}]
+    assert result.history == [{"selected_id": SUBJECT_ID, "outcome": "verified"}]
 
 
 def test_the_edited_text_is_what_gets_typed():
-    driver = typing_states()
+    driver = typing_states("Edited subject")
     seen: list[str] = []
     runner = DecisionRunner(
         driver,
-        Scripted(picks("type-text")),
+        Scripted(picks(SUBJECT_ID)),
         compose=lambda goal, history: "Draft subject",
         review=lambda text: (seen.append(text), "Edited subject")[1],
     )
@@ -303,7 +311,7 @@ def test_denying_the_gate_types_nothing():
     events: list[dict] = []
     runner = DecisionRunner(
         driver,
-        Scripted(picks("type-text")),
+        Scripted(picks(SUBJECT_ID)),
         on_event=events.append,
         compose=lambda goal, history: "Draft subject",
         review=lambda text: None,
@@ -387,7 +395,7 @@ def test_the_allow_gate_shows_an_editable_draft_and_returns_the_edit():
 
 
 def test_the_gate_returns_the_draft_when_approved_unchanged_and_none_when_denied():
-    # an emptied box comes back as "" and the runner keeps the draft; a denied gate is None
+    # Clearing the review box returns ""; the runner must not re-insert the draft.
     for reply, expected in (({"ok": True}, "Draft subject"), ({"ok": False}, None), ({"ok": True, "text": ""}, "")):
         events: queue.Queue = queue.Queue()
         shell_engine = engine(events)
@@ -405,7 +413,7 @@ def test_the_gate_returns_the_draft_when_approved_unchanged_and_none_when_denied
 def test_a_type_text_model_answer_that_is_too_thin_stays_on_the_provider():
     # the type-text candidate needs the same score and margin as any other candidate
     driver = typing_states()
-    weak = {"type-text": 0.5, "reobserve": 0.3, "abstain": 0.2}
+    weak = {SUBJECT_ID: 0.5, "reobserve": 0.3, "abstain": 0.2}
     model = Scripted(lambda request: ModelScores({c["id"]: weak.get(c["id"], 0.0) for c in request.candidates}, "m"))
     runner = DecisionRunner(driver, model, max_steps=1, compose=lambda goal, history: "Draft", review=lambda text: text)
     result = runner.run("write a polite subject", 10, 20)

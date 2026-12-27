@@ -291,6 +291,8 @@ class Engine:
     on_saved: Callable[[Config], Any] = lambda cfg: None  # e.g. re-register the hotkey
     quick: Callable[[str], str | None] = lambda text: None  # answers simple commands without the model
     quick_action: Callable[[Any], str | None] = lambda action: None
+    overlay: Any = None  # tools.Overlay the shell draws from; None when there is nothing to draw on
+    reader: Any = None  # elements.Reader: the controls on screen, for anchoring an annotation
     recorder: Any = None  # voice.Recorder, or None when there is no microphone support
     speaker: Any = None  # speech.Speaker, or None when the speak extra is not installed
     _speech_installing: bool = False  # a Kokoro download is in flight
@@ -557,7 +559,7 @@ class Engine:
         if self.cfg.modelless_actions and not self.cfg.confirm_all_actions:
             if kind == "table":
                 if route_result.get("answer") is not None:
-                    self.emit({"type": "finished", "answer": route_result["answer"]})
+                    self.respond(route_result["answer"])
                     return True
                 target = route_result.get("target")
                 if not route_result.get("open_app"):
@@ -573,7 +575,7 @@ class Engine:
                     if action is not None:
                         answer = self.quick_action(action)
                 if answer is not None:
-                    self.emit({"type": "finished", "answer": answer})
+                    self.respond(answer)
                     return True
             elif kind == "fuzzy":
                 # Not sure enough to run by itself: ask the decision model whether the request needs a
@@ -586,7 +588,7 @@ class Engine:
                         self._focus_route_target(route_result.get("target"))
                         answer = self.quick_action(action) or self.quick(text)
                     if answer is not None:
-                        self.emit({"type": "finished", "answer": answer})
+                        self.respond(answer)
                         return True
         # Compatibility for existing screen-answer requests until vision becomes a decision candidate.
         screen = commands.screen_request(text)
@@ -626,9 +628,10 @@ class Engine:
                 self.chat_history = (self.chat_history + [{"role": "user", "text": text}, {"role": "assistant", "text": answer}])[-24:]
             self.running = False
             self.emit({"type": "working", "on": False})
-            self.emit({"type": "finished", "answer": answer})
-            if self.speaks and answer:
+            drawn = self.respond(answer)
+            if self.speaks and answer and drawn == "none":
                 self.emit({"type": "overlay", "op": "say", "args": {"text": answer}})
+            if self.speaks and answer:
                 self.speak(answer)
 
         threading.Thread(target=work, daemon=True).start()
@@ -695,9 +698,10 @@ class Engine:
                     answer = f"I could not read the screen: {error}"
             self.running = False
             self.emit({"type": "working", "on": False})
-            self.emit({"type": "finished", "answer": answer})
-            if self.speaks and answer:
+            drawn = self.respond(answer)
+            if self.speaks and answer and drawn == "none":
                 self.emit({"type": "overlay", "op": "say", "args": {"text": answer}})
+            if self.speaks and answer:
                 self.speak(answer)
 
         threading.Thread(target=work, daemon=True).start()
@@ -721,6 +725,63 @@ class Engine:
         except Exception as error:  # no decision model: JevDive does the work itself
             log.info("prompt scope fell back to self: %s", error)
             return "self"
+
+    def answer_anchor(self, answer: str):
+        """The control or window a reply is about, in screen pixels; None when nothing on screen matches."""
+        from jevdive import annotate, elements, windows
+
+        text = str(answer or "").lower()
+        if not text:
+            return None
+        best = None
+        if self.reader is not None:
+            try:
+                screen, handle = elements.primary_screen(), self.context.get("handle")
+                listed = (self.reader.read(screen, handle) if handle else self.reader.read(screen)) or []
+            except Exception:
+                log.info("could not read the controls to anchor an annotation", exc_info=True)
+                listed = []
+            for el in listed:
+                name = str(getattr(el, "name", "") or "").strip()
+                if len(name) < 3 or name.lower() not in text:
+                    continue
+                if best is None or len(name) > len(best.name):
+                    best = el
+        if best is not None:
+            return annotate.Anchor(tuple(int(v) for v in best.rect), best.name)
+        try:
+            for window in windows.enumerate_windows():
+                title = str(window.title or "").strip()
+                if len(title) < 3:
+                    continue
+                if title.lower() in text:
+                    return annotate.Anchor((window.left, window.top, window.left + window.width,
+                                            window.top + window.height), title)
+        except Exception:
+            log.info("could not list the windows to anchor an annotation", exc_info=True)
+        return None
+
+    def respond(self, answer: str) -> str:
+        """Show a finished reply on screen as an annotation instead of printing it in the bar.
+
+        The decision model picks the style (text, point, box, circle, arrow, or none for the bar) and
+        JevDive supplies the geometry from the control or window the reply names. Returns the style used;
+        "none" means the bar prints the reply.
+        """
+        annotation = "none"
+        if self.cfg.annotate_answers and str(answer or "").strip() and self.overlay is not None:
+            try:
+                from jevdive import annotate
+
+                anchor = self.answer_anchor(answer)
+                style = annotate.decide(self.decision_provider(), answer, anchor,
+                                        str(self.context.get("window") or ""))
+                annotation = annotate.place(self.overlay, style, answer, anchor)
+            except Exception:
+                log.info("could not annotate the answer", exc_info=True)
+                annotation = "none"
+        self.emit({"type": "finished", "answer": answer, "annotation": annotation})
+        return annotation
 
     def write_prompt(self, idea: str) -> None:
         """Write what was asked for: the text itself, or a prompt for an agent when that was the ask."""
@@ -763,7 +824,7 @@ class Engine:
             if typed:
                 where = str(self.context.get("window") or "").strip() or "the app you were in"
                 head = f"Typed {written} into {where}" + (" and copied to your clipboard." if copied else ".")
-                self.emit({"type": "finished", "answer": head})
+                self.respond(head)
             elif scope == "agent":
                 head = "Prompt ready and copied to your clipboard:" if copied else "Prompt ready:"
                 self.emit({"type": "finished", "answer": f"{head}\n\n{prompt}"})
@@ -808,12 +869,13 @@ class Engine:
         answer, failed = self._agent_answer(text, context)
         self.running = False
         self.emit({"type": "working", "on": False})
-        self.emit({"type": "finished", "answer": answer})
+        drawn = self.respond(answer)
         stopped = self.agent is not None and self.agent.stop_event.is_set()
         if self.speaks and not failed and not self.running and not stopped:
             last = closing_caption(answer, self.captions)
-            if last:
+            if last and drawn == "none":
                 self.emit({"type": "overlay", "op": "say", "args": {"text": last}})
+            if last:
                 self.speak(last)
 
     @property
@@ -1778,7 +1840,7 @@ class Engine:
             raise ValueError("goal is required")
         opened = self._quick_open(goal) if self.cfg.modelless_actions else None
         if opened is not None:
-            self.emit({"type": "finished", "answer": opened})
+            self.respond(opened)
             self.speak(opened)
             return {"ok": True, "answer": opened}
         if self.decision_running:
@@ -1948,7 +2010,7 @@ class Engine:
         finally:
             self.decision_running = False
             self.emit({"type": "working", "on": False})
-            self.emit({"type": "finished", "answer": answer})
+            self.respond(answer)
 
     def compose_text(self, goal: str, history: list[dict[str, str]]) -> str:
         """The type-text candidate's text: the LLM chain writes it, nothing else."""
@@ -2531,6 +2593,8 @@ def serve() -> int:
         return agent
 
     engine = Engine(cfg, emit, make_agent)
+    engine.overlay = toolbox.overlay  # every reply is drawn on the overlay, not printed in the bar
+    engine.reader = toolbox.reader
     recall = commands.Recall()
 
     def quick(text: str) -> str | None:

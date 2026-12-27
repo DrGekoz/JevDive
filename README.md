@@ -119,6 +119,14 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
   gate stay put), and you can drag it by its card to wherever you want it - it remembers that spot
   in `bar-position.json`, clamped to whichever display it was left on.
 - Draws on a transparent overlay: circles, boxes, arrows, labels, captions.
+- One visible pointer for every click: decisions are dispatched with the driver session label, so
+  cua-driver's own agent cursor (the second drawn pointer) glides to the control the decision model
+  picked - and only ever where the decision model picked it.
+- **Annotate Answers** (toggle on the Decision Model tab, on by default): every finished reply is
+  shown on screen instead of printed in the bar. One closed-choice decision picks the style for
+  each reply - text on screen, a pointer, a box, a circle, or an arrow - and JevDive draws it
+  around the control or window the reply names (the one geometry it can see); the model picks the
+  style only, never a coordinate. Long blocks the decision marks `none` are printed in the bar.
 - Picks up the active window and selected text when summoned.
 - Review gate: send, post, pay, delete, submit and destructive shortcuts wait for **Allow**.
 - Stop any time: the shortcut again, Esc twice, or **Stop**.

@@ -311,6 +311,51 @@ pyperclip and then typed into the app the request came from: `Engine.type_prompt
 typing fails the prompt falls back into the bar answer as before. A chain failure answers
 "I could not write the prompt: ..." instead of killing the loop.
 
+### Annotated replies: the decision model picks how each answer is shown
+
+`annotate.py` is one closed-choice decision in front of every finished reply. The candidates are
+`text` (a caption on screen), `point`, `box`, `circle`, `arrow`, and `none` (draw nothing; print
+in the bar). With nothing on screen the reply is about, only `text` and `none` are offered, so a
+shape can never be chosen without an anchor. The model picks the style only: `Engine.answer_anchor`
+supplies the geometry - the control on screen whose name the reply mentions (longest name wins),
+else the window whose title it mentions - and the label is the reply's first sentence cut to 64
+characters. The model never supplies a coordinate, a size, a target or a colour.
+
+`Engine.respond(answer)` is the single exit for a reply: it anchors, decides, draws through the
+overlay (`JsonOverlay` -> overlay `annotate`/`point`/`say` events) and emits
+`{"type": "finished", "answer": ..., "annotation": <style>}`. The bar prints the text only when
+`annotation` is `none`; anything else was drawn on screen, so the bar shows no text.
+
+Fail-open: a failing or unsure decision (below 0.5), an unexplainable style id, a missing overlay,
+or an exception all fall back to `text` (the caption). Config `annotate_answers` (the **Annotate
+Answers** toggle on the Decision Model tab, default on) off restores the old behaviour - every
+reply printed in the bar.
+
+Replies that stay in the bar on purpose: a write failure, and the body of a written prompt
+(it was typed into the app or copied to the clipboard; the long text does not fit on screen).
+
+### The agent cursor: the visible pointer the decision model drives
+
+cua-driver's agent cursor is the second, drawn pointer (`cua.default` theme) that a driver session owns.
+`src/jevdive/decision/agent_cursor.py` (`AgentCursor`) shows it and keeps the session label on every
+driver call flowing through `DecisionRunner._call`:
+
+- `show()` - once per run, before the first pointer action: `start_session {session}` then
+  `set_agent_cursor_enabled {session, enabled: true}`.
+- `args_for(tool, args)` - adds `"session": "jevdive"` to any call whose tool schema takes a `session`
+  (click, double_click, right_click, drag, move_cursor, ...). A click that carries the session makes
+  the driver glide the agent cursor to the clicked control or point itself: the probe on 0.84 showed
+  `get_agent_cursor_state.position` equals the clicked control's centre (818, 366) right after a
+  session click. The model still only ever returns a candidate ID; the cursor follows the runner.
+- `move(x, y)` - explicit overlay move, always `scope: "window"` (the overlay only). `scope: "desktop"`
+  moves the user's real OS pointer and this code never sends it.
+- `hide()` - `set_agent_cursor_enabled {enabled: false}` in `run()`'s `finally`; the driver also hides
+  the cursor after 15 s idle on its own.
+
+Fail-quiet: a driver that does not advertise `start_session` / `set_agent_cursor_enabled` (tests, an
+older pin) simply gets no cursor calls and no `session` argument is invented. Keyboard-only decisions
+never touch the cursor.
+
 ### Dragging: pin the size, never `setPosition`
 
 On Windows `BrowserWindow.setPosition` on a transparent frameless window re-derives the size

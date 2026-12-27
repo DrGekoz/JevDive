@@ -130,6 +130,7 @@ export interface Settings {
     llm_vision: boolean;
     decision_images: boolean;
     modelless_actions: boolean;
+    annotate_answers: boolean;
   };
   hotkey: string;
   can_speak: boolean;

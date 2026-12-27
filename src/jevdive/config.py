@@ -87,6 +87,10 @@ class Config:
     # Modelless Actions: the everyday commands (scroll, new tab, copy, open chrome, 12 x 7...)
     # run on the spot with no model call; anything they do not match goes to the chain as usual.
     modelless_actions: bool = True
+    # Annotate Answers: every finished reply is shown on screen - a caption, a pointer, a box, a circle
+    # or an arrow around the control it is about - chosen per reply by the decision model, instead of
+    # being printed in JevDive's bar. Off: replies are printed in the bar as before.
+    annotate_answers: bool = True
     call_key: str = "<ctrl>+<shift>+<space>"  # starts and ends a call (an open session)
     voice_allow_words: str = ""  # extra words that approve a pending Allow prompt (comma-separated)
     voice_deny_words: str = ""  # extra words that refuse a pending Allow prompt (comma-separated)

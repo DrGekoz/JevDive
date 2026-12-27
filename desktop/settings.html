@@ -114,6 +114,10 @@
           <label class="check"><input id="modelless_actions" type="checkbox" /> Run everyday actions on the spot, without a model</label>
           <p class="field__help">Over 100 everyday actions run the moment you say them - scroll, zoom, new tab, copy and paste, switch apps, volume and media keys, window snapping, "press 7", "type hello", "what is 12 times 7", "what time is it". No model call, so they are instant and free. Anything more complex, or anything that does not match one of them, goes on to the decision model and the LLM chain as usual. Turn this off to send everything through the chain.</p>
 
+          <h3 class="behaviour">Annotate Answers</h3>
+          <label class="check"><input id="annotate_answers" type="checkbox" /> Show every reply on screen as an annotation instead of printing it in the bar</label>
+          <p class="field__help">Every finished reply goes through one closed-choice decision: text on screen, a pointer, a box, a circle, or an arrow pointing at the control or window the reply is about (when one on screen matches). The model picks the style only - the geometry comes from the control or window JevDive can see. When the reply is a long block that will not fit on screen, the decision picks none and it is printed in the bar. Turn this off to print every reply in the bar as before.</p>
+
           <h3 class="behaviour">Jev with images <span class="field__note">experimental</span></h3>
           <label class="check"><input id="decision_images" type="checkbox" /> Send the screenshot to Jev so it picks each action from what is on screen</label>
           <p class="field__help">Experimental. TypeSafe ships images behind its Danger Zone header (TypeSafe-Danger-Zone-Images: true), so the request format, the answers and the accuracy can change between releases. An image is billed as input tokens, so API costs go up while this is on. It turns the LLM vision loop off: the decision model reads the screen and the LLM is only used to write text and answer you.</p>

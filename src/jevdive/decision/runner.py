@@ -19,11 +19,15 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
+from . import catalogue
+from .agent_cursor import AgentCursor
+from .catalogue_args import ArgumentParser, BrowserTab, wire
 from .guard import ActionGuard, GuardRejected
 from .models import DecisionModel, DecisionRequest, DecisionResult, choose
 from .native import NativeControl, NativeObservation, element_state, eligible_controls
-from .native_roles import Platform
+from .native_roles import Platform, role_class
 from .request import REQUEST_SCHEMA_V2, RESERVED_IDS, validate_request
+from .text_entry import TextEntry, is_occluded, reveal_target, text_entries
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +37,8 @@ HISTORY_LIMIT = 8
 # not a dead end (Opera GX exposes no controls at all). IDs are fixed prefixes the
 # model cannot invent: the guard checks the selected ID against these exact rows.
 LOOK_AT_SCREEN_ID = "look-at-screen"
+REVEAL_WINDOW_ID = "reveal-window"
+LEGACY_TYPE_ID = "type-text"
 KEY_PREFIX = "key:"
 APP_PREFIX = "app:"
 MAX_KEY_CANDIDATES = 6
@@ -42,7 +48,6 @@ ACTION_VERB: Mapping[str, str] = {
     "toggle": "Toggle",
     "select": "Select",
     "open_menu": "Open menu",
-    "set_text": "Type into",
 }
 Outcome = Literal["verified", "abstained", "denied", "stopped", "error", "max_steps", "need_screen"]
 
@@ -57,6 +62,7 @@ class Candidate:
     arguments: Mapping[str, Any] = field(default_factory=dict)
     risk: frozenset[str] = frozenset()
     control: NativeControl | None = None
+    text_entry: TextEntry | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -254,6 +260,9 @@ class DecisionRunner:
         # Each phrase is resolved once per runner: the table is rebuilt every step, and a
         # Start-menu walk per phrase per step would be paid again and again.
         self._app_cache: dict[str, str | None] = {}
+        # The visible second pointer: cua-driver's session cursor. Pointer decisions carry the
+        # session label, so the driver glides the cursor to the control the model picked.
+        self.agent_cursor = AgentCursor(driver, session)
 
     def capture_screen(self) -> bytes | None:
         """The image for a look-at-screen re-ask, or None when there is nothing to capture."""
@@ -311,6 +320,11 @@ class DecisionRunner:
         return top < self.min_score or margin < self.min_margin
 
     # -- observation -------------------------------------------------------------
+
+    def _call(self, tool: str, args: Mapping[str, Any], timeout: float = 30.0) -> Any:
+        """Dispatch one driver call, with the session cursor shown for pointer actions."""
+        self.agent_cursor.prepare(tool)
+        return self.driver.call(tool, self.agent_cursor.args_for(tool, args), timeout=timeout)
 
     def observe(self, pid: int, window_id: int) -> NativeObservation:
         payload = self.driver.call(
@@ -385,21 +399,63 @@ class DecisionRunner:
                     return rows
         return rows
 
-    def candidates(self, observation: NativeObservation, window_id: int, goal: str = "") -> list[Candidate]:
-        # The rows the runner synthesises itself come off the same ceiling as the
-        # accessibility rows, so the table never grows past MAX_CANDIDATES.
-        synthetic = self._key_candidates(goal) + self._app_candidates(goal)
+    def candidates(self, observation: NativeObservation, window_id: int, goal: str = "", *,
+                   browser: BrowserTab | None = None) -> list[Candidate]:
+        tools = getattr(self.driver, "tools", None) or {}
+        synthetic = []
+        target = reveal_target(observation, tools)
+        if target is not None:
+            synthetic.append(Candidate(
+                REVEAL_WINDOW_ID, "Bring the covered window to the front and look again before acting.",
+                tool="bring_to_front", arguments=MappingProxyType(target), risk=frozenset({"foreground"}),
+            ))
+        synthetic.extend(self._key_candidates(goal) + self._app_candidates(goal))
         synthetic.append(Candidate(LOOK_AT_SCREEN_ID, "Look at the screen: capture it as an image and look again before choosing."))
-        controls = eligible_controls(observation, self.platform).controls
+
+        entries = ({entry.control.id: entry for entry in text_entries(observation, self.platform, tools)}
+                   if self.compose is not None else {})
+        if (self.compose is not None and not entries and observation.complete and not observation.truncated
+                and not observation.degraded_reason and not any(
+                    role_class(element.get("role"), self.platform) == "text_input" for element in observation.elements
+                )):
+            synthetic.append(Candidate(
+                LEGACY_TYPE_ID,
+                "Write the text the goal asks for with the LLM and type it into the already focused field.",
+            ))
+
+        # Every action, including typing and recovery, shares one ceiling. Only
+        # reobserve and abstain sit outside it. Covered AX trees may be stale.
+        synthetic = synthetic[:max(0, self.max_candidates)]
         budget = max(0, self.max_candidates - len(synthetic))
-        controls = _most_relevant(controls, goal)[:budget]
+        controls = () if is_occluded(observation) else eligible_controls(observation, self.platform).controls
+        # Keep room for a field write and its focus action ahead of fallback reads.
+        keep_ax = min(budget, 2 if entries else bool(controls))
+        band = ArgumentParser(observation, self.platform, goal, browser, self.session, target is not None).band(tools)
+        band = band[:budget - keep_ax]
+        budget -= len(band)
         rows: list[Candidate] = []
-        for control in controls:
-            verb = ACTION_VERB.get(control.action, "Act on")
+        for control in _most_relevant(controls, goal):
+            if len(rows) >= budget:
+                break
+            state = element_state(control)
+            if (entry := entries.get(control.id)) is not None:
+                rows.append(Candidate(
+                    entry.id, f"Write and enter the requested text in “{control.label}” ({state}).",
+                    tool=entry.tool, arguments=MappingProxyType(entry.target_arguments()), text_entry=entry,
+                ))
+                if len(rows) >= budget:
+                    break
+            if control.role_class == "text_input":
+                if not observation.snapshot_id or control.element_token != f"{observation.snapshot_id}:{control.element_index}":
+                    continue
+                description = f"Put the cursor in “{control.label}” ({state}); focus only, without typing."
+            else:
+                verb = ACTION_VERB.get(control.action, "Act on")
+                description = f"{verb} {control.role_class} “{control.label}” ({state})"
             rows.append(
                 Candidate(
                     id=control.id,
-                    description=f"{verb} {control.role_class} “{control.label}” ({element_state(control)})",
+                    description=description,
                     tool="click",
                     arguments={
                         "pid": observation.pid,
@@ -412,13 +468,7 @@ class DecisionRunner:
                 )
             )
         rows.extend(synthetic)
-        if self.compose is not None:
-            rows.append(
-                Candidate(
-                    "type-text",
-                    "Write the text the goal asks for with the LLM and type it into the focused field.",
-                )
-            )
+        rows.extend(Candidate(row.id, row.description, row.tool, row.arguments, row.risk, row.control) for row in band)
         rows.append(Candidate("reobserve", "Look again before acting; the current view may be stale."))
         rows.append(Candidate("abstain", "Stop without acting; nothing here matches the goal."))
         return rows
@@ -485,62 +535,128 @@ class DecisionRunner:
 
     # -- type-text: the LLM writes the literal text, the runner types it ---------
 
-    def _type_tool(self) -> str:
-        """The driver tool that types text into the focused field."""
+    def _legacy_type_tool(self) -> str | None:
+        """Compatibility path for a normal tree which has no text inputs."""
         tools = getattr(self.driver, "tools", None) or {}
-        for name in ("type_text", "type", "write_text", "set_value"):
-            if name in tools:
-                return name
-        return "type_text"
+        return next((name for name in ("type_text", "type", "write_text") if name in tools), None)
 
     def _type_text(
         self,
         goal: str,
         step: int,
         before: NativeObservation,
-        pid: int,
-        window_id: int,
+        selected: Candidate,
         history: list[dict[str, str]],
         last_model: str,
     ) -> RunResult | None:
-        """Compose the text with the LLM, gate it, type it, verify. None means keep going."""
+        """Compose, review and dispatch the guard-approved row, then read the field back."""
         assert self.compose is not None
+        selected_id = selected.id
+        entry = selected.text_entry
         try:
             text = (self.compose(goal, list(history)) or "").strip()
         except Exception as error:  # every LLM in the chain failed: the task carries on
             self._emit({"type": "decision", "step": step, "phase": "compose_failed", "detail": str(error)[:200]})
-            history.append({"selected_id": "type-text", "outcome": "failed"})
+            history.append({"selected_id": selected_id, "outcome": "failed"})
             return None
         if not text:
-            history.append({"selected_id": "type-text", "outcome": "failed"})
+            history.append({"selected_id": selected_id, "outcome": "failed"})
             return None
-        if self.review is not None:  # the Allow gate shows the text and lets the user edit it
-            edited = self.review(text)
-            if edited is None:
-                self._emit({"type": "decision", "step": step, "phase": "denied", "selected_id": "type-text"})
-                return RunResult("denied", step, "The user did not allow the text", last_model, history)
-            text = edited.strip() or text
         if self.should_stop():
             return RunResult("stopped", step, "Stopped by the user", last_model, history)
-        self._emit({"type": "decision", "step": step, "phase": "acting", "selected_id": "type-text", "tool": self._type_tool(), "text": text[:200]})
+        approved_text = self.review(text) if self.review is not None else None
+        if not approved_text or not approved_text.strip():
+            self._emit({"type": "decision", "step": step, "phase": "denied", "selected_id": selected_id})
+            return RunResult("denied", step, "The user did not allow the text", last_model, history)
+        if self.should_stop():
+            return RunResult("stopped", step, "Stopped by the user", last_model, history)
+        tool = entry.tool if entry is not None else self._legacy_type_tool()
         try:
-            self.driver.call(
-                self._type_tool(),
-                {"pid": pid, "window_id": window_id, "text": text, "delivery_mode": "background"},
-                timeout=60.0,
-            )
+            if tool is None:
+                raise GuardRejected("driver advertises no focused typing tool")
+            args = (entry.arguments(approved_text) if entry is not None else {
+                "pid": before.pid, "window_id": before.window_id, "text": approved_text, "delivery_mode": "background",
+            })
+            self._emit({"type": "decision", "step": step, "phase": "acting", "selected_id": selected_id, "tool": tool})
+            self._call(tool, args, timeout=60.0)
+            after = self.observe(before.pid, before.window_id)
+            if entry is None:
+                ok, detail = self.postcondition(before, after, selected)
+            else:
+                ok = entry.verified(after, approved_text, self.platform)
+                detail = "The selected field contains the approved text" if ok else "Could not verify the text in the selected field"
         except Exception as error:
-            self._emit({"type": "decision", "step": step, "phase": "action_failed", "selected_id": "type-text", "detail": str(error)[:200]})
-            history.append({"selected_id": "type-text", "outcome": "failed"})
+            self._emit({"type": "decision", "step": step, "phase": "action_failed", "selected_id": selected_id, "detail": str(error)[:200]})
+            history.append({"selected_id": selected_id, "outcome": "failed"})
             return None
-        after = self.observe(pid, window_id)
-        candidate = Candidate("type-text", "Typed the composed text", tool=self._type_tool())
-        ok, detail = self.postcondition(before, after, candidate)
-        self._emit({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": "type-text", "detail": detail})
-        history.append({"selected_id": "type-text", "outcome": "verified" if ok else "no_change"})
+        self._emit({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": selected_id, "detail": detail})
+        history.append({"selected_id": selected_id, "outcome": "verified" if ok else "no_change"})
         if ok:
             return RunResult("verified", step, detail, last_model, history)
         return None
+
+    # -- catalogue actions: frozen tool arguments, guarded once -----------------
+
+    def _catalogue_step(self, selected: Candidate, step: int, before: NativeObservation,
+                        browser: BrowserTab | None, history: list[dict[str, str]], model: str
+                        ) -> tuple[RunResult | None, BrowserTab | None]:
+        tool = selected.tool
+        capability = catalogue.BY_TOOL.get(tool)
+        args = wire(selected.arguments)
+        detail = "Could not verify the requested effect"
+        outcome = "no_change"
+        next_tab = None
+        try:
+            if not capability or not capability.offerable or selected.id != f"cua:{tool}":
+                raise GuardRejected("tool was not authorized by the catalogue")
+            self._emit({"type": "decision", "step": step, "phase": "acting", "selected_id": selected.id, "tool": tool})
+            data = self._call(tool, args, timeout=30.0)
+            after = self.observe(before.pid, before.window_id)
+            if tool == "get_browser_state":
+                next_tab = BrowserTab.observed(data)
+                outcome = "observed" if next_tab is not None else "no_change"
+                detail = "Observed a bound browser tab" if next_tab else "Could not bind a tab in the observed window"
+            elif tool == "browser_navigate" and browser is not None:
+                scope = {key: args[key] for key in ("target_id", "tab_id", "session") if key in args}
+                next_tab = BrowserTab.observed(self.driver.call("get_browser_state", scope, timeout=30.0), browser.tab_id)
+                normalize = lambda value: (value or "").rstrip("/")
+                if (next_tab is not None and next_tab.target_id == browser.target_id and browser.url
+                        and normalize(next_tab.url) == normalize(args["url"]) != normalize(browser.url)):
+                    outcome, detail = "verified", f"The observed browser tab navigated to {args['url']}"
+            elif tool == "clipboard_write" and "clipboard_read" in (getattr(self.driver, "tools", None) or {}):
+                readback = self.driver.call("clipboard_read", {"include_text": True, **({"session": self.session} if self.session else {})})
+                if readback.get("text") == args["text"]:
+                    outcome, detail = "verified", "The clipboard contains the requested text"
+            elif tool in {"set_value", "type_text"} and selected.control is not None:
+                if TextEntry(before, selected.control, tool).verified(after, args.get("value", args.get("text")), self.platform):
+                    outcome, detail = "verified", "The selected field contains the requested text"
+            elif selected.control is not None and selected.control.role_class == "text_input":
+                outcome, detail = "focus_attempted", "Interacted with the field; no text entry verified"
+            elif tool == "verify_state":
+                if data.get("status") == "satisfied" or data.get("verdict") == "satisfied":
+                    outcome, detail = "verified", "The requested predicate was satisfied"
+            elif tool in {"browser_prepare", "bring_to_front"}:
+                outcome, detail = "observed", "Window/browser preparation attempted; inspect again"
+            elif capability.kind == catalogue.READ or tool in {"page", "clipboard_read"}:
+                outcome, detail = "observed", "The driver returned an observation"
+                if isinstance(data.get("text"), str) and (tool == "page" or args.get("include_text")):
+                    outcome, detail = "verified", data["text"][:4000]
+                elif tool == "get_screen_size" and type(data.get("width")) is int and type(data.get("height")) is int:
+                    outcome, detail = "verified", f"Screen size: {data['width']} × {data['height']}"
+            else:
+                ok, detail = self.postcondition(before, after, selected)
+                if not ok and before.title and after.title and before.title != after.title:
+                    ok, detail = True, "The observed window title changed"
+                if not ok and tool == "set_window_frame" and before.window_bounds != after.window_bounds:
+                    ok, detail = after.window_bounds == (args["x"], args["y"], args["width"], args["height"]), "The window bounds matched the request"
+                outcome = "verified" if ok else "no_change"
+        except Exception as error:
+            outcome, detail = "failed", str(error)[:200]
+        # Observation-only evidence never completes an input goal. No raw driver
+        # payload, IDs or clipboard text are added to the model's history.
+        history.append({"selected_id": selected.id, "outcome": outcome})
+        self._emit({"type": "decision", "step": step, "phase": outcome, "selected_id": selected.id})
+        return (RunResult("verified", step, detail, model, history) if outcome == "verified" else None), next_tab
 
     # -- key and app steps: the caller's executor, the same verification ----------
 
@@ -599,6 +715,21 @@ class DecisionRunner:
         *,
         with_screen: bool = False,
     ) -> RunResult:
+        """One closed-candidate run; the session's agent cursor is hidden when it ends."""
+        try:
+            return self._run(goal, pid, window_id, history, with_screen=with_screen)
+        finally:
+            self.agent_cursor.hide()
+
+    def _run(
+        self,
+        goal: str,
+        pid: int,
+        window_id: int,
+        history: list[dict[str, str]] | None = None,
+        *,
+        with_screen: bool = False,
+    ) -> RunResult:
         """One closed-candidate run. ``with_screen`` asks with the image on every step.
 
         A ``need_screen`` result means the model asked to look at the screen: the caller
@@ -607,16 +738,28 @@ class DecisionRunner:
         history = list(history) if history else []  # a call seeds the history of the last utterance
         last_model = ""
         guard = ActionGuard()
+        invalidated_snapshots: set[str] = set()
+        pending_reveal: tuple[dict[str, str], str | None] | None = None
+        browser: BrowserTab | None = None
         for step in range(1, self.max_steps + 1):
             if self.should_stop():
                 return RunResult("stopped", step - 1, "Stopped by the user", last_model, history)
             goal = self._apply_live_goal(goal, step, history)
             started = time.monotonic()
             before = self.observe(pid, window_id)
-            # Both models pick from this table; the escalation callback gets its own list.
+            if pending_reveal is not None:
+                recovery, previous_snapshot = pending_reveal
+                recovered = bool(before.snapshot_id and before.snapshot_id != previous_snapshot and not before.degraded_reason)
+                recovery["outcome"] = "recovered" if recovered else "no_change"
+                self._emit({"type": "decision", "step": step, "phase": recovery["outcome"], "selected_id": REVEAL_WINDOW_ID})
+                pending_reveal = None
+            if before.snapshot_id in invalidated_snapshots:
+                continue  # never build a new action table from a pre-reveal token
+            # Both models pick from this table; only the runner owns executable rows.
             candidates = [
                 replace(candidate, arguments=MappingProxyType(dict(candidate.arguments)))
-                for candidate in self.candidates(before, window_id, goal)
+                for candidate in (self.candidates(before, window_id, goal, browser=browser) if browser is not None
+                                  else self.candidates(before, window_id, goal))
             ]
             wire = self.request_for(goal, before, candidates, history)
             validated = validate_request(wire)
@@ -683,7 +826,8 @@ class DecisionRunner:
                         return RunResult("stopped", step, "Stopped by the user", last_model, history)
                     try:
                         escalated_id = self.escalate(
-                            goal, before, list(candidates), [dict(row) for row in history], request.screenshot or None,
+                            goal, before, [Candidate(row.id, row.description) for row in candidates],
+                            [dict(row) for row in history], request.screenshot or None,
                         )
                     except Exception:
                         log.debug("decision escalation callback failed", exc_info=True)
@@ -728,7 +872,7 @@ class DecisionRunner:
                 selected = guard.approve(observation_id, selected_id, candidates, confirmed=confirmed)
                 executable = (
                     selected.tool is not None
-                    or (selected.id == "type-text" and self.compose is not None)
+                    or (selected.id == LEGACY_TYPE_ID and self.compose is not None)
                     or self._step_for(selected) is not None
                 )
                 if not executable:
@@ -739,8 +883,15 @@ class DecisionRunner:
                 history.append({"selected_id": selected_id, "outcome": "failed"})
                 continue
 
-            if selected.id == "type-text":
-                outcome = self._type_text(goal, step, before, pid, window_id, history, last_model)
+            if selected.id.startswith("cua:"):
+                outcome, browser = self._catalogue_step(selected, step, before, browser, history, last_model)
+                if outcome is not None:
+                    return outcome
+                continue
+            browser = None  # other actions may have changed the active tab or refs
+
+            if selected.text_entry is not None or selected.id == LEGACY_TYPE_ID:
+                outcome = self._type_text(goal, step, before, selected, history, last_model)
                 if outcome is not None:
                     return outcome
                 continue
@@ -755,10 +906,23 @@ class DecisionRunner:
 
             self._emit({"type": "decision", "step": step, "phase": "acting", "selected_id": selected.id, "tool": selected.tool})
             try:
-                self.driver.call(selected.tool, dict(selected.arguments), timeout=30.0)
+                self._call(selected.tool, dict(selected.arguments), timeout=30.0)
             except Exception as error:  # the driver refused or failed: the task carries on from a fresh look
                 self._emit({"type": "decision", "step": step, "phase": "action_failed", "selected_id": selected.id, "detail": str(error)})
                 history.append({"selected_id": selected.id, "outcome": "failed"})
+                continue
+
+            if selected.id == REVEAL_WINDOW_ID:
+                if before.snapshot_id is not None:
+                    invalidated_snapshots.add(before.snapshot_id)
+                recovery = {"selected_id": selected.id, "outcome": "reveal_attempted"}
+                history.append(recovery)
+                pending_reveal = recovery, before.snapshot_id
+                continue
+            if selected.control is not None and selected.control.role_class == "text_input":
+                # A click only attempts focus. A label change (e.g. suggestions
+                # appearing) is not evidence of focus or task completion.
+                history.append({"selected_id": selected.id, "outcome": "focus_attempted"})
                 continue
 
             after = self.observe(pid, window_id)
