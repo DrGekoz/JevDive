@@ -86,10 +86,21 @@ asks for the screenshot:
    plus Joe's instruction. The composer produces literal text only - it never acts.
 3. **Type, do not send.** The text is typed into the agent's input box and Enter is NOT pressed.
    The bar says where it went ("Typed into the second agent - say send").
-4. **Wait for the go.** A pending state holds the target handle and the text. Any affirmative
-   ("send", "go", "yeah that's good", "yes", "looks good", "ship it", typed or spoken) presses
-   Enter once. "No"/"cancel" clears it. New instructions re-compose. Silence expires the state.
-   The Enter is its own gated action and is armed only after the typed text is verified present.
-5. **Wrong box.** "You put it in the wrong agent box" re-reads the screen, finds the right box,
-   selects-all and clears what was typed there, and retypes into the correct box - never Enter
-   either, until the affirmative.
+4. **What happens next is a decision, not a phrase list.** While a reply sits typed in the box,
+   the next utterance goes to the decision model with a closed candidate table and the state
+   (the typed text, the agent's context, the instruction that produced it):
+   - `send` - Enter once ("send", "go", "yeah that's good", "looks good", or whatever else reads
+     as approval in context);
+   - `adapt` - the same prompt refactored with the new instruction ("add X as well", "make it
+     shorter", "mention the deadline") - re-compose from the original context + everything said
+     since, clear the box, retype;
+   - `retry` - a fresh attempt at the same ask ("try again", "that's not right", "do it
+     differently"), also re-composed;
+   - `cancel` - backspace the whole prompt out of the box and drop the pending state ("no",
+     "forget it", "nevermind");
+   - `wrong-box` - re-read the screen, pick the right box, clear the wrong one, retype there;
+   - `hold` - not about this reply at all: leave it typed and answer the new thing;
+   - `edit` - an explicit replacement text the user dictated.
+   The model picks the id from the table (guard-checked, no invented arguments); the composer
+   produces only the literal text for `adapt`/`retry`/`edit`. Enter is its own gated action and
+   is armed only once the typed text is verified present. Silence expires the state.
