@@ -6,6 +6,7 @@ import difflib
 import re
 
 from jevdive import apps, commands
+from jevdive.decision import catalogue
 
 
 def _normal(text: str) -> str:
@@ -33,10 +34,23 @@ def _score(text: str, phrase: str) -> float:
 # the modelless table must not run it.
 TARGET_STEPS = {"type", "paste", "click", "fill", "set", "select"}
 
+# The cua-driver capability each modelless step kind stands for. A kind with no row here, or a
+# tool the catalogue says the modelless table may not run, never runs without a decision model:
+# a new step kind added to the commands table cannot slip past this gate.
+STEP_TOOLS = {"press": "press_key", "start": "launch_app", "scroll": "scroll"}
+
 
 def target_free(steps) -> bool:
     """True when nothing in the action depends on which window or text field is focused."""
-    return not any(step and step[0] in TARGET_STEPS for step in (steps or ()))
+    for step in steps or ():
+        if not step:
+            continue
+        if step[0] in TARGET_STEPS:
+            return False
+        tool = STEP_TOOLS.get(step[0])
+        if tool is None or not catalogue.BY_TOOL[tool].modelless:
+            return False
+    return True
 
 
 def classify(text: str, cfg) -> dict:
@@ -45,6 +59,10 @@ def classify(text: str, cfg) -> dict:
               "score": 0.0, "margin": 0.0, "candidates": []}
     if (idea := commands.prompt_request(text)) is not None:
         return {**result, "kind": "prompt", "idea": idea}
+    fact = commands.screen_facts(text)
+    if fact is not None:
+        # A read-only fact from the catalogue's modelless read tools: no model, no action.
+        return {**result, "kind": "table", "answer": fact, "score": 1.0, "margin": 1.0}
     if (chat := commands.chat_request(text)) is not None:
         return {**result, "kind": "chat", "text": chat}
     clean = commands._clean(text)

@@ -265,6 +265,36 @@ idea as airglide's exact commands (`castor639/airglide`), widened to 142 actions
   decision model and the LLM chain. On: anything the table does not match falls through to
   the decision loop, then the screenshot agent, exactly as before.
 
+### The cua-driver catalogue: every endpoint, classified once
+
+`decision/catalogue.py` lists all 60 tools the pinned `cua-driver` reports (the
+`tools/list` snapshot is in `decision/driver_tools.json`, taken with `mcp --legacy-mcp`),
+with a kind (`read`, `input`, `window`, `browser`, `files`, `admin`, `batch`), what the
+utterance or observation must supply (`needs`), whether the modelless table may run it, and
+whether a decision model may ever pick it. `parity()`/`unknown()` compare a live or snapshot
+tool list against the catalogue: a tool the driver gains later has no row, so it is *unknown
+and unusable* until it is classified, and `tests/test_decision_catalogue.py` fails on drift.
+60 of 60 are classified: 39 offerable, 10 modelless, 21 withheld with a reason.
+
+Withheld from every model (still catalogued, never offered): `run_script`, `run_steps` (a
+batch would bypass the per-action guard), `get_config`/`set_config`, session lifecycle
+(`start_session`, `end_session`, `get_session`, `list_sessions`), the agent-cursor tools,
+`move_cursor`, recording (`start_recording`, `stop_recording`, `get_recording_state`),
+`install_extension`, `check_for_update`, `health_report`, `debug_window_info`.
+
+Offerable rows become decision candidates as `cua:<tool>`: the model returns the id, and
+JevDive supplies every argument (observation values or a deterministic parse of the
+utterance). A row is only offered when all its `needs` can be grounded right now, so
+`browser_download` and `browser_set_input_files` never appear unless the user spoke the
+directory or files. The same candidate list feeds the first pass, the screenshot re-ask and
+the LLM escalation, so escalation never invents a tool the first pass could not have chosen.
+
+The modelless table is gated by the same catalogue: `route.STEP_TOOLS` maps each command
+step kind to the capability it stands for (`press -> press_key`, `start -> launch_app`,
+`scroll -> scroll`), and `route.target_free` refuses any step whose kind has no row or whose
+capability is not `modelless`. A target step (`type`, `paste`, `click`, `fill`, `set`,
+`select`) always goes to the decision loop.
+
 ### Prompt engineering: the one command that asks the LLM for a prompt
 
 `commands.prompt_request(text)` picks the idea out of `engineer a prompt for X`, `write me a

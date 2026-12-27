@@ -556,6 +556,9 @@ class Engine:
             return True
         if self.cfg.modelless_actions and not self.cfg.confirm_all_actions:
             if kind == "table":
+                if route_result.get("answer") is not None:
+                    self.emit({"type": "finished", "answer": route_result["answer"]})
+                    return True
                 target = route_result.get("target")
                 if not route_result.get("open_app"):
                     self._focus_route_target(target)

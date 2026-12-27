@@ -481,6 +481,42 @@ def answer(text: str) -> Command | None:
     return None
 
 
+def screen_facts(text: str) -> str | None:
+    """Read-only questions answered from the catalogue's modelless read tools (no model, no action)."""
+    said = _canon(TRAILING.sub("", _clean(text).rstrip(" .,!?"))).lower()
+    if re.match(r"^(?:what(?:'s| is| are)|tell me|give me)\s+(?:my\s+|the\s+)?(?:screen|display)\s+(?:size|resolution)", said) \
+            or said in ("screen size", "screen resolution"):
+        try:
+            import pyautogui
+
+            size = pyautogui.size()
+            return f"Your screen is {size.width} x {size.height}."
+        except Exception:
+            return None
+    if re.match(r"^(?:what(?:'s| is)\s+(?:on\s+)?(?:my\s+|the\s+)?clipboard|read\s+(?:my\s+|the\s+)?clipboard"
+                r"|what did i\s+(?:just\s+)?copy)", said):
+        try:
+            import pyperclip
+
+            copied = (pyperclip.paste() or "").strip()
+        except Exception:
+            return None
+        if not copied:
+            return "Your clipboard is empty."
+        clipped = copied[:500] + ("..." if len(copied) > 500 else "")
+        return f"Clipboard: {clipped}"
+    if re.match(r"^(?:(?:what|which)\s+windows\s+(?:are\s+open|do i have(?:\s+open)?|do i have)|list\s+(?:my\s+|the\s+)?windows)", said):
+        try:
+            from jevdive import windows
+
+            titles = [w.title for w in windows.enumerate_windows() if getattr(w, "title", "")]
+        except Exception:
+            return None
+        titles = [t for t in dict.fromkeys(titles) if t.strip()]
+        return "Open windows: " + (", ".join(titles[:12]) if titles else "none") + "."
+    return None
+
+
 def parse_or_answer(text: str) -> Command | None:
     return parse(text) or answer(text)
 
