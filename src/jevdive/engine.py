@@ -641,8 +641,18 @@ class Engine:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def prompt_scope(self, idea: str) -> str:
+        """'self' (JevDive writes the requested text) or 'agent' (a prompt for an agent to execute)."""
+        from jevdive import prompt_scope
+
+        try:
+            return prompt_scope.decide(self.decision_provider(), idea, min_confidence=self.cfg.gate_threshold)
+        except Exception as error:  # no decision model: JevDive does the work itself
+            log.info("prompt scope fell back to self: %s", error)
+            return "self"
+
     def write_prompt(self, idea: str) -> None:
-        """Prompt engineering: the text chain turns a rough idea into a full prompt to paste into an agent."""
+        """Write what was asked for: the text itself, or a prompt for an agent when that was the ask."""
         from jevdive import composer
 
         self.emit({"type": "working", "on": True})
@@ -651,9 +661,12 @@ class Engine:
 
         def work() -> None:
             try:
+                scope = self.prompt_scope(idea)
+                instruction = PROMPT_WRITER if scope == "agent" else TEXT_WRITER
+                self.emit({"type": "status", "text": "Writing the prompt for an agent" if scope == "agent" else "Writing"})
                 result = composer.compose(
                     self.cfg,
-                    PROMPT_WRITER,
+                    instruction,
                     context=idea,
                     max_tokens=900,
                     temperature=0.5,
@@ -675,12 +688,16 @@ class Engine:
             typed = self.type_prompt(prompt)
             self.running = False
             self.emit({"type": "working", "on": False})
+            written = "the prompt" if scope == "agent" else "it"
             if typed:
                 where = str(self.context.get("window") or "").strip() or "the app you were in"
-                head = f"Prompt typed into {where}" + (" and copied to your clipboard." if copied else ".")
+                head = f"Typed {written} into {where}" + (" and copied to your clipboard." if copied else ".")
                 self.emit({"type": "finished", "answer": head})
-            else:
+            elif scope == "agent":
                 head = "Prompt ready and copied to your clipboard:" if copied else "Prompt ready:"
+                self.emit({"type": "finished", "answer": f"{head}\n\n{prompt}"})
+            else:
+                head = "Ready and copied to your clipboard:" if copied else "Ready:"
                 self.emit({"type": "finished", "answer": f"{head}\n\n{prompt}"})
 
         threading.Thread(target=work, daemon=True).start()
@@ -2188,6 +2205,18 @@ PROMPT_WRITER = (
     "order, the acceptance criteria and how to verify the result. Keep every fact the user gave. Where a "
     "detail is missing, state a sensible assumption instead of asking a question. Reply with the prompt "
     "text only: no preamble, no commentary, no code fences."
+)
+
+
+# What the text chain is told when the user asked for the text itself (an image prompt, a story...).
+TEXT_WRITER = (
+    "You write exactly the text the user asked for, as the finished thing. If they ask for an "
+    "image-generation prompt, write that prompt - subject, appearance, setting, lighting, colour "
+    "palette, composition, lens or style - ready to paste into an image tool. If they ask for a "
+    "story, message, caption, email, list or description, write that. Never write instructions for "
+    "somebody else to do the job, never mention agents, tools, files or workspaces unless the user "
+    "asked for them, and never tell anyone to create a file. Reply with the text only: no preamble, "
+    "no commentary, no code fences."
 )
 
 

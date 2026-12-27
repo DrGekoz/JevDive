@@ -489,13 +489,15 @@ def parse_or_answer(text: str) -> Command | None:
 # "engineer a prompt for a login page", "write me a prompt about X", "improve this prompt: ...",
 # "prompt: ..." - the idea goes to the text chain, which writes the prompt to paste into an agent.
 PROMPT_PREFIX = re.compile(r"^(?:prompt engineer(?:ing)?|prompt|pe)\s*[:,-]\s*(?P<text>.+)$", re.I)
+PROMPT_KINDS = r"(?:image(?:[- ]generation)?|art|visual|photo|thumbnail|video|negative|text|system|short|concise|long)"
 PROMPT_SAID = re.compile(
     r"^(?:(?:engineer|write|craft|build|make|create|improve|rewrite|sharpen|polish|turn)\s+)?"
     r"(?:me\s+|up\s+)?(?:a\s+|an\s+|the\s+|my\s+|this\s+|that\s+)?"
-    r"(?:really\s+|super\s+|very\s+|detailed\s+|perfect\s+|proper\s+|solid\s+|great\s+|strong\s+|better\s+)*prompt"
+    r"(?P<kind>(?:really\s+|super\s+|very\s+|detailed\s+|perfect\s+|proper\s+|solid\s+|great\s+|strong\s+|better\s+|" + PROMPT_KINDS + r"\s+)*)prompt"
     r"(?:\s+(?:for|about|to|on|from|of|into))?\s*[:,-]?\s*(?P<text>.+)$",
     re.I,
 )
+PROMPT_CONTENT_KINDS = re.compile(r"\b(?:image|art|visual|photo|thumbnail|video|negative)\b", re.I)
 
 
 def prompt_request(text: str) -> str | None:
@@ -507,6 +509,9 @@ def prompt_request(text: str) -> str | None:
         hit = pattern.match(said)
         if hit is not None:
             idea = hit["text"].strip(" :-,")
+            kind = str(hit.groupdict().get("kind") or "").strip()
+            if kind and PROMPT_CONTENT_KINDS.search(kind) and not PROMPT_CONTENT_KINDS.search(idea):
+                idea = f"{kind} prompt for {idea}"  # "an image prompt for a cat" keeps the word image
             if idea and not re.fullmatch(r"(?:please|for me|now)", idea, re.I):
                 return idea
     return None

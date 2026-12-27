@@ -31,6 +31,7 @@ def prompt_shell(monkeypatch, typed=None, fail=None):
 
     monkeypatch.setattr(Executor, "type_text", fake_type)
     shell.engine.context = {"window": "Codex", "handle": 4242}
+    shell.engine.prompt_scope = lambda idea: "self"  # the decision model is exercised in test_prompt_scope.py
     return shell
 
 
@@ -44,7 +45,7 @@ def test_a_written_prompt_is_typed_into_the_app_not_printed_in_the_bar(monkeypat
     shell.send(type="task.run", text="write me a prompt for a mobile mechanic landing page")
     answer = answer_of(shell)
     assert typed == [PROMPT]
-    assert "typed into Codex" in answer
+    assert "typed" in answer.lower() and "into Codex" in answer
     assert "senior copywriter" not in answer  # the prompt text never lands in the bar
     assert shell.engine.running is False
 

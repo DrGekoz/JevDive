@@ -1318,11 +1318,14 @@ def test_prompt_engineering_asks_the_text_chain_for_the_prompt(monkeypatch):
     monkeypatch.setattr(Executor, "type_text", lambda self, text: typed.append(text))
     monkeypatch.setattr("jevdive.context.jevdive_in_front", lambda: False)
     shell = Shell()
+    shell.engine.prompt_scope = lambda idea: "self"  # no decision model in a unit test
     shell.send(type="task.run", text="engineer a prompt for a login form")
     finished = shell.next("finished")
     assert typed == ["Build a login form with email and password fields."], "the prompt is typed into the app"
     assert "Build a login form" not in finished["answer"], "the bar does not repeat the prompt"
-    assert seen["context"] == "a login form" and "prompt" in seen["instruction"].lower()
+    assert seen["context"] == "a login form"
+    from jevdive.engine import TEXT_WRITER
+    assert seen["instruction"] == TEXT_WRITER  # the text itself, not a brief for an agent
     assert copies == ["Build a login form with email and password fields."]
     assert shell.client.requests == [], "prompt engineering never goes to the screenshot agent"
 
