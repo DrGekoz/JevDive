@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
-from . import secrets
+from . import bridges, secrets
 from .config import PRESETS, Config
 from .decision.fallback import Switch, run_chain
 
@@ -72,12 +72,14 @@ def provider_names(cfg: Config) -> list[str]:
 def resolve_named(cfg: Config, provider: str, model: str = "") -> tuple[str, str, str]:
     """(base_url, model, api_key) for a named provider without changing the active one.
 
-    `model` is the model chosen on that provider's page (a chain entry); empty falls back to
-    the active provider's config model, the preset's default, or the loaded Magnitude model.
+    For a CLI provider, base_url is empty and api_key is the marker "cli". An empty
+    model uses the CLI's default; API providers use the preset or the loaded Magnitude model.
     """
     chosen = str(model or "").strip()
-    preset = PRESETS.get(provider)
     active = provider == (cfg.provider or "").strip().lower()
+    if provider in bridges.BACKENDS:
+        return "", chosen or (cfg.model if active else "") or "", "cli"
+    preset = PRESETS.get(provider)
     key = (
         (cfg.api_key if active else None)  # the same order as Config.resolve()
         or os.environ.get("JEVDIVE_API_KEY")
@@ -101,8 +103,9 @@ def resolve_named(cfg: Config, provider: str, model: str = "") -> tuple[str, str
 
 
 def chain_choices(cfg: Config) -> list[str]:
-    """Every name the LLM chain may hold: the presets, then the active provider if it is custom."""
+    """Every name the LLM chain may hold: API presets, vendor CLIs, then the active custom provider."""
     names = list(PRESETS)
+    names.extend(name for name in bridges.BACKENDS if name not in names)
     active = (cfg.provider or "").strip().lower()
     if active and active not in names:
         names.append(active)
@@ -128,12 +131,7 @@ def set_chain(cfg: Config, names: Iterable[str]) -> list[str]:
 
 
 def classified(error: BaseException) -> BaseException:
-    """Map an OpenAI SDK failure onto an error ``fallback.classify`` knows a reason for.
-
-    The SDK's exceptions are plain APIError subclasses, so without this a real
-    RateLimitError or APITimeoutError would come back unclassified and run_chain
-    would raise it instead of moving on to the next LLM in the chain.
-    """
+    """Map SDK and CLI failures onto errors understood by ``fallback.classify``."""
     from .decision.openjev import OpenJevError
 
     kind = type(error).__name__
@@ -146,13 +144,24 @@ def classified(error: BaseException) -> BaseException:
         return OpenJevError("http_error", f"HTTP {status} from the LLM: {error}")
     if kind.startswith("API") and kind.endswith("Error"):
         return OpenJevError("invalid_response", f"the LLM call failed: {error}")
+    if type(error) is RuntimeError:  # CLI failures are plain RuntimeErrors, not SDK errors
+        message = str(error)
+        lowered = message.lower()
+        if "not installed" in lowered:
+            return OpenJevError("setup", message)
+        if any(word in lowered for word in ("gave no answer", "timeout", "timed out")):
+            return OpenJevError("timeout", message)
+        return OpenJevError("transport", message)
     return error
 
 
 def make_client(cfg: Config, provider: str, model: str = "") -> tuple[Any, str]:
+    base, chosen, key = resolve_named(cfg, provider, model)
+    if provider in bridges.BACKENDS:
+        return bridges.TextClient(bridges.BACKENDS[provider]), chosen
+
     from openai import OpenAI
 
-    base, chosen, key = resolve_named(cfg, provider, model)
     return OpenAI(base_url=base, api_key=key, timeout=60), chosen
 
 
@@ -167,6 +176,8 @@ def compose(
     temperature: float = 0.4,
     image: str | None = None,
     model_vision: bool | None = None,
+    system: str | None = None,
+    context_label: str = "Context (do not repeat it)",
 ) -> dict:
     """Ask the LLM chain for the literal text; fail over when a provider fails.
 
@@ -206,9 +217,9 @@ def compose(
     def attempt(step: ChainEntry) -> dict:
         provider, model = step.provider, step.model
         client, model = make_client(cfg, provider, model)
-        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system or SYSTEM}]
         if context:
-            messages.append({"role": "user", "content": f"Context (do not repeat it): {context[:2000]}"})
+            messages.append({"role": "user", "content": f"{context_label}: {context[:2000]}"})
         messages.append(turn(instruction))
         started = time.perf_counter()
         extra: dict[str, Any] = {}

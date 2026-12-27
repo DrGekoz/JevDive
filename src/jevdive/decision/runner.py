@@ -5,21 +5,26 @@ a closed candidate table, ask a decision provider to pick one ID, validate the
 answer, gate risky candidates behind the Allow prompt, dispatch at most one
 driver action, then re-observe and verify the window changed.
 
-The model never sees tool names, coordinates or screenshot bytes, and its
-answer is only an ID resolved against the immutable table built before the ask.
+Neither the decision model nor the optional LLM escalation supplies executable
+arguments. Both answer with an ID from the same caller-built table.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
+from .guard import ActionGuard, GuardRejected
 from .models import DecisionModel, DecisionRequest, DecisionResult, choose
 from .native import NativeControl, NativeObservation, element_state, eligible_controls
 from .native_roles import Platform
-from .request import REQUEST_SCHEMA_V2, validate_request
+from .request import REQUEST_SCHEMA_V2, RESERVED_IDS, validate_request
+
+log = logging.getLogger(__name__)
 
 MAX_CANDIDATES = 24
 HISTORY_LIMIT = 8
@@ -149,6 +154,8 @@ class DecisionRunner:
         compose: Callable[[str, list[dict[str, str]]], str] | None = None,
         review: Callable[[str], str | None] | None = None,
         live: Callable[[], Mapping[str, Any] | None] | None = None,
+        escalate: Callable[[str, NativeObservation, list[Candidate], list[dict], bytes | None], str | None] | None = None,
+        trace: Callable[[dict], None] | None = None,
     ) -> None:
         self.driver = driver
         self.model = model
@@ -176,6 +183,16 @@ class DecisionRunner:
         # before the sentence ends; the final replaces the partial's history marker.
         self.live = live
         self._live_seq: Any = None
+        self.escalate = escalate
+        self.trace = trace
+
+    def _emit(self, event: dict) -> None:
+        if self.trace is not None:
+            try:
+                self.trace(dict(event))
+            except Exception:
+                log.debug("decision trace failed", exc_info=True)
+        self.on_event(event)
 
     # -- observation -------------------------------------------------------------
 
@@ -258,7 +275,7 @@ class DecisionRunner:
         partial = bool(update.get("partial"))
         if text != goal:
             goal = text
-            self.on_event({"type": "decision", "step": step, "phase": "goal", "goal": goal[:200], "partial": partial})
+            self._emit({"type": "decision", "step": step, "phase": "goal", "goal": goal[:200], "partial": partial})
         self._note_transcript(history, partial)
         return goal
 
@@ -303,7 +320,7 @@ class DecisionRunner:
         try:
             text = (self.compose(goal, list(history)) or "").strip()
         except Exception as error:  # every LLM in the chain failed: the task carries on
-            self.on_event({"type": "decision", "step": step, "phase": "compose_failed", "detail": str(error)[:200]})
+            self._emit({"type": "decision", "step": step, "phase": "compose_failed", "detail": str(error)[:200]})
             history.append({"selected_id": "type-text", "outcome": "failed"})
             return None
         if not text:
@@ -312,10 +329,12 @@ class DecisionRunner:
         if self.review is not None:  # the Allow gate shows the text and lets the user edit it
             edited = self.review(text)
             if edited is None:
-                self.on_event({"type": "decision", "step": step, "phase": "denied", "selected_id": "type-text"})
+                self._emit({"type": "decision", "step": step, "phase": "denied", "selected_id": "type-text"})
                 return RunResult("denied", step, "The user did not allow the text", last_model, history)
             text = edited.strip() or text
-        self.on_event({"type": "decision", "step": step, "phase": "acting", "selected_id": "type-text", "tool": self._type_tool(), "text": text[:200]})
+        if self.should_stop():
+            return RunResult("stopped", step, "Stopped by the user", last_model, history)
+        self._emit({"type": "decision", "step": step, "phase": "acting", "selected_id": "type-text", "tool": self._type_tool(), "text": text[:200]})
         try:
             self.driver.call(
                 self._type_tool(),
@@ -323,13 +342,13 @@ class DecisionRunner:
                 timeout=60.0,
             )
         except Exception as error:
-            self.on_event({"type": "decision", "step": step, "phase": "action_failed", "selected_id": "type-text", "detail": str(error)[:200]})
+            self._emit({"type": "decision", "step": step, "phase": "action_failed", "selected_id": "type-text", "detail": str(error)[:200]})
             history.append({"selected_id": "type-text", "outcome": "failed"})
             return None
         after = self.observe(pid, window_id)
         candidate = Candidate("type-text", "Typed the composed text", tool=self._type_tool())
         ok, detail = self.postcondition(before, after, candidate)
-        self.on_event({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": "type-text", "detail": detail})
+        self._emit({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": "type-text", "detail": detail})
         history.append({"selected_id": "type-text", "outcome": "verified" if ok else "no_change"})
         if ok:
             return RunResult("verified", step, detail, last_model, history)
@@ -340,27 +359,30 @@ class DecisionRunner:
     def run(self, goal: str, pid: int, window_id: int, history: list[dict[str, str]] | None = None) -> RunResult:
         history = list(history) if history else []  # a call seeds the history of the last utterance
         last_model = ""
+        guard = ActionGuard()
         for step in range(1, self.max_steps + 1):
             if self.should_stop():
                 return RunResult("stopped", step - 1, "Stopped by the user", last_model, history)
             goal = self._apply_live_goal(goal, step, history)
             started = time.monotonic()
             before = self.observe(pid, window_id)
-            candidates = self.candidates(before, window_id, goal)
+            # Both models pick from this table; the escalation callback gets its own list.
+            candidates = [
+                replace(candidate, arguments=MappingProxyType(dict(candidate.arguments)))
+                for candidate in self.candidates(before, window_id, goal)
+            ]
             wire = self.request_for(goal, before, candidates, history)
             validated = validate_request(wire)
             request = DecisionRequest.from_validated(validated)
             if self.capture is not None:
                 try:
-                    from dataclasses import replace
-
                     request = replace(request, screenshot=self.capture())
                 except Exception as error:  # no screen to show: the request goes as text, as before
-                    self.on_event({"type": "decision", "step": step, "phase": "capture_failed", "detail": str(error)[:200]})
+                    self._emit({"type": "decision", "step": step, "phase": "capture_failed", "detail": str(error)[:200]})
             decision: DecisionResult = choose(self.model, request)
             last_model = decision.model
             asked = round((time.monotonic() - started) * 1000)
-            self.on_event({
+            self._emit({
                 "type": "decision",
                 "step": step,
                 "phase": "decided",
@@ -374,22 +396,71 @@ class DecisionRunner:
                 "ms": asked,
             })
 
-            if decision.kind == "error":
-                why = f"{decision.reason} ({decision.detail})" if decision.detail else decision.reason
-                return RunResult("error", step, f"The model did not answer: {why}", last_model, history)
-            if decision.kind == "abstain":
-                return RunResult("abstained", step, "The model abstained", last_model, history)
-
-            selected = next((c for c in candidates if c.id == decision.selected_id), None)
-            if selected is None or (selected.tool is None and selected.id != "type-text"):  # reobserve, or an ID outside the table
-                history.append({"selected_id": decision.selected_id or "reobserve", "outcome": "reobserve"})
+            if decision.kind == "reobserve":
+                history.append({"selected_id": "reobserve", "outcome": "reobserve"})
                 continue
 
-            top = decision.probabilities.get(selected.id, 0.0)
-            runner_up = max((v for k, v in decision.probabilities.items() if k != selected.id), default=0.0)
-            if top < self.min_score or top - runner_up < self.min_margin:
-                self.on_event({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected.id, "score": top, "margin": top - runner_up})
-                history.append({"selected_id": selected.id, "outcome": "reobserve"})
+            selected_id = decision.selected_id or ""
+            low_confidence = False
+            if decision.kind == "selected":
+                top = decision.probabilities.get(selected_id, 0.0)
+                runner_up = max((v for k, v in decision.probabilities.items() if k != selected_id), default=0.0)
+                margin = top - runner_up
+                low_confidence = top < self.min_score or margin < self.min_margin
+                if low_confidence:
+                    self._emit({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected_id, "score": top, "margin": margin})
+                    history.append({"selected_id": selected_id, "outcome": "reobserve"})
+                    if self.escalate is None:
+                        continue  # preserve the System 1-only retry policy
+
+            if decision.kind in {"abstain", "error"} or low_confidence:
+                escalated_id = None
+                if self.escalate is not None:
+                    if self.should_stop():
+                        return RunResult("stopped", step, "Stopped by the user", last_model, history)
+                    try:
+                        escalated_id = self.escalate(
+                            goal, before, list(candidates), [dict(row) for row in history], request.screenshot or None,
+                        )
+                    except Exception:
+                        log.debug("decision escalation callback failed", exc_info=True)
+                    if self.should_stop():
+                        return RunResult("stopped", step, "Stopped by the user", last_model, history)
+                if escalated_id == "reobserve":
+                    history.append({"selected_id": "reobserve", "outcome": "reobserve"})
+                    continue
+                if isinstance(escalated_id, str) and escalated_id not in RESERVED_IDS and escalated_id in request.criteria:
+                    selected_id, last_model = escalated_id, "llm"
+                    self._emit({"type": "decision", "step": step, "phase": "escalated", "selected_id": selected_id, "model": last_model})
+                elif decision.kind == "error":
+                    why = f"{decision.reason} ({decision.detail})" if decision.detail else decision.reason
+                    return RunResult("error", step, f"The model did not answer: {why}", last_model, history)
+                else:
+                    detail = "The model abstained" if not low_confidence else "No action selected after low confidence"
+                    return RunResult("abstained", step, detail, last_model, history)
+
+            if self.should_stop():
+                return RunResult("stopped", step, "Stopped by the user", last_model, history)
+            offered = next((candidate for candidate in candidates if candidate.id == selected_id), None)
+            confirmed = False
+            if offered is not None and offered.risk:
+                description = offered.description
+                confirmed = bool(self.confirm(f"Allow JevDive to {description[0].lower() + description[1:]}?")) if self.confirm else False
+                if not confirmed:
+                    self._emit({"type": "decision", "step": step, "phase": "denied", "selected_id": selected_id, "risk": sorted(offered.risk)})
+                    return RunResult("denied", step, "The user did not allow the action", last_model, history)
+                if self.should_stop():
+                    return RunResult("stopped", step, "Stopped by the user", last_model, history)
+
+            observation_id = before.snapshot_id or request.capture_id
+            try:
+                selected = guard.approve(observation_id, selected_id, candidates, confirmed=confirmed)
+                if selected.tool is None and (selected.id != "type-text" or self.compose is None):
+                    raise GuardRejected("offered candidate is not executable")
+                guard.consume(observation_id, selected_id)
+            except GuardRejected as error:
+                self._emit({"type": "decision", "step": step, "phase": "action_failed", "selected_id": selected_id, "detail": str(error)})
+                history.append({"selected_id": selected_id, "outcome": "failed"})
                 continue
 
             if selected.id == "type-text":
@@ -398,23 +469,17 @@ class DecisionRunner:
                     return outcome
                 continue
 
-            if selected.risk:
-                allowed = bool(self.confirm(f"Allow JevDive to {selected.description[0].lower() + selected.description[1:]}?")) if self.confirm else False
-                if not allowed:
-                    self.on_event({"type": "decision", "step": step, "phase": "denied", "selected_id": selected.id, "risk": sorted(selected.risk)})
-                    return RunResult("denied", step, "The user did not allow the action", last_model, history)
-
-            self.on_event({"type": "decision", "step": step, "phase": "acting", "selected_id": selected.id, "tool": selected.tool})
+            self._emit({"type": "decision", "step": step, "phase": "acting", "selected_id": selected.id, "tool": selected.tool})
             try:
                 self.driver.call(selected.tool, dict(selected.arguments), timeout=30.0)
             except Exception as error:  # the driver refused or failed: the task carries on from a fresh look
-                self.on_event({"type": "decision", "step": step, "phase": "action_failed", "selected_id": selected.id, "detail": str(error)})
+                self._emit({"type": "decision", "step": step, "phase": "action_failed", "selected_id": selected.id, "detail": str(error)})
                 history.append({"selected_id": selected.id, "outcome": "failed"})
                 continue
 
             after = self.observe(pid, window_id)
             ok, detail = self.postcondition(before, after, selected)
-            self.on_event({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": selected.id, "detail": detail})
+            self._emit({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": selected.id, "detail": detail})
             history.append({"selected_id": selected.id, "outcome": "verified" if ok else "no_change"})
             if ok:
                 return RunResult("verified", step, detail, last_model, history)

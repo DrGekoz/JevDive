@@ -4,11 +4,15 @@
     jevdive engine       serve the desktop app (desktop/) over stdin and stdout
     jevdive init         write a default config file
     jevdive doctor       check that everything JevDive needs works
+    jevdive judge        answer bounded questions from one JSON object on stdin
+    jevdive gate         judge a proposed action from one JSON object on stdin
+    jevdive skill        print a skill that ships inside JevDive
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from jevdive import __version__
@@ -414,6 +418,60 @@ def _cmd_engine(_args) -> int:
     return serve()
 
 
+def _cmd_jev(args) -> int:
+    from jevdive import jevuse
+
+    try:
+        request = json.load(sys.stdin)
+        if not isinstance(request, dict):
+            raise ValueError("stdin must contain one JSON object")
+        state = request.get("state", "" if args.command == "gate" else None)
+        if not isinstance(state, (str, dict, list)):
+            raise ValueError("state must be a string, object, or array")
+        threshold = request.get("confidence_threshold")
+        if args.command == "judge":
+            questions = request.get("questions")
+            if not isinstance(questions, list):
+                raise ValueError("questions must be an array")
+            model = request.get("model")
+            if model is not None and not isinstance(model, str):
+                raise ValueError("model must be a string")
+            result = jevuse.judge(jevuse.backend_from_env(), state, questions, model, threshold)
+            failed = any(verdict.get("reason") == "unreachable" for verdict in result["verdicts"])
+        else:
+            result = jevuse.gate(jevuse.backend_from_env(), request.get("action"), state, threshold)
+            failed = result["reason"] == "unreachable"
+        print(json.dumps(result, allow_nan=False))
+    except (ValueError, OSError) as error:
+        print(f"jevdive {args.command}: {jevuse.redact_secrets(str(error))}", file=sys.stderr)
+        return 1
+    return 1 if failed else 0
+
+
+def _bundled_skills() -> "dict[str, object]":
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent / "data" / "skills"
+    return {path.parent.name: path for path in sorted(root.glob("*/SKILL.md"))}
+
+
+def _cmd_skill(args) -> int:
+    """Print a skill that ships inside JevDive, so a fresh machine needs no other host."""
+    skills = _bundled_skills()
+    if not skills:
+        print("jevdive: this build carries no bundled skills", file=sys.stderr)
+        return 1
+    if not args.name:
+        print("\n".join(sorted(skills)))
+        return 0
+    path = skills.get(args.name)
+    if path is None:
+        print(f"jevdive: no bundled skill named {args.name!r} (have: {', '.join(sorted(skills))})", file=sys.stderr)
+        return 1
+    print(path.read_text(encoding="utf-8"))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jevdive", description="Tell your computer what to do.")
     parser.add_argument("--version", action="version", version=f"jevdive {__version__}")
@@ -457,8 +515,25 @@ def main(argv: list[str] | None = None) -> int:
     p_setup.add_argument("action", nargs="?", choices=["status", "install"], default="status")
     p_setup.add_argument("ids", nargs="*", help="components to install (default: everything)")
 
-    args = parser.parse_args(argv)
-    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine, "setup": _cmd_setup, "decide": _cmd_decide, "gpu": _cmd_gpu, "magnitude": _cmd_magnitude}
+    sub.add_parser("judge", help="judge a batch of questions from JSON stdin",
+                   description="Read {state, questions, model?, confidence_threshold?} as one JSON object.",
+                   epilog="Exit 0 for a valid result, 1 for usage or backend failure.")
+    sub.add_parser("gate", help="judge one proposed action from JSON stdin",
+                   description="Read {action, state?, confidence_threshold?} as one JSON object.",
+                   epilog="Exit 0 for a valid result, 1 for usage or backend failure.")
+    p_skill = sub.add_parser("skill", help="print a skill that ships inside JevDive")
+    p_skill.add_argument("name", nargs="?", help="skill name (default: list them)")
+
+    raw_args = sys.argv[1:] if argv is None else argv
+    try:
+        args = parser.parse_args(raw_args)
+    except SystemExit as error:
+        if error.code == 2 and raw_args and raw_args[0] in ("judge", "gate"):
+            return 1
+        raise
+    handlers = {"run": _cmd_run, "init": _cmd_init, "doctor": _cmd_doctor, "engine": _cmd_engine,
+                "setup": _cmd_setup, "decide": _cmd_decide, "gpu": _cmd_gpu, "magnitude": _cmd_magnitude,
+                "judge": _cmd_jev, "gate": _cmd_jev, "skill": _cmd_skill}
     if args.command is None:  # the desktop app lives in desktop/ and starts the engine itself
         parser.print_help()
         return 0

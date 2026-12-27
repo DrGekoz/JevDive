@@ -23,3 +23,10 @@ JevDive is built on top of, and would not exist without, these open-source proje
                      Local speech output (ONNX runtime, streaming).
   Kev-4B Artemis GGUF  https://huggingface.co/turintech/Kev-4B-Artemis-GGUF
                      Community GGUF quantisation of Kev-4B used as the default local decision model.
+  jev-use            https://github.com/shitianfang/jev-use         MIT License
+                     The decision protocol (noul / choice / score), its escalation reasons and the
+                     routing skill. Ported to src/jevdive/jevuse.py (standalone, stdlib only) and to
+                     the Hermes plugin under integrations/hermes-plugin/jev-use.
+  CUA-JEV            https://github.com/ZJU-REAL/CUA-JEV             MIT License
+                     Reference framework for the observe -> choose -> guard -> act -> verify -> trace
+                     loop: ActionGuard (fail-closed validation) and the JSONL decision trace here.

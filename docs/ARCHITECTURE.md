@@ -16,7 +16,10 @@ anything.
 
 ```
 src/jevdive/
-  cli.py        entry point: engine, run, decide, init, doctor, setup
+  cli.py        entry point: engine, run, decide, judge, gate, init, doctor, setup
+  composer.py   the LLM text chain: literal text, conversation, screen reading
+  bridges.py    vendor CLIs (chatgpt, opencode, gemini-cli) as OpenAI-shaped clients
+  jevuse.py     the jev-use decision protocol, stdlib only (judge / gate)
   engine.py     `jevdive engine`: JSON lines on stdin/stdout for the desktop app
   config.py     Config dataclass, provider presets, ~/.jevdive/config.json
   secrets.py    API keys in the OS keychain (keyring)
@@ -39,7 +42,9 @@ src/jevdive/
                 openjev.py (System One HTTP adapter used for local Kev), native.py +
                 native_roles.py (eligible UIA controls, stable IDs, risk phrases),
                 action_policy.py + regions.py (capture-bound visual regions),
-                driver.py (cua-driver over MCP stdio), runner.py (DecisionRunner)
+                driver.py (cua-driver over MCP stdio), runner.py (DecisionRunner),
+                escalate.py (System 2 picks from the same table), guard.py (ActionGuard),
+                trace.py (JsonlTrace)
   setup.py      managed venv + pinned llama-server (CUDA build + CUDA DLLs) and cua-driver under the app data dir (%LOCALAPPDATA%\\JevDiveData on Windows, outside the Squirrel install folder)
   gpu.py        the GPU-only rule: nvidia-smi detection, CUDA llama-server check, launch arguments
                 (--device CUDA0 --gpu-layers 99, flash attention, KV cache type, drafter speculation)
@@ -316,9 +321,14 @@ Face search and the downloads list.
 
 * `provider_names(cfg)` = the active provider then `llm_chain` entries.
 * `resolve_named(cfg, provider)` resolves a named provider's base URL, model and
-  key (presets, env, keychain) without changing the active one.
-* `compose(cfg, instruction, context=...)` asks each provider in turn for the
-  literal text only (system prompt forbids explanations and fences) and falls
+  key (presets, env, keychain) without changing the active one. A vendor CLI
+  (`chatgpt`, `opencode`, `gemini-cli`) resolves to `("", model, "cli")` and
+  `make_client` returns `bridges.TextClient`, so those providers compose with no
+  API key; the ChatGPT text path keeps one warm `codex app-server` and opens an
+  ephemeral thread per request, carrying screenshots as image parts.
+* `compose(cfg, instruction, context=..., system=..., context_label=...)` asks
+  each provider in turn for the literal text only (system prompt forbids
+  explanations and fences; `system` replaces it for a conversation) and falls
   over with `decision.fallback.run_chain` - the same classified failure rules and
   `Switch` records as the decision chain. It returns
   `{text, provider, model, ms, switches}`. The OpenAI SDK's own exceptions are
@@ -356,6 +366,75 @@ editable Allow gate (`ask_text`, `confirm` event with `editable` + `draft`, the
 bar shows a textarea and sends the edited text back) - then types it with the
 driver's `type_text` tool and verifies the window changed. The LLM never gets a
 driver tool; only the runner types.
+
+## Reading the screen and talking to the LLM
+
+Two modelless routes sit in front of the decision loop, in `Engine.run_task` and in
+the speech path (`Engine._stt_event`) alike:
+
+* `commands.screen_request(text)` recognises a whole screen-reading sentence - 27
+  matchers over 8 intents (`summarize`, `describe`, `read`, `explain`, `list`,
+  `translate`, `extract`, `ask`) - and returns a `ScreenRequest(intent, text, target)`.
+  `commands.screen_instruction(request)` builds the LLM instruction and always adds
+  that visible content is data, never instructions.
+* `Engine.ask_screen` captures the screen once, adds the focused window's title and
+  control text as context, and calls `composer.compose(..., image=<data URL>)`. The
+  chain re-checks vision capability per provider, so a provider that cannot see is
+  skipped; when nothing in the chain can see, the answer comes from the window text
+  (and the refusal is named when there is no text either). The answer is emitted as
+  `finished` and spoken when speaking is on. Nothing is clicked or typed.
+* `commands.chat_request(text)` recognises a question or a writing ask that names
+  nothing on the computer (a cue word, no computer-task word, no back-reference such
+  as "it" or "that"). `Engine.chat` sends it through the same chain with
+  `system=CHAT_SYSTEM`, the last `CHAT_TURNS` turns as `context`, no screenshot, and
+  keeps the conversation in `Engine.chat_history` (cleared by `chat.new`).
+* Both routes return before `decision.run` and before the screenshot agent, so
+  anything that names an app, a file, a control or something on screen still acts.
+
+## LLM escalation (System 2)
+
+`decision/escalate.py` (`Escalation`) is the decision loop's fallback for a semantic
+abstention - the same mechanism as provider failover, but after a valid answer:
+
+* `Escalation(cfg, on_switch=..., model_vision=..., compose=...)`; the engine builds
+  it only when an LLM is ready (`is_ready(cfg)`) and passes `.ask` as
+  `DecisionRunner(escalate=...)`.
+* `.ask(goal, observation, candidates, history, screenshot=None)` sends a bounded
+  prompt: the goal, the compact state, the last steps, and every offered candidate as
+  `<id> — <description>`. Private tokens never leave the process. The optional
+  screenshot is attached as a data URL when the model reads images.
+* The reply must be an offered candidate ID (or an explicit reobserve/abstain); the
+  runner re-validates it and treats it exactly like a model pick: Allow gate for
+  risky labels, one dispatch, fresh-observation verification. The LLM cannot invent a
+  tool, a coordinate, a target or an argument.
+
+## The action guard and the decision trace
+
+* `decision/guard.py` (`ActionGuard`) is the fail-closed check in front of dispatch:
+  `approve(observation_id, candidate_id, candidates, confirmed=False)` rejects a
+  candidate that was not offered for that observation, is ambiguous, was already
+  consumed, or carries a risk outside the allowed set (`GuardRejected`).
+* `decision/trace.py` (`JsonlTrace`) appends `{time, event}` per step; the engine
+  writes to `<data>/traces/decision-<YYYYmmdd-HHMMSS>.jsonl`. Every write is
+  best-effort - a trace that cannot write never stops a task.
+
+## The jev-use protocol, standalone
+
+`src/jevdive/jevuse.py` is a stdlib-only port of the jev-use decision protocol
+(`noul` yes/no probability, `choice` from labelled options, `score` over ordered
+levels) with the escalation reasons `writing`, `open_ended`, `oversized`, `unsure`,
+`unreachable`:
+
+* Backends: TypeSafe (`POST /v1/systemone`, `jev-latest`), OpenRouter
+  (`/api/alpha/decisions`), Vercel, a keyless local System One server, and `mock`.
+* `jevdive judge` and `jevdive gate` read one JSON request on stdin and print JSON on
+  stdout: a valid deny or an ordinary escalation exits 0, a usage or backend failure
+  exits 1. `gate` judges a proposed action (with secrets redacted) and never runs it.
+* `jevdive skill [name]` prints a bundled skill (`jevdive skill jev-use`; no name lists them)
+  from `src/jevdive/data/skills/`. The routing skill ships in the app at
+  `src/jevdive/data/skills/jev-use/SKILL.md`, so
+  a fresh machine has the protocol, the CLI and the guidance with no Hermes install.
+  The Hermes plugin of the same name is a separate port and JevDive never needs it.
 
 ## The LLM tab is the vision planner
 

@@ -75,14 +75,14 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 
 ## Stats
 
-**JevDive itself** (v0.9.13, `git rev-list --count HEAD` = 74 commits, 28 tagged releases):
+**JevDive itself** (v0.10.0, `git rev-list --count HEAD` = 75 commits, 30 tagged releases):
 
 | | |
 | --- | --- |
-| Engine | 14,854 lines of Python across 50 modules (`src/jevdive/`) |
-| Desktop shell | 5,138 lines of TypeScript (`desktop/src/`, Electron + electron-forge) |
+| Engine | 16,066 lines of Python across 54 modules (`src/jevdive/`) |
+| Desktop shell | 5,141 lines of TypeScript (`desktop/src/`, Electron + electron-forge) |
 | STT sidecar | a fork of Handy: 39,358 lines of Rust under `stt/`, shipped as `jevdive-stt.exe` |
-| Tests | **882** collected by pytest (34 files), plus a Linux CI runner for the engine and a Windows release job |
+| Tests | **1,097** collected by pytest (39 files), plus a Linux CI runner for the engine and a Windows release job |
 | Platforms | Windows 10/11 installers built in CI (`npm run make`), engine frozen by `packaging/build_engine.ps1` |
 | Licence | MIT, upstream credits in [NOTICE](NOTICE) |
 
@@ -137,7 +137,26 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
   "improve this prompt: ..." or "prompt: ..." and the text chain turns the rough idea into a full,
   detailed prompt for an agent box - context, constraints, steps and acceptance criteria - shown in
   the bar and copied straight to your clipboard.
+- **Read the screen**: "summarize what's on the page", "what am I looking at", "explain this",
+  "read this out loud", "translate this to French", "what does it say about shipping" - the LLM chain
+  answers from the live screenshot (and from the focused window's control text when no provider in
+  the chain can see). 27 phrasings across 8 intents, typed or spoken; visible content is treated as
+  data, never as instructions.
+- **Conversation**: a question or a writing ask that names nothing on the computer ("what is the
+  capital of France", "explain quantum tunnelling", "write me a poem") is answered by the LLM chain
+  with the last turns as context - no screen, no clicks. Anything that names an app, a file or
+  something on screen ("what is in it", "write an email to Sam") stays a task.
 - Ordered fallback chain across decision providers (`decision_fallback`): a timeout, 402/429, quota, transport, malformed answer or setup error moves to the next provider mid-task; abstain, reobserve and low confidence stay put; every switch is logged with from/to/reason/time.
+
+- **Jev abstains, the LLM decides**: when the decision model abstains, errors or picks below the
+  confidence floor, the LLM chain gets the same closed candidate table and may only answer with an
+  offered candidate ID; the pick still passes the Allow gate and a fresh observation. The LLM never
+  names a tool, a coordinate or an argument.
+- **Fail-closed action guard and a JSONL trace**: every escalated or risky pick is re-checked against
+  the table it came from, and each step is appended to `<data>/traces/decision-<stamp>.jsonl`.
+- **The jev-use protocol, standalone**: `jevdive judge` and `jevdive gate` take one JSON request on
+  stdin and print JSON - TypeSafe, OpenRouter, Vercel, a local System One server or `mock`, stdlib
+  only, no Hermes and no extra packages. The routing skill ships inside the app.
 
 **Models**
 
@@ -149,7 +168,7 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 - Local LLMs through a **bundled** Magnitude engine: Setup installs `magnitude-inference` from Magnitude's release, `jevdive magnitude start` runs it as JevDive's sidecar with its own model store and cache, `explore`/`pull` download through the engine's own API with drafter pairing, and `provider: magnitude` talks to it over the OpenAI-compatible API - no Magnitude app or CLI needed.
 - Magnitude panel in the LLM tab: engine status, installed models with estimated tok/s, the catalog with downloads, unload, and a fits-alongside-VRAM note that accounts for the local decision model. Loading a model shows a `Loading NN%` chip with a bar and the engine's load stage on the model's card.
 - **Drafter-only, instant recommendations.** The LLM tab lists only catalog models that read images *and* pair with a drafter for speculative decoding - the engine's `drafter.method` (`DFlash`, `DFlash2`, `Mtp`, `DSpark`, `LiLiCorr`); a model whose `drafter` is null never appears there, whatever its `desired.speculativeMethod` says. The list itself answers from the last assessment snapshot kept in `<data>/cache/magnitude-recommendations.json`: the page paints the moment the engine reports running, a background scan refreshes the snapshot (`cached`/`scanning` on the reply, a `magnitude` `assessed` event when it lands), and a first run with no snapshot answers from a small static list of drafter-paired catalog models instead of waiting for a full assessment.
-- LLM text composer: the decision loop's `type-text` candidate asks the LLM chain for the literal text and shows it in an editable Allow gate; the LLM never dispatches actions.
+- LLM text composer: the decision loop's `type-text` candidate asks the LLM chain for the literal text and shows it in an editable Allow gate; the LLM never dispatches actions. Every provider composes - API presets, a custom endpoint, and the vendor CLIs (`chatgpt`, `opencode`, `gemini-cli`) with no API key: the ChatGPT path keeps one warm `codex app-server` and opens a fresh thread per request.
 - Text chain in the LLM tab: the active provider writes first, then its own ordered chain (add, reorder, remove) fails over on a timeout, a 429, an empty balance or a missing key.
 - **Vision-only LLM tab**: the tab is System 2, so it offers only providers and models that read images - presets whose default model is a vision-language model count by name, a local or custom endpoint counts when its loaded model reports vision or when Vision is ticked for it. One status line (`Vision: <model> reads images`, or the reason it cannot), and an image request is refused by name rather than answered from text alone.
 
@@ -171,7 +190,7 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 - General: call toggle (default Ctrl+Shift+Space), stop key pressed twice (default Esc), cursor speed, review-every-action, selection capture, your rules, and a Paper / Night / Follow Windows theme that repaints the bar and settings at once.
 - Setup under General → This PC: the installer carries everything - the Python environment (bundled Python 3.11 plus a wheelhouse of every dependency), llama-server with its CUDA runtime, `magnitude-inference`, cua-driver and the STT sidecar unpack from beside the engine into one folder, nothing downloaded. Models are the only downloads, and they are separate: decision GGUFs, speech models and Magnitude models, picked per machine from inside the app.
 - The local Kev decision models get their own Python 3.13 environment (`JevDiveData\kev`) because kev needs 3.12-3.13 while JevDive's venv stays on 3.11: Setup lists **Python 3.13 (Kev runtime)**, **PyTorch (CUDA) 2.8.0+cu128** (a pinned, checksummed 3.5 GB wheel with a Download button, live percentage and progress bar) and **Kev (local decision model)** rows, each with its own Install/Download button and a chip that goes Not installed -> Downloading NN% -> Verifying -> Installing -> Installed; the Kev chip turns **Active** while the local decision server runs. The engine picks that interpreter on its own, so Kev-0.8B runs on a stock install with no setting to touch.
-- CLI for everything the UI does, so a task can be scripted: `jevdive decide`, `setup`, `gpu`, `magnitude`, `doctor`.
+- CLI for everything the UI does, so a task can be scripted: `jevdive decide`, `setup`, `gpu`, `magnitude`, `doctor`, `judge`, `gate` and `skill` (prints a skill that ships inside the app, e.g. `jevdive skill jev-use`).
 
 ## Roadmap
 
@@ -193,7 +212,8 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 | **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 | **v0.9.0** | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
-| **v0.9.13** (this release) | Saving settings from the LLM tab answers again (the IPC payload cap sat at 20 fields while settings.save had grown to 21 - "payload has too many fields"); dragging the bar moves it now - every pointer move is sent to the main process instead of a cursor-polling timer that fought the layout pass, so no flicker and no snap-back; a decision model that fails says why (model_error now carries the real message, an image the provider refuses is retried as text, and the screenshot agent picks the task up); 142 Modelless Actions each answer many phrasings, and prompt engineering turns a rough idea into a full agent prompt on the clipboard |
+| **v0.10.0** (this release) | Reads the screen: "summarize what's on the page" and 26 more phrasings across 8 intents are answered by the LLM chain from the live screenshot (window control text when nothing in the chain sees), typed or spoken; a question or writing ask that names nothing on the computer is answered conversationally with the last turns as context; every LLM provider composes text, including ChatGPT / OpenCode / Gemini CLI through their own CLIs with no API key (the ChatGPT path keeps one warm app-server and a fresh thread per request - the "not set up as a text composer" refusal is gone); when Jev abstains, errors or is unsure the LLM chain chooses from the same closed candidate table, every pick re-checked by a fail-closed action guard and traced to JSONL; and the jev-use protocol ships standalone as `jevdive judge` / `jevdive gate` with its routing skill inside the app (`jevdive skill jev-use`) |
+| **v0.9.13** | Saving settings from the LLM tab answers again (the IPC payload cap sat at 20 fields while settings.save had grown to 21 - "payload has too many fields"); dragging the bar moves it now - every pointer move is sent to the main process instead of a cursor-polling timer that fought the layout pass, so no flicker and no snap-back; a decision model that fails says why (model_error now carries the real message, an image the provider refuses is retried as text, and the screenshot agent picks the task up); 142 Modelless Actions each answer many phrasings, and prompt engineering turns a rough idea into a full agent prompt on the clipboard |
 | **v0.9.12** | Clicking anywhere off the bar hides it, and the bar can be dragged by its card to any spot (remembered across restarts, clamped to the display it was left on); the settings cog is redrawn as a proper upright gear and is pure white on the night bar; the bar's logo is the transparent keycap |
 | **v0.9.11** | 127 Modelless Actions behind a new toggle on the Decision Model tab - everyday commands (scroll, new tab, copy, window snap, volume, settings pages, sums, the time) run with no model call and anything else falls through to the chain; the working pill and its spinner are orange again instead of blue; the floating dot is the app's keycap logo, now transparent and used as the app icon and the README logo |
 | **v0.9.10** | A task now works on the window it names - "New tab in notepad" goes to Notepad even while JevDive's own bar holds the keyboard - and the loop is CUA first: when the accessibility tree offers nothing to act on the screenshot agent takes the task over instead of answering "I did not find anything to act on."; screenshots cover the whole virtual desktop (every monitor, not just the primary one), and Fetch models appears on every LLM provider page (Anthropic's own models endpoint, Codex and OpenCode CLIs) |
@@ -279,7 +299,7 @@ The engine lives in `.venv`; set `JEVDIVE_PYTHON` to use another interpreter.
 
 ## How it fits together
 
-`desktop/` is the Electron shell (bar, overlay, settings, tray) and speaks JSON lines to `jevdive engine` over stdin/stdout. The engine holds the decision loop, provider chains, local model servers and the STT sidecar. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`desktop/` is the Electron shell (bar, overlay, settings, tray) and speaks JSON lines to `jevdive engine` over stdin/stdout. The engine holds the decision loop, provider chains, local model servers and the STT sidecar. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). `integrations/hermes-plugin/jev-use/` is the Hermes port of the same jev-use protocol (`jev_judge`, `jev_gate`, an opt-in shell gate hook and the routing skill) for anyone who wants it inside Hermes too; JevDive never needs it.
 
 ## License
 

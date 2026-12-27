@@ -1,9 +1,7 @@
-"""Run the agent on a model the user already pays for, through its own command-line tool.
+"""Use the vendor CLIs with the user's existing subscriptions, without an API key.
 
-The agent talks to `client.chat.completions.create(model, messages, tools)`. A CLI
-backend answers that same call: it writes the conversation and the newest screenshot
-to files, runs the vendor's CLI (signed in with the user's own account), and turns
-the JSON it prints back into tool calls. Each run is one stateless request.
+The agent bridge converts vendor replies to tool calls. The text bridge carries
+plain replies and optional screenshots without exposing the agent's tools.
 """
 
 from __future__ import annotations
@@ -15,11 +13,16 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from jevdive.codex_server import Rpc
 
 REPLY_SCHEMA = {
     "type": "object",
@@ -68,7 +71,7 @@ class CliBackend:
     exe: str
     default_model: str | None
     sign_in: str  # what the user runs once, in a terminal
-    argv: Callable[["CliBackend", Path, Path, str | None], list[str]] | None = None  # one CLI run per step
+    argv: Callable[["CliBackend", Path, Path | None, str | None], list[str]] | None = None
     client: Callable[["CliBackend"], Any] | None = None  # or a faster client that keeps the CLI running
 
     def path(self) -> str | None:
@@ -314,3 +317,82 @@ class CliClient:
             except OSError:
                 pass
         return SimpleNamespace(choices=[SimpleNamespace(message=parse_reply(reply))])
+
+
+_text_rpc: Rpc | None = None
+_text_rpc_lock = threading.Lock()
+
+
+def _codex_text(model: str | None, messages: list[dict]) -> str:
+    from jevdive.codex_server import AppServer
+
+    system = "\n\n".join(m["content"] for m in messages if m.get("role") == "system" and m.get("content"))
+    conversation = [m for m in messages if m.get("role") != "system"]
+    parts = [{"type": "text", "text": "\n".join(render_lines(conversation))}]
+    for message in conversation:
+        content = message.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if part.get("type") == "image_url":
+                    parts.append({"type": "image", "url": part["image_url"]["url"]})
+
+    global _text_rpc
+    # Keep the server warm, not the conversation. Serialize full turns: they share one RPC inbox.
+    with _text_rpc_lock:
+        try:
+            if _text_rpc is None:
+                _text_rpc = AppServer()
+            started = _text_rpc.call("thread/start", {
+                "ephemeral": True, "sandbox": "read-only", "approvalPolicy": "never", "model": model or None,
+                "cwd": tempfile.gettempdir(), "baseInstructions": system,
+            })
+            text = "".join(_text_rpc.stream({"threadId": started["thread"]["id"], "input": parts}))
+            if not text:
+                raise RuntimeError("ChatGPT gave no text")
+            return text
+        except RuntimeError as error:
+            rpc, _text_rpc = _text_rpc, None
+            if rpc is not None:
+                with suppress(OSError, RuntimeError):
+                    rpc.close()
+            if not str(error):
+                raise RuntimeError("ChatGPT could not compose text") from error
+            raise
+
+
+@dataclass
+class TextClient:
+    """Expose the composer's OpenAI-shaped call without the agent's tool protocol."""
+
+    backend: CliBackend
+    chat: SimpleNamespace = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(
+        self, *, model: str | None = None, messages: list[dict], max_tokens: int | None = None,
+        temperature: float | None = None, **_: Any,
+    ) -> SimpleNamespace:
+        # The vendor CLIs do not expose the API's token and temperature controls here.
+        text = _codex_text(model, messages) if self.backend.name == "chatgpt" else self._run(model, messages)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))], model=model)
+
+    def _run(self, model: str | None, messages: list[dict]) -> str:
+        argv = self.backend.argv
+        if argv is None:
+            raise RuntimeError(f"{self.backend.label} has no CLI command")
+        work = Path(tempfile.mkdtemp(prefix="jevdive-"))
+        try:
+            prompt = "\n".join(render_lines(messages))
+            (work / "prompt.txt").write_text(prompt, encoding="utf-8")
+            image = None
+            screen = newest_image(messages)
+            if screen is not None:
+                image = work / "screen.jpg"
+                image.write_bytes(screen)
+            return run_cli(argv(self.backend, work, image, model or self.backend.default_model), prompt, work).strip()
+        finally:
+            # Do not let a Windows file lock mask the reply or the provider error.
+            with suppress(OSError):
+                shutil.rmtree(work, ignore_errors=True)

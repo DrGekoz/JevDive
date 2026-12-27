@@ -144,6 +144,13 @@ CHATTER = re.compile(
 REPLY_TOKENS = 160  # a spoken line or two, never an essay
 REPLY_SPEECH_LINES = 4  # recent utterances handed to the LLM as context
 REPLY_FALLBACK = "I'm here, but I couldn't reach the model just now."
+CHAT_SYSTEM = (
+    "You are JevDive, the user's assistant on their computer. Answer the question or do the writing the "
+    "user asked for, directly and concisely. This is a conversation: you cannot see or touch the screen "
+    "here, so never claim you clicked, opened or looked at anything. Reply with the answer only: no "
+    "preamble, no markdown fences."
+)
+CHAT_TURNS = 8  # conversation turns carried as context for the next question
 
 
 def _reply_instruction(text: str) -> str:
@@ -312,6 +319,7 @@ class Engine:
     gate_pending: dict | None = None  # {"text", "until"} while "Did you mean me?" waits for yes or no
     call_active: bool = False  # a call session is open: each utterance continues the same history
     call_history: list = field(default_factory=list)  # the CUA history carried across a call
+    chat_history: list = field(default_factory=list)  # recent chat turns: [{"role", "text"}]
     call_goal: str = ""  # the goal the call is on
     live_transcript: dict | None = None  # the newest speech text: {"text", "partial", "seq"}
     live_seq: int = 0
@@ -497,6 +505,14 @@ class Engine:
             if answer is not None:
                 self.emit({"type": "finished", "answer": answer})
                 return
+        screen = commands.screen_request(text)  # "summarize what's on the page": the LLM reads the screen
+        if screen is not None:
+            self.ask_screen(screen)
+            return
+        chat = commands.chat_request(text)  # a question or a writing ask that is not a computer task
+        if chat is not None:
+            self.chat(chat)
+            return
         if self.cfg.decision_images:
             # Jev with images: the decision model reads the screenshot and picks every action, so
             # the LLM vision loop is skipped and the LLM stays conversational (compose, replies).
@@ -517,6 +533,113 @@ class Engine:
         context = {k: v for k, v in self.context.items() if k in ("window", "selection")}
         self.context.pop("selection", None)  # only send the selection once
         threading.Thread(target=self._work, args=(text, context), daemon=True).start()
+
+    def chat(self, text: str) -> None:
+        """Answer or write with the LLM chain, conversationally: no screenshot, no CUA.
+
+        The last turns ride along as context so a follow-up question still knows what was asked.
+        """
+        from jevdive import composer
+
+        self.emit({"type": "working", "on": True})
+        self.emit({"type": "status", "text": "Thinking"})
+        self.running = True
+
+        def work() -> None:
+            history = "; ".join(f"{turn['role']}: {turn['text']}" for turn in self.chat_history[-CHAT_TURNS:])
+            try:
+                result = composer.compose(
+                    self.cfg,
+                    text,
+                    system=CHAT_SYSTEM,
+                    context=history,
+                    context_label="Earlier in this conversation",
+                    max_tokens=700,
+                    temperature=0.6,
+                    on_switch=lambda switch: self.emit({"type": "decision", "phase": "llm_switched", **switch.to_wire()}),
+                )
+                answer = str(result.get("text") or "").strip()
+            except Exception as error:
+                answer = f"I could not answer that: {error}"
+            else:
+                self.chat_history = (self.chat_history + [{"role": "user", "text": text}, {"role": "assistant", "text": answer}])[-24:]
+            self.running = False
+            self.emit({"type": "working", "on": False})
+            self.emit({"type": "finished", "answer": answer})
+            if self.speaks and answer:
+                self.emit({"type": "overlay", "op": "say", "args": {"text": answer}})
+                self.speak(answer)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def ask_screen(self, request) -> None:
+        """Read the screen for the user with the LLM chain: summarize, describe, read, explain, list, translate, extract, ask.
+
+        The screenshot rides along as content parts when a vision provider is configured; the focused
+        window's control names are the text context, and they are the whole answer when no provider
+        in the chain can see (never a silent text-only guess at a picture nobody looked at).
+        """
+        from jevdive import composer
+
+        instruction = commands.screen_instruction(request)
+        self.emit({"type": "working", "on": True})
+        self.emit({"type": "status", "text": "Reading the screen"})
+        self.running = True
+
+        def work() -> None:
+            image = None
+            try:
+                from jevdive.screen import capture
+
+                image = capture(self.cfg.screenshot_max_width, grid=False).data_url()
+            except Exception as error:  # no screen to show: the window text still answers
+                log.info("screen capture failed: %s", error)
+            window = self._window_text(limit=4000)
+            title = ""
+            try:
+                from jevdive import context as ctx
+
+                title = ctx.active_window_title() or ""
+            except Exception:
+                pass
+            context = "\n".join(
+                part
+                for part in (
+                    f"Window in front: {title}" if title else "",
+                    f"Text of the controls on screen: {window}" if window else "",
+                )
+                if part
+            )
+            answer = ""
+            try:
+                result = composer.compose(
+                    self.cfg,
+                    instruction,
+                    context=context,
+                    image=image,
+                    max_tokens=700,
+                    temperature=0.2,
+                    model_vision=self._loaded_model_vision(),
+                    on_switch=lambda switch: self.emit({"type": "decision", "phase": "llm_switched", **switch.to_wire()}),
+                )
+                answer = str(result.get("text") or "").strip()
+            except Exception as error:  # no vision provider (or no image): answer from the window text
+                if window:
+                    try:
+                        result = composer.compose(self.cfg, instruction, context=context, max_tokens=700, temperature=0.2)
+                        answer = str(result.get("text") or "").strip()
+                    except Exception as again:
+                        answer = f"I could not read the screen: {again}"
+                else:
+                    answer = f"I could not read the screen: {error}"
+            self.running = False
+            self.emit({"type": "working", "on": False})
+            self.emit({"type": "finished", "answer": answer})
+            if self.speaks and answer:
+                self.emit({"type": "overlay", "op": "say", "args": {"text": answer}})
+                self.speak(answer)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def write_prompt(self, idea: str) -> None:
         """Prompt engineering: the text chain turns a rough idea into a full prompt to paste into an agent."""
@@ -1095,6 +1218,14 @@ class Engine:
             return  # the running loop picks the new text up through live_update
         if kind == "partial" and not self.cfg.wake_word and not self.call_active:
             return  # the gate decides on the final; a partial only shows in the bar
+        screen = commands.screen_request(text)  # "summarize what's on the page": answered, not acted on
+        if screen is not None:
+            self.ask_screen(screen)
+            return
+        chat = commands.chat_request(text)  # a question or a writing ask: conversation, not CUA
+        if chat is not None:
+            self.chat(chat)
+            return
         try:
             self.run_decision({"goal": text})
         except Exception as error:  # nothing to act on yet (no window, provider not set): the final will try again
@@ -1619,6 +1750,22 @@ class Engine:
         answer = ""
         try:
             model = self.decision_provider()
+            escalate = None
+            if is_ready(self.cfg):  # Jev could not pick: the LLM chain (System 2) chooses from the same table
+                from jevdive.decision.escalate import Escalation
+
+                escalate = Escalation(
+                    self.cfg,
+                    on_switch=lambda switch: self.emit({"type": "decision", "phase": "llm_switched", **switch.to_wire()}),
+                    model_vision=self._loaded_model_vision(),
+                ).ask
+            trace = None
+            try:
+                from jevdive.decision.trace import JsonlTrace
+
+                trace = JsonlTrace(data_dir() / "traces" / f"decision-{time.strftime('%Y%m%d-%H%M%S')}.jsonl")
+            except Exception:  # a trace must never stop a task
+                trace = None
             with Driver() as driver:
                 runner = DecisionRunner(
                     driver,
@@ -1633,6 +1780,8 @@ class Engine:
                     review=self.ask_text,
                     live=self.live_update,
                     capture=shot if self.cfg.decision_images else None,
+                    escalate=escalate,
+                    trace=trace,
                 )
                 result = runner.run(goal, pid, window, history=self.call_history if self.call_active else None)
             if self.call_active:  # a call keeps the goal and the CUA history for the next utterance
@@ -1986,6 +2135,7 @@ class Engine:
         self.emit({"type": "quit"})
 
     def new_chat(self, _msg: dict) -> None:
+        self.chat_history = []
         if not self.running and self.agent is not None:
             self.agent.reset()
             self.prewarm()

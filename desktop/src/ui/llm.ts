@@ -32,6 +32,9 @@ let active = '';
 let vision: LlmVision | undefined;
 
 const LABEL: Record<string, string> = {
+  chatgpt: 'ChatGPT',
+  opencode: 'OpenCode',
+  'gemini-cli': 'Gemini CLI',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   gemini: 'Gemini',

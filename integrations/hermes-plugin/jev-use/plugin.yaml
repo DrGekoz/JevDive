@@ -1,0 +1,7 @@
+name: jev-use
+version: "0.1.0"
+description: "Batch bounded judgments with Jev and optionally review proposed shell commands."
+homepage: https://github.com/shitianfang/jev-use
+license: MIT
+provides_tools: [jev_judge, jev_gate]
+provides_hooks: [pre_tool_call]

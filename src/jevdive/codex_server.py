@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import suppress
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Callable, Iterator, Protocol
@@ -91,8 +92,14 @@ class AppServer:
         self.next_id = 0
         self.lock = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
-        self.call("initialize", {"clientInfo": {"name": "jevdive", "version": __version__}}, STARTUP_TIMEOUT)
-        self._send({"method": "initialized"})
+        try:
+            self.call("initialize", {"clientInfo": {"name": "jevdive", "version": __version__}}, STARTUP_TIMEOUT)
+            self._send({"method": "initialized"})
+        except RuntimeError:
+            # The caller cannot close a server whose constructor never returned.
+            with suppress(OSError):
+                self.close()
+            raise
 
     def _read(self) -> None:
         for line in self.proc.stdout:

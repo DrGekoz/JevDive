@@ -31,6 +31,8 @@ MAX_TIMEOUT_MS = 60_000
 MAX_RESPONSE_BYTES = 256 * 1024
 
 OpenJevErrorCode = Literal[
+    "setup",
+    "transport",
     "missing_base_url",
     "invalid_url",
     "insecure_credentials",

@@ -47,7 +47,7 @@ def classify(error: BaseException) -> str | None:
         text = str(error)
         if code == "timeout":
             return "timeout"
-        if code in ("missing_base_url", "invalid_url", "insecure_credentials"):
+        if code in ("setup", "missing_base_url", "invalid_url", "insecure_credentials"):
             return "setup"
         if code in ("invalid_response", "response_too_large"):
             return "malformed"

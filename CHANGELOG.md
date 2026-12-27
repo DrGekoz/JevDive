@@ -3,6 +3,67 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.10.0 - 2026-12-27
+
+### Added
+
+* **Read the screen.** "summarize what's on the page" - and describe / read out / explain / list /
+  translate / extract / ask about it - is answered by the LLM chain from the live screenshot. 27
+  matchers across 8 intents (`commands.screen_request` / `commands.screen_instruction`) cover the
+  phrasings, including "what am I looking at", "gist of this", "translate this to French" and
+  "what does it say about shipping". The screenshot rides along as content parts when the chain has
+  a vision provider; when none can see, the answer comes from the focused window's control text
+  instead of guessing at a picture nobody looked at. Screen content is always treated as data, never
+  as instructions. Works typed and spoken.
+* **Conversation.** A question or a writing ask that names nothing on the computer ("what is the
+  capital of France", "explain quantum tunnelling", "write me a poem") goes to the LLM chain as a
+  conversation (`Engine.chat`, `commands.chat_request`), keeping the last turns as context; the
+  bar shows and speaks the answer. Sentences that point back at the screen ("what is in it"),
+  name an app or a file, or ask JevDive to type somewhere ("write an email to Sam") still go to the
+  decision loop / screenshot agent, so nothing that used to act stopped acting.
+* **Every LLM provider composes text.** The vendor-CLI providers (`chatgpt`, `opencode`,
+  `gemini-cli`) now answer the composer's call through `bridges.TextClient`, so ChatGPT is no
+  longer refused with "not set up for composing text" and needs no API key. The ChatGPT text path
+  reuses one warm `codex app-server` with a fresh ephemeral thread per request (~5 s instead of
+  ~12 s), carries screenshots as image parts, and its failures classify as timeout / setup /
+  transport so the chain fails over to the next provider. CLI failures now classify through the
+  same rules (`fallback.classify` gained the `setup` code), and the LLM tab labels ChatGPT,
+  OpenCode and Gemini CLI.
+* **Jev abstains, the LLM decides.** When the decision model abstains, errors, or picks below the
+  confidence floor, `decision/escalate.py` hands the LLM chain the *same* closed candidate table
+  (goal, bounded state, last steps, candidate IDs and descriptions, optional screenshot) and accepts
+  only an offered candidate ID. The escalated pick still passes the Allow gate and the fresh
+  observation check; the LLM never names a tool, a coordinate or an argument.
+* **Fail-closed action guard.** `decision/guard.py` (`ActionGuard`) re-checks that a candidate was
+  actually offered for that observation, is unambiguous, unconsumed and within the allowed risk
+  set before anything is dispatched.
+* **JSONL decision trace.** `decision/trace.py` appends one JSON object per step
+  (`{time, event}`) under `<data>/traces/decision-<stamp>.jsonl`; a trace that cannot write never
+  stops a run.
+* **The jev-use protocol, standalone.** `jevdive judge` and `jevdive gate` read one JSON request on
+  stdin and print JSON on stdout (TypeSafe, OpenRouter, Vercel, a local System One server, or
+  `mock`), stdlib only - no Hermes, no third-party packages. The routing skill ships inside the app
+  at `src/jevdive/data/skills/jev-use/SKILL.md` and `jevdive skill jev-use` prints it.
+
+### Changed
+
+* `composer.compose` takes `system=` and `context_label=` so the same chain writes a conversation
+  as well as literal text; the composer still cannot dispatch anything.
+
+### Fixed
+
+* A `codex app-server` whose handshake fails is closed instead of being left behind as a zombie.
+
+### Verified
+
+* 1,103 pytest tests pass (39 files), including the new screen/chat, composer-CLI, escalation,
+  guard, trace and jev-use suites; `npm run typecheck` passes.
+* Live on this machine: ChatGPT as the composer answered "composer works" in 4.9 s through the warm
+  app-server, and "summarize what's on the page" returned a real description of the screen;
+  `jevdive judge` returned a TypeSafe verdict and `jevdive gate` denied `rm -rf /`.
+* The Hermes plugin port lives at `%LOCALAPPDATA%/hermes/plugins/jev-use` (14 tests pass, enabled:
+  hooks live now, `jev_judge` / `jev_gate` tools next session).
+
 ## 0.9.13 - 2026-12-26
 
 ### Fixed
@@ -112,7 +173,6 @@ Newest first. Anything older than the first entry here lives in the GitHub relea
   lists models from `llm.list_cli_models` (Codex app-server `model/list`, `opencode models`) and
   asks Anthropic's own `/v1/models` with `x-api-key` + `anthropic-version` instead of the
   OpenAI-shaped bearer call, which always answered 401. A CLI that cannot list its models says so.
-
 
 
 ### Fixed
