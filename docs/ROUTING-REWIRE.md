@@ -22,12 +22,14 @@ Design agreed 2026-12-27 (Joe's answers + his ordering, same day).
 `run_task` and `_stt_event` both call one `route.classify(text, cfg)`.
 
 1. `prompt_request` -> prompt writer (types the prompt into the app, v0.10.1).
-2. `screen_request` -> read the screen. ONLY when a screenshot is genuinely required: image work
-   ("what is this image", "how can we make this image better", "give me a prompt to regenerate this
-   image and make it look more X"), Blender / 3D work, anything about what is visible. Open-ended
-   phrasing with unlimited variants - the intent is "this needs the pixels", not a fixed list.
-   Everything else must be doable without a screenshot.
-3. `chat_request` -> conversation.
+2. `chat_request` -> conversation.
+   There is no rule-based screenshot gate. Whether a request needs vision is decided by the fuzzy
+   scorer plus the decision model (Joe, 27 Dec): the model is offered a first-class
+   `look-at-screen` action next to the CUA actions, and picking it escalates to the
+   screenshot-augmented decision call in step 8. So image work ("what is this image", "how can we
+   make this image better", "give me a prompt to regenerate this image ...") and Blender asks take
+   that route because the model chose it, not because a phrase list matched; routine tasks stay
+   text-only because the model never asks for the image.
 4. Exact table (`commands.parse_or_answer`) -> run at once, no model. Focus the target window first
    (named app, else the window the user was in, else what the context says the request is about).
 5. Fuzzy shortlist (new): score every one of the 142 actions, plus app launches, against the cleaned
@@ -35,11 +37,13 @@ Design agreed 2026-12-27 (Joe's answers + his ordering, same day).
    - top score >= 0.90 and margin >= 0.10 -> run at once, no model. [Joe]
    - otherwise -> the decision model chooses from the FULL action list (step 6), not just a shortlist.
 6. Decision loop: candidates = EVERY CUA action JevDive can perform (key sequences, app launches,
-   window controls, type-text, plus reobserve/abstain), with the input and the context (which app
-   the user means) in the state. No accessibility tree needed to have options.
+   window controls, type-text) plus `look-at-screen`, `reobserve`, `abstain`, with the input and
+   the context (which app the user means) in the state. No accessibility tree needed to have
+   options, and no screenshot is taken unless the model asks for it.
 7. Jev abstains or is unsure -> LLM picks an id from the same table; the guard rejects anything not
    in the catalogue; no invented actions or arguments. [Joe]
-8. Still nothing / not confident -> capture a screenshot and run a NEW decision call with the image.
+8. `look-at-screen` (or a second-stage call when the text-only answer has no confident id) ->
+   capture the screenshot and run a NEW decision call with the image, same catalogue.
 9. Still nothing -> the screenshot agent. [Joe]
 10. Execution: focus the target window, verify it is foreground, run the steps. [Joe]
 11. Verify: window title or accessibility-tree diff counts as success; one retry; then the next
@@ -62,8 +66,8 @@ Misses become a regression corpus of phrasings (`tests/test_routing_corpus.py`).
 1. Shared classify() for typed + spoken (fixes the voice gap).
 2. Target focus: named app, else context (which window the conversation is about).
 3. Fuzzy shortlist + target extraction.
-4. Full action catalogue as decision-loop candidates.
-5. Screenshot escalation tier before the agent.
+4. Full action catalogue as decision-loop candidates, `look-at-screen` among them.
+5. Screenshot decision call when the model picks `look-at-screen`, before the agent.
 6. TypeSafe image 400.
 7. Agent finish contract.
 8. Telemetry + corpus.
