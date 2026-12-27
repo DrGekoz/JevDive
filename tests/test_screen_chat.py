@@ -32,6 +32,9 @@ def screen_shell(monkeypatch, recorder, window="Login form, Email field, Passwor
     monkeypatch.setattr("jevdive.screen.capture", lambda *a, **k: make_shot())
     shell.engine._window_text = lambda limit=600: window
     shell.engine.hush = lambda *a, **k: None
+    # The spoken path asks the context gate first ("is this meant for JevDive?"); with no
+    # decision credentials the gate resolves to "unclear" and the utterance is never routed.
+    shell.engine._gate = lambda text: {"verdict": "command", "confidence": 1.0, "text": text}
     return shell
 
 

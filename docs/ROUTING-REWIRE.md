@@ -71,3 +71,25 @@ Misses become a regression corpus of phrasings (`tests/test_routing_corpus.py`).
 6. TypeSafe image 400.
 7. Agent finish contract.
 8. Telemetry + corpus.
+
+## "Respond to my second agent" - compose from the screen, type, wait for send (Joe, 27 Dec)
+
+A request that answers another agent is its own flow, and it is the clearest case where the model
+asks for the screenshot:
+
+1. **Find the box.** "my second agent", "the telegram agent", the codex window - the model reads
+   the screen: which windows / panes are agent TUI boxes (codex, claude, opencode, ChatGPT, Gemini
+   CLI, any terminal pane under a mux layout such as Lemonade, Windows Terminal tabs or quads),
+   which is second, which one is in Telegram. It reads what each agent last said. A terminal pane
+   counts as an agent only if the TUI running in it is one; plain shells do not.
+2. **Compose.** The reply comes from the agent's on-screen context (what it said, what it asked)
+   plus Joe's instruction. The composer produces literal text only - it never acts.
+3. **Type, do not send.** The text is typed into the agent's input box and Enter is NOT pressed.
+   The bar says where it went ("Typed into the second agent - say send").
+4. **Wait for the go.** A pending state holds the target handle and the text. Any affirmative
+   ("send", "go", "yeah that's good", "yes", "looks good", "ship it", typed or spoken) presses
+   Enter once. "No"/"cancel" clears it. New instructions re-compose. Silence expires the state.
+   The Enter is its own gated action and is armed only after the typed text is verified present.
+5. **Wrong box.** "You put it in the wrong agent box" re-reads the screen, finds the right box,
+   selects-all and clears what was typed there, and retypes into the correct box - never Enter
+   either, until the affirmative.
