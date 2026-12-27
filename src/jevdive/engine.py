@@ -290,6 +290,7 @@ class Engine:
     save: Callable[[Config], Any] = save_config
     on_saved: Callable[[Config], Any] = lambda cfg: None  # e.g. re-register the hotkey
     quick: Callable[[str], str | None] = lambda text: None  # answers simple commands without the model
+    quick_action: Callable[[Any], str | None] = lambda action: None
     recorder: Any = None  # voice.Recorder, or None when there is no microphone support
     speaker: Any = None  # speech.Speaker, or None when the speak extra is not installed
     _speech_installing: bool = False  # a Kokoro download is in flight
@@ -496,22 +497,7 @@ class Engine:
             self.agent.steer(text)
             self.emit({"type": "status", "text": "Got it"})
             return
-        idea = commands.prompt_request(text)  # "engineer a prompt for X": the LLM writes it
-        if idea is not None:
-            self.write_prompt(idea)
-            return
-        if self.cfg.modelless_actions:  # the everyday commands first: instant, no model call
-            answer = self.quick(text)
-            if answer is not None:
-                self.emit({"type": "finished", "answer": answer})
-                return
-        screen = commands.screen_request(text)  # "summarize what's on the page": the LLM reads the screen
-        if screen is not None:
-            self.ask_screen(screen)
-            return
-        chat = commands.chat_request(text)  # a question or a writing ask that is not a computer task
-        if chat is not None:
-            self.chat(chat)
+        if self._route_input(text):
             return
         if self.cfg.decision_images:
             # Jev with images: the decision model reads the screenshot and picks every action, so
@@ -533,6 +519,78 @@ class Engine:
         context = {k: v for k, v in self.context.items() if k in ("window", "selection")}
         self.context.pop("selection", None)  # only send the selection once
         threading.Thread(target=self._work, args=(text, context), daemon=True).start()
+
+    def _focus_route_target(self, target: str | None) -> None:
+        from jevdive import context as ctx, windows
+
+        fallback = self.context.get("handle")
+        if target:
+            wanted = target.lower().strip()
+            try:
+                match = next((w for w in windows.enumerate_windows() if wanted in w.title.lower()), None)
+                if match:
+                    ctx.focus_handle(match.handle)
+                    if wanted in (ctx.active_window_title() or "").lower():
+                        return
+            except Exception:
+                log.info("could not focus target window", exc_info=True)
+            ctx.focus_handle(fallback)
+        elif ctx.jevdive_in_front():
+            ctx.focus_handle(fallback)
+
+    def _route_input(self, text: str) -> bool:
+        from jevdive import route
+
+        route_result = route.classify(text, self.cfg)
+        kind = route_result["kind"]
+        if kind == "prompt":
+            self.write_prompt(route_result["idea"])
+            return True
+        if kind == "chat":
+            # Keep the existing screen answer for phrases the chat matcher also accepts.
+            screen = commands.screen_request(text)
+            if screen is not None:
+                self.ask_screen(screen)
+            else:
+                self.chat(route_result["text"])
+            return True
+        if self.cfg.modelless_actions and not self.cfg.confirm_all_actions:
+            if kind == "table":
+                target = route_result.get("target")
+                if not route_result.get("open_app"):
+                    self._focus_route_target(target)
+                source = commands._clean(text)
+                if target and route_result.get("open_app"):
+                    source = "open " + target
+                if target and not route_result.get("open_app"):
+                    source = re.sub(r"\s+(?:in|on|into)\s+(?:the\s+)?" + re.escape(target) + r"[.!?]*$", "", source, flags=re.I)
+                answer = self.quick(source)
+                if answer is None and route_result.get("action_id"):
+                    action = next((a for a in commands.ACTIONS if a.id == route_result["action_id"]), None)
+                    if action is not None:
+                        answer = self.quick_action(action)
+                if answer is not None:
+                    self.emit({"type": "finished", "answer": answer})
+                    return True
+            elif kind == "fuzzy":
+                # Not sure enough to run by itself: ask the decision model whether the request needs a
+                # particular window or field, and only run the table action when it does not.
+                hint = route_result.get("hint") or ""
+                if hint and self.route_scope(text, hint) == "direct":
+                    answer = None
+                    action = next((a for a in commands.ACTIONS if a.id == route_result.get("best_action_id")), None)
+                    if action is not None and route.target_free(action.steps):
+                        self._focus_route_target(route_result.get("target"))
+                        answer = self.quick_action(action) or self.quick(text)
+                    if answer is not None:
+                        self.emit({"type": "finished", "answer": answer})
+                        return True
+        # Compatibility for existing screen-answer requests until vision becomes a decision candidate.
+        screen = commands.screen_request(text)
+        if screen is not None:
+            self.ask_screen(screen)
+            return True
+        return False
 
     def chat(self, text: str) -> None:
         """Answer or write with the LLM chain, conversationally: no screenshot, no CUA.
@@ -640,6 +698,16 @@ class Engine:
                 self.speak(answer)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def route_scope(self, text: str, hint: str = "") -> str:
+        """'direct' (a modelless action may run it) or 'needs-target' (the decision loop picks the window and field)."""
+        from jevdive import route_scope
+
+        try:
+            return route_scope.decide(self.decision_provider(), text, hint, min_confidence=self.cfg.gate_threshold)
+        except Exception as error:  # no decision model: fail closed and let the decision loop take it
+            log.info("route scope fell back to needs-target: %s", error)
+            return "needs-target"
 
     def prompt_scope(self, idea: str) -> str:
         """'self' (JevDive writes the requested text) or 'agent' (a prompt for an agent to execute)."""
@@ -1257,14 +1325,14 @@ class Engine:
             return  # the running loop picks the new text up through live_update
         if kind == "partial" and not self.cfg.wake_word and not self.call_active:
             return  # the gate decides on the final; a partial only shows in the bar
-        screen = commands.screen_request(text)  # "summarize what's on the page": answered, not acted on
-        if screen is not None:
-            self.ask_screen(screen)
+        if kind == "final" and self._route_input(text):
             return
-        chat = commands.chat_request(text)  # a question or a writing ask: conversation, not CUA
-        if chat is not None:
-            self.chat(chat)
-            return
+        if kind == "partial":
+            from jevdive import route
+
+            candidate = route.classify(text, self.cfg)
+            if candidate["kind"] == "table" and candidate.get("action_id"):
+                return  # wait for the final before executing a fixed shortcut
         try:
             self.run_decision({"goal": text})
         except Exception as error:  # nothing to act on yet (no window, provider not set): the final will try again
@@ -1277,7 +1345,7 @@ class Engine:
 
         if self.cfg.confirm_all_actions:
             return None
-        hit = quick_open(text)
+        hit = quick_open(commands._clean(text))
         if hit is None:
             return None
         name, program = hit
@@ -1705,7 +1773,7 @@ class Engine:
         goal = str(msg.get("goal") or msg.get("text") or "").strip()
         if not goal:
             raise ValueError("goal is required")
-        opened = self._quick_open(goal)  # "open notepad": the decision loop only picks from the focused window's controls
+        opened = self._quick_open(goal) if self.cfg.modelless_actions else None
         if opened is not None:
             self.emit({"type": "finished", "answer": opened})
             self.speak(opened)
@@ -2493,6 +2561,15 @@ def serve() -> int:
             return f"Could not press {el.name}: {e}"
         return f"Pressed {el.name}."
 
+    def quick_action(action) -> str:
+        emit({"type": "tool", "text": action.done})
+        try:
+            commands.run(commands.Command(action.done, list(action.steps)), executor)
+        except Exception as error:
+            return f"Could not do that: {error}"
+        return action.done
+
+    engine.quick_action = quick_action
     engine.quick = quick
     engine.speaker = make_speaker(cfg)
     _wire_voice(engine)

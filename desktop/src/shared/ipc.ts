@@ -72,6 +72,7 @@ export const ENGINE_COMMANDS = [
 export const UI_ACTIONS = [
   'bar:show',
   'bar:hide',
+  'bar:editing',
   'settings:open',
   'settings:close',
   'beacon:drag-start',

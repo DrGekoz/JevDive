@@ -10,6 +10,7 @@
   --accent: oklch(68% 0.21 38);
   --accent-hi: oklch(62% 0.20 37);
   --accent-ink: oklch(17.5% 0.005 67);
+  --pill-ink: oklch(96% 0.012 60);  /* text on the always-dark working pill, in both themes */
   --accent-soft: oklch(93% 0.032 50);
   --focus: oklch(68% 0.21 38);
   --error: oklch(52% 0.19 27);
@@ -42,6 +43,7 @@
   --accent: oklch(72% 0.19 40);
   --accent-hi: oklch(66% 0.19 38);
   --accent-ink: oklch(17.5% 0.005 67);
+  --pill-ink: oklch(97% 0.008 85);  /* text on the always-dark working pill, in both themes */
   --accent-soft: oklch(30% 0.05 45);
   --focus: oklch(72% 0.19 40);
   --error: oklch(70% 0.16 27);

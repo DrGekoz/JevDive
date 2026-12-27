@@ -7,7 +7,7 @@ import { applyTheme } from './theme';
 // JevDive is driven by voice: the microphone is always on, and the bar shows what it heard,
 // what it is doing and what it found. There is nothing to type.
 
-const FEED_LINES = 6;
+const FEED_LINES = 400; // the transcript stays until New Chat; the feed scrolls when it gets long
 const api = window.jevdive;
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
@@ -51,8 +51,12 @@ function submitTyped(): void {
   const text = typeBox.value.trim();
   if (!text) return;
   typeBox.value = '';
+  api.ui('bar:editing', { editing: false });
   api.command('task.run', { text }); // the same path the microphone feeds: the task starts at once
 }
+
+// The bar must never vanish under a half-typed prompt: the main process holds it open while this is true.
+typeBox.addEventListener('input', () => api.ui('bar:editing', { editing: typeBox.value.trim().length > 0 }));
 
 typeBox.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter') return;
@@ -85,8 +89,10 @@ function note(kind: string, text: string): void {
   const line = document.createElement('li');
   line.dataset.kind = kind;
   line.textContent = text;
+  const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24;
   feed.append(line);
   while (feed.children.length > FEED_LINES) feed.firstElementChild?.remove();
+  if (atBottom) feed.scrollTop = feed.scrollHeight; // follow the newest line unless the user scrolled up
   pillStatus.textContent = text;
 }
 
@@ -109,8 +115,7 @@ const handlers: Record<string, (event: EngineEvent) => void> = {
     context.textContent = label;
     context.hidden = !label;
     heard.textContent = '';
-    if (mode === 'done') clearRun();
-    setMode('idle');
+    setMode('idle'); // the feed and the last answer stay until New Chat
   },
   status: (event) => note('status', String(event.text ?? '')),
   tool: (event) => note('tool', String(event.text ?? '')),

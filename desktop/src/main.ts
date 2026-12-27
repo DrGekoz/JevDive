@@ -34,6 +34,7 @@ let settings: BrowserWindow | null = null;
 let updatesWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let barMode: BarMode = 'idle';
+let barEditing = false; // the user has text in the bar's box: the bar never hides itself while that is true
 let barListening = false; // the microphone is on: the bar never takes focus off the user's app
 let quitting = false; // only Quit, or "Quit JevDive", ends the app; nothing else closes its windows
 let theme = 'paper'; // the engine owns config.theme; this is the last value it sent, for window backgrounds
@@ -331,11 +332,13 @@ function createBar(): void {
   bar.on('blur', () => {
     // Clicking anywhere off the bar hides it: it is a summons, not a window to leave lying around.
     // A running task (the pill) and the Allow gate keep their place; nothing else survives the click away.
+    // While the user is typing in the box the bar stays: a long prompt can outlast any focus hop.
     if (barMode === 'working' || barMode === 'confirm') return;
     // A screenshot tool takes the focus before it captures, so the bar waits a moment before stepping aside.
     clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
       blurTimer = undefined;
+      if (barEditing) return; // still composing: never hide under a half-typed prompt
       if ((barMode === 'idle' || barMode === 'done') && bar && !bar.isFocused()) bar.hide();
     }, BLUR_GRACE_MS);
   });
@@ -367,7 +370,7 @@ function layoutBar(mode: BarMode, height: number): void {
   barMode = mode;
   clearTimeout(hideTimer);
   // A typed bar stays until Esc or a task runs; only the voice-driven one lingers and hides itself.
-  if (mode === 'done' || (mode === 'idle' && barListening)) hideTimer = setTimeout(() => bar?.hide(), BAR_LINGER_MS);
+  if (!barEditing && (mode === 'done' || (mode === 'idle' && barListening))) hideTimer = setTimeout(() => bar?.hide(), BAR_LINGER_MS);
   // Mid-drag the window is wherever the pointer put it: reshaping it now would snap it back to its
   // old spot and make the bar flicker under the cursor.
   if (barDragging) return;
@@ -613,6 +616,11 @@ function listen(): void {
     const data = (typeof payload === 'object' && payload ? payload : {}) as { x?: number; y?: number };
     if (action === 'bar:show') showBar();
     if (action === 'bar:hide') bar?.hide();
+    if (action === 'bar:editing') {
+      barEditing = Boolean((payload as { editing?: boolean } | null)?.editing);
+      if (barEditing) clearTimeout(hideTimer); // a half-typed prompt keeps the bar open, even after a finished task
+      else if (barMode === 'done' || (barMode === 'idle' && barListening)) hideTimer = setTimeout(() => bar?.hide(), BAR_LINGER_MS);
+    }
     if (action === 'settings:open') openSettings();
     if (action === 'settings:close') settings?.close();
     if (action === 'updates:open') openUpdates();

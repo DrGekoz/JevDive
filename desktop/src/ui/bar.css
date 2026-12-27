@@ -186,6 +186,9 @@ body.bar-page {
 .feed:not(:empty) {
   border-top: 1px solid var(--rule);
   padding: 12px 18px;
+  max-height: 240px; /* the transcript stays until New Chat and scrolls once it is long */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .feed li {
@@ -290,7 +293,7 @@ body.bar-page {
   border-radius: var(--radius-pill);
   /* warm near-black in the app's own orange family, not the old blue */
   background: oklch(23% 0.025 55 / 0.94);
-  color: var(--accent-ink);
+  color: var(--pill-ink);
   box-shadow: 0 12px 28px -10px oklch(20% 0.05 50 / 0.55);
   font-size: 14px;
   animation: rise var(--dur-short) var(--ease-out);
@@ -318,7 +321,7 @@ body.bar-page {
   width: 32px;
   height: 32px;
   background: oklch(32% 0.04 55);
-  color: var(--accent-ink);
+  color: var(--pill-ink);
 }
 
 .mic--small:hover {
