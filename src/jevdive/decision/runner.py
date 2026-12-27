@@ -15,6 +15,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
@@ -28,6 +29,14 @@ log = logging.getLogger(__name__)
 
 MAX_CANDIDATES = 24
 HISTORY_LIMIT = 8
+# The decision table can synthesise its own rows, so an empty accessibility tree is
+# not a dead end (Opera GX exposes no controls at all). IDs are fixed prefixes the
+# model cannot invent: the guard checks the selected ID against these exact rows.
+LOOK_AT_SCREEN_ID = "look-at-screen"
+KEY_PREFIX = "key:"
+APP_PREFIX = "app:"
+MAX_KEY_CANDIDATES = 6
+MAX_APP_CANDIDATES = 2
 ACTION_VERB: Mapping[str, str] = {
     "press": "Press",
     "toggle": "Toggle",
@@ -35,7 +44,7 @@ ACTION_VERB: Mapping[str, str] = {
     "open_menu": "Open menu",
     "set_text": "Type into",
 }
-Outcome = Literal["verified", "abstained", "denied", "stopped", "error", "max_steps"]
+Outcome = Literal["verified", "abstained", "denied", "stopped", "error", "max_steps", "need_screen"]
 
 
 @dataclass(frozen=True)
@@ -66,10 +75,17 @@ Postcondition = Callable[[NativeObservation, NativeObservation, Candidate], "tup
 
 
 def window_changed(before: NativeObservation, after: NativeObservation, _candidate: Candidate) -> tuple[bool, str]:
-    """The default postcondition: the fresh tree differs from the one before the action."""
+    """The default postcondition: the fresh tree differs from the one before the action.
+
+    Label diff first (the controls changed); the raw tree markdown is a second signal
+    for a window whose accessibility walk reports no labelled elements at all, which is
+    what a Chromium window like Opera GX looks like.
+    """
     added, removed = _diff(before, after)
     if added or removed:
         return True, _describe_diff(added, removed)
+    if before.tree_markdown and after.tree_markdown and before.tree_markdown != after.tree_markdown:
+        return True, "the window's accessibility tree changed"
     return False, "nothing on screen changed"
 
 
@@ -124,6 +140,39 @@ def _most_relevant(controls: tuple[NativeControl, ...], goal: str) -> list[Nativ
     return sorted(controls, key=score)
 
 
+# A phrase's own regex scaffolding must never match a goal word: {OBJECT} expands to
+# filler phrases, and "open"/"make" head nearly every entry in the table.
+_PHRASE_IGNORE = frozenset({"object", "open", "make", "give", "show", "run", "use"})
+
+
+def _phrase_words(phrase: str) -> frozenset[str]:
+    """The literal words a sentence regex carries (its scaffolding and filler dropped)."""
+    return frozenset(
+        word
+        for word in re.findall(r"[a-z0-9]+", phrase.lower())
+        if len(word) >= 2 and word not in STOPWORDS and word not in _PHRASE_IGNORE
+    )
+
+
+@lru_cache(maxsize=1)
+def key_actions() -> tuple[tuple[str, str, tuple[tuple[str, ...], ...], frozenset[str], frozenset[str]], ...]:
+    """The commands table's pure key-sequence actions, ready for the decision table.
+
+    One row is (action id, its done text, the key steps, the id's words, the phrase's
+    words). Scroll distances, typing and app launches are left out: only a plain
+    ``("press", [keys])`` sequence can be offered without inventing arguments.
+    """
+    from jevdive import commands
+
+    rows = []
+    for action in commands.ACTIONS:
+        if not action.steps or any(step[0] != "press" for step in action.steps):
+            continue
+        keys = tuple(tuple(step[1]) for step in action.steps)
+        rows.append((action.id, action.done, keys, _words(action.id.replace(".", " ")), _phrase_words(action.phrase)))
+    return tuple(rows)
+
+
 def _describe_diff(added: list[str], removed: list[str]) -> str:
     parts: list[str] = []
     if added:
@@ -156,6 +205,11 @@ class DecisionRunner:
         live: Callable[[], Mapping[str, Any] | None] | None = None,
         escalate: Callable[[str, NativeObservation, list[Candidate], list[dict], bytes | None], str | None] | None = None,
         trace: Callable[[dict], None] | None = None,
+        press: Callable[[list[str]], None] | None = None,
+        start: Callable[[str | list[str]], None] | None = None,
+        apps: Callable[[str], str | None] | None = None,
+        screen: Callable[[], bytes] | None = None,
+        screen_retry: bool = True,
     ) -> None:
         self.driver = driver
         self.model = model
@@ -185,6 +239,35 @@ class DecisionRunner:
         self._live_seq: Any = None
         self.escalate = escalate
         self.trace = trace
+        # press(keys) / start(target) run one commands-table step through the app's own
+        # executor, so key and app candidates reuse the existing step semantics. Each is
+        # opt-in: without it those rows are simply not offered.
+        self.press = press
+        self.start = start
+        # apps(name) -> the program or shortcut to start (jevdive.apps.find), or None.
+        self.apps = apps
+        # screen(): the window as image bytes on demand. It is captured only when the model
+        # asks to look, or once when a text-only answer abstains (screen_retry). capture()
+        # stays the per-step image for providers that read one every step.
+        self.screen = screen
+        self.screen_retry = screen_retry
+        # Each phrase is resolved once per runner: the table is rebuilt every step, and a
+        # Start-menu walk per phrase per step would be paid again and again.
+        self._app_cache: dict[str, str | None] = {}
+
+    def capture_screen(self) -> bytes | None:
+        """The image for a look-at-screen re-ask, or None when there is nothing to capture."""
+        for source in (self.screen, self.capture):
+            if source is None:
+                continue
+            try:
+                shot = source()
+            except Exception as error:
+                self._emit({"type": "decision", "phase": "capture_failed", "detail": str(error)[:200]})
+                continue
+            if shot:
+                return shot
+        return None
 
     def _emit(self, event: dict) -> None:
         if self.trace is not None:
@@ -193,6 +276,39 @@ class DecisionRunner:
             except Exception:
                 log.debug("decision trace failed", exc_info=True)
         self.on_event(event)
+
+    def _emit_decided(self, step: int, decision: DecisionResult, candidates: list[Candidate], started: float, *, retry: bool = False) -> None:
+        """The one 'decided' event per model answer (``retry`` marks the screenshot re-ask's)."""
+        event = {
+            "type": "decision",
+            "step": step,
+            "phase": "decided",
+            "kind": decision.kind,
+            "selected_id": decision.selected_id,
+            "model": decision.model,
+            "confidence": decision.confidence,
+            "probabilities": dict(decision.probabilities),
+            "reason": decision.reason,
+            "candidates": len(candidates),
+            "ms": round((time.monotonic() - started) * 1000),
+        }
+        if retry:
+            event["retry"] = True
+        self._emit(event)
+
+    @staticmethod
+    def _scores(decision: DecisionResult, selected_id: str) -> tuple[float, float]:
+        """The selected id's score and its margin over the runner-up."""
+        top = decision.probabilities.get(selected_id, 0.0)
+        runner_up = max((value for key, value in decision.probabilities.items() if key != selected_id), default=0.0)
+        return top, top - runner_up
+
+    def _low(self, decision: DecisionResult) -> bool:
+        """Whether a picked candidate is under the score or margin floor."""
+        if decision.kind != "selected":
+            return False
+        top, margin = self._scores(decision, decision.selected_id or "")
+        return top < self.min_score or margin < self.min_margin
 
     # -- observation -------------------------------------------------------------
 
@@ -203,9 +319,80 @@ class DecisionRunner:
         )
         return NativeObservation.from_window_state(payload, expected_pid=pid, expected_window_id=window_id)
 
+    def _key_candidates(self, goal: str) -> list[Candidate]:
+        """Key sequences the goal's own words name, as ``key:<action id>`` rows.
+
+        Scored on the id's words (heavily) and the normalised phrase's words, so
+        "new tab" offers ``key:tab-new`` (ctrl+t) and "close tab" offers
+        ``key:tab-close`` (ctrl+w) without the accessibility tree saying anything.
+        """
+        if self.press is None:
+            return []
+        wanted = _words(goal)
+        if not wanted:
+            return []
+        scored: list[tuple[int, str, str, tuple[tuple[str, ...], ...]]] = []
+        for action_id, done, keys, id_words, phrase_words in key_actions():
+            shared = wanted & (id_words | phrase_words)
+            if not shared:
+                continue
+            score = 2 * len(wanted & id_words) + len(wanted & phrase_words)
+            if score < 2:  # one phrase word alone is too weak to offer a keystroke
+                continue
+            scored.append((score, action_id, done, keys))
+        scored.sort(key=lambda row: (-row[0], row[1]))
+        rows: list[Candidate] = []
+        for _score, action_id, done, keys in scored[:MAX_KEY_CANDIDATES]:
+            label = " then ".join("+".join(step) for step in keys)
+            rows.append(
+                Candidate(
+                    f"{KEY_PREFIX}{action_id.replace('.', '-')}",
+                    f"Press {label}: {done.rstrip('.')}.",
+                    arguments={"action": action_id, "steps": [list(step) for step in keys]},
+                )
+            )
+        return rows
+
+    def _app_candidates(self, goal: str) -> list[Candidate]:
+        """Installed apps the goal names, as ``app:<name>`` rows that start them."""
+        if self.apps is None:
+            return []
+        words = [word for word in re.findall(r"[a-z0-9+.-]+", goal.lower()) if len(word) >= 2 and word not in STOPWORDS]
+        tried: set[str] = set()
+        rows: list[Candidate] = []
+        for size in (3, 2, 1):  # "opera gx" before "opera", so the id names what was said
+            for index in range(len(words) - size + 1):
+                phrase = " ".join(words[index : index + size])
+                if phrase in tried:
+                    continue
+                tried.add(phrase)
+                if phrase in self._app_cache:
+                    target = self._app_cache[phrase]
+                else:
+                    try:
+                        target = self.apps(phrase)
+                    except Exception:  # a lookup that fails must never stop the table
+                        log.debug("app lookup failed for %r", phrase, exc_info=True)
+                        target = None
+                    self._app_cache[phrase] = target if isinstance(target, str) else None
+                if not isinstance(target, str) or not target.strip():
+                    continue
+                app_id = APP_PREFIX + re.sub(r"[^a-z0-9._:-]", "-", phrase)
+                if any(row.id == app_id for row in rows):
+                    continue
+                rows.append(Candidate(app_id, f"Start {phrase}: {target.strip()}", arguments={"app": phrase, "target": target.strip()}))
+                if len(rows) >= MAX_APP_CANDIDATES:
+                    return rows
+        return rows
+
     def candidates(self, observation: NativeObservation, window_id: int, goal: str = "") -> list[Candidate]:
+        # The rows the runner synthesises itself come off the same ceiling as the
+        # accessibility rows, so the table never grows past MAX_CANDIDATES.
+        synthetic = self._key_candidates(goal) + self._app_candidates(goal)
+        synthetic.append(Candidate(LOOK_AT_SCREEN_ID, "Look at the screen: capture it as an image and look again before choosing."))
         controls = eligible_controls(observation, self.platform).controls
-        controls = _most_relevant(controls, goal)[: self.max_candidates]
+        budget = max(0, self.max_candidates - len(synthetic))
+        controls = _most_relevant(controls, goal)[:budget]
         rows: list[Candidate] = []
         for control in controls:
             verb = ACTION_VERB.get(control.action, "Act on")
@@ -224,6 +411,7 @@ class DecisionRunner:
                     control=control,
                 )
             )
+        rows.extend(synthetic)
         if self.compose is not None:
             rows.append(
                 Candidate(
@@ -354,9 +542,68 @@ class DecisionRunner:
             return RunResult("verified", step, detail, last_model, history)
         return None
 
+    # -- key and app steps: the caller's executor, the same verification ----------
+
+    def _step_for(self, candidate: Candidate) -> tuple[str, Any] | None:
+        """The (kind, payload) a synthesised key/app row runs, or None without an executor."""
+        if candidate.id.startswith(KEY_PREFIX) and self.press is not None:
+            steps = candidate.arguments.get("steps")
+            if isinstance(steps, (list, tuple)) and steps and all(isinstance(step, (list, tuple)) and step for step in steps):
+                return "press", [list(step) for step in steps]
+            return None
+        if candidate.id.startswith(APP_PREFIX) and self.start is not None:
+            target = candidate.arguments.get("target")
+            return ("start", target) if isinstance(target, str) and target.strip() else None
+        return None
+
+    def _run_step(
+        self,
+        kind: str,
+        payload: Any,
+        selected: Candidate,
+        step: int,
+        before: NativeObservation,
+        pid: int,
+        window_id: int,
+        history: list[dict[str, str]],
+        last_model: str,
+    ) -> RunResult | None:
+        """Run one key sequence or app launch through the executor, then verify. None means keep going."""
+        self._emit({"type": "decision", "step": step, "phase": "acting", "selected_id": selected.id, "tool": kind})
+        try:
+            if kind == "press":
+                for keys in payload:
+                    self.press(list(keys))
+            else:
+                self.start(payload)
+        except Exception as error:  # the executor refused or failed: the task carries on from a fresh look
+            self._emit({"type": "decision", "step": step, "phase": "action_failed", "selected_id": selected.id, "detail": str(error)[:200]})
+            history.append({"selected_id": selected.id, "outcome": "failed"})
+            return None
+        after = self.observe(pid, window_id)
+        ok, detail = self.postcondition(before, after, selected)
+        self._emit({"type": "decision", "step": step, "phase": "verified" if ok else "unverified", "selected_id": selected.id, "detail": detail})
+        history.append({"selected_id": selected.id, "outcome": "verified" if ok else "no_change"})
+        if ok:
+            return RunResult("verified", step, detail, last_model, history)
+        return None
+
     # -- the loop ----------------------------------------------------------------
 
-    def run(self, goal: str, pid: int, window_id: int, history: list[dict[str, str]] | None = None) -> RunResult:
+    def run(
+        self,
+        goal: str,
+        pid: int,
+        window_id: int,
+        history: list[dict[str, str]] | None = None,
+        *,
+        with_screen: bool = False,
+    ) -> RunResult:
+        """One closed-candidate run. ``with_screen`` asks with the image on every step.
+
+        A ``need_screen`` result means the model asked to look at the screen: the caller
+        re-asks the same goal and history with ``with_screen=True``.
+        """
         history = list(history) if history else []  # a call seeds the history of the last utterance
         last_model = ""
         guard = ActionGuard()
@@ -379,39 +626,55 @@ class DecisionRunner:
                     request = replace(request, screenshot=self.capture())
                 except Exception as error:  # no screen to show: the request goes as text, as before
                     self._emit({"type": "decision", "step": step, "phase": "capture_failed", "detail": str(error)[:200]})
+            elif with_screen:  # the model asked to look, so this decision carries the image
+                shot = self.capture_screen()
+                if shot is not None:
+                    request = replace(request, screenshot=shot)
             decision: DecisionResult = choose(self.model, request)
             last_model = decision.model
-            asked = round((time.monotonic() - started) * 1000)
-            self._emit({
-                "type": "decision",
-                "step": step,
-                "phase": "decided",
-                "kind": decision.kind,
-                "selected_id": decision.selected_id,
-                "model": decision.model,
-                "confidence": decision.confidence,
-                "probabilities": dict(decision.probabilities),
-                "reason": decision.reason,
-                "candidates": len(candidates),
-                "ms": asked,
-            })
+            self._emit_decided(step, decision, candidates, started)
 
             if decision.kind == "reobserve":
                 history.append({"selected_id": "reobserve", "outcome": "reobserve"})
                 continue
 
-            selected_id = decision.selected_id or ""
-            low_confidence = False
-            if decision.kind == "selected":
-                top = decision.probabilities.get(selected_id, 0.0)
-                runner_up = max((v for k, v in decision.probabilities.items() if k != selected_id), default=0.0)
-                margin = top - runner_up
-                low_confidence = top < self.min_score or margin < self.min_margin
-                if low_confidence:
-                    self._emit({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected_id, "score": top, "margin": margin})
-                    history.append({"selected_id": selected_id, "outcome": "reobserve"})
-                    if self.escalate is None:
-                        continue  # preserve the System 1-only retry policy
+            selected_id, low_confidence = decision.selected_id or "", self._low(decision)
+            if low_confidence:
+                top, margin = self._scores(decision, selected_id)
+                self._emit({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected_id, "score": top, "margin": margin})
+
+            # -- the screenshot tier: one text-only -> image re-ask ---------------------
+            # A decision that could not settle WITHOUT the screen is re-asked once WITH it,
+            # before the LLM escalation and before the caller's agent fallback. It only runs
+            # when no image was attached to this step already, so providers that read one
+            # every step are untouched.
+            if self.screen_retry and request.screenshot is None and (decision.kind in {"abstain", "error"} or low_confidence):
+                shot = self.capture_screen()
+                if shot is not None:
+                    self._emit({
+                        "type": "decision",
+                        "step": step,
+                        "phase": "screen_retry",
+                        "kind": decision.kind,
+                        "selected_id": decision.selected_id,
+                        "detail": "Abstained without the screen; re-asking with the image",
+                    })
+                    request = replace(request, screenshot=shot)
+                    decision = choose(self.model, request)
+                    last_model = decision.model
+                    self._emit_decided(step, decision, candidates, started, retry=True)
+                    if decision.kind == "reobserve":
+                        history.append({"selected_id": "reobserve", "outcome": "reobserve"})
+                        continue
+                    selected_id, low_confidence = decision.selected_id or "", self._low(decision)
+                    if low_confidence:
+                        top, margin = self._scores(decision, selected_id)
+                        self._emit({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected_id, "score": top, "margin": margin})
+
+            if low_confidence:
+                history.append({"selected_id": selected_id, "outcome": "reobserve"})
+                if self.escalate is None:
+                    continue  # preserve the System 1-only retry policy
 
             if decision.kind in {"abstain", "error"} or low_confidence:
                 escalated_id = None
@@ -441,6 +704,14 @@ class DecisionRunner:
 
             if self.should_stop():
                 return RunResult("stopped", step, "Stopped by the user", last_model, history)
+
+            if selected_id == LOOK_AT_SCREEN_ID:
+                # Selecting it acts on nothing: the caller captures the window and re-asks
+                # the same table with the image (run(..., with_screen=True)).
+                self._emit({"type": "decision", "step": step, "phase": "need_screen", "selected_id": LOOK_AT_SCREEN_ID})
+                history.append({"selected_id": LOOK_AT_SCREEN_ID, "outcome": "need_screen"})
+                return RunResult("need_screen", step, "The model asked to look at the screen", last_model, history)
+
             offered = next((candidate for candidate in candidates if candidate.id == selected_id), None)
             confirmed = False
             if offered is not None and offered.risk:
@@ -455,7 +726,12 @@ class DecisionRunner:
             observation_id = before.snapshot_id or request.capture_id
             try:
                 selected = guard.approve(observation_id, selected_id, candidates, confirmed=confirmed)
-                if selected.tool is None and (selected.id != "type-text" or self.compose is None):
+                executable = (
+                    selected.tool is not None
+                    or (selected.id == "type-text" and self.compose is not None)
+                    or self._step_for(selected) is not None
+                )
+                if not executable:
                     raise GuardRejected("offered candidate is not executable")
                 guard.consume(observation_id, selected_id)
             except GuardRejected as error:
@@ -465,6 +741,14 @@ class DecisionRunner:
 
             if selected.id == "type-text":
                 outcome = self._type_text(goal, step, before, pid, window_id, history, last_model)
+                if outcome is not None:
+                    return outcome
+                continue
+
+            step_action = self._step_for(selected)
+            if step_action is not None:
+                kind, payload = step_action
+                outcome = self._run_step(kind, payload, selected, step, before, pid, window_id, history, last_model)
                 if outcome is not None:
                     return outcome
                 continue

@@ -1854,6 +1854,22 @@ class Engine:
 
             return capture(self.cfg.screenshot_max_width, grid=False).jpeg()
 
+        from jevdive import apps as app_finder
+        from jevdive import context as ctx
+        from jevdive.actions import Executor
+
+        def press_keys(keys: list[str]) -> None:
+            """A key action from the table: the shortcut goes to the window the task is working on."""
+            ctx.focus_handle(window)
+            Executor(self.cfg.mouse_speed).press(list(keys))
+
+        def start_app(target: str | list[str]) -> None:
+            Executor(self.cfg.mouse_speed).start(target)
+
+        def look() -> bytes:
+            """The image for a look-at-screen decision: whatever the screen holds right now."""
+            return shot()
+
         answer = ""
         try:
             model = self.decision_provider()
@@ -1889,8 +1905,18 @@ class Engine:
                     capture=shot if self.cfg.decision_images else None,
                     escalate=escalate,
                     trace=trace,
+                    press=press_keys,
+                    start=start_app,
+                    apps=app_finder.find,
+                    screen=look,
                 )
                 result = runner.run(goal, pid, window, history=self.call_history if self.call_active else None)
+                if result.outcome == "need_screen":
+                    # The decision model asked to look at the screen: capture it and decide again with the image.
+                    image = runner.capture_screen()
+                    if image is not None:
+                        self.emit({"type": "decision", "phase": "screen_reask"})
+                        result = runner.run(goal, pid, window, history=result.history, with_screen=True)
             if self.call_active:  # a call keeps the goal and the CUA history for the next utterance
                 self.call_history = list(result.history)
                 self.call_goal = goal
@@ -2300,6 +2326,8 @@ def _decision_answer(result) -> str:
         return "Stopped."
     if result.outcome == "error":
         return f"The decision model did not answer ({result.detail})."
+    if result.outcome == "need_screen":
+        return "I need to look at the screen for that, and I could not capture it."
     return f"Nothing changed after {result.steps} steps."
 
 

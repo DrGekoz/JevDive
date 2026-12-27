@@ -444,9 +444,10 @@ def test_the_table_is_goal_ranked_capped_and_always_offers_reobserve_and_abstain
     request = seen[0]
     ids = [c["id"] for c in request.candidates]
     assert ids[0] == "ax:button:save"  # the goal names it, so the cap cannot drop it
-    assert ids[-2:] == ["reobserve", "abstain"]
-    assert len(ids) == 24 + 2
-    assert all(c.get("source") == "ax" for c in request.candidates[:-2])
+    assert ids[-3:] == ["look-at-screen", "reobserve", "abstain"]
+    assert len(ids) == 24 + 2  # the synthesised rows come off the same ceiling
+    assert all(c.get("source") == "ax" for c in request.candidates if c["id"].startswith("ax:"))
+    assert all("source" not in c for c in request.candidates if not c["id"].startswith("ax:"))
     assert request.schema == "cua.jev_choice_request_v2"
     assert request.elements and all(set(e) == {"role_class", "label", "state"} for e in request.elements)
     assert "click" not in json.dumps(request.provider_observation())
