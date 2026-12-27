@@ -543,8 +543,24 @@ class Engine:
     def _route_input(self, text: str) -> bool:
         from jevdive import route
 
+        started = time.monotonic()
         route_result = route.classify(text, self.cfg)
         kind = route_result["kind"]
+        # Routing telemetry: every input says which road it took and how sure the scorer was.
+        # A miss recorded here becomes a row in tests/test_routing_corpus.py.
+        self.emit({
+            "type": "route",
+            "text": text[:200],
+            "kind": kind,
+            "action_id": route_result.get("action_id") or route_result.get("best_action_id"),
+            "target": route_result.get("target"),
+            "hint": route_result.get("hint"),
+            "needs_target": bool(route_result.get("needs_target")),
+            "score": round(float(route_result.get("score") or 0.0), 3),
+            "margin": round(float(route_result.get("margin") or 0.0), 3),
+            "candidates": list(route_result.get("candidates") or [])[:24],
+            "ms": round((time.monotonic() - started) * 1000, 1),
+        })
         if kind == "prompt":
             self.write_prompt(route_result["idea"])
             return True
