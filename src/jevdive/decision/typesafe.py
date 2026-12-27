@@ -69,7 +69,13 @@ class TypeSafeDecisionModel:
                 from typesafe_sdk import Image
             except ImportError as error:
                 raise OpenJevError("missing_base_url", "the TypeSafe SDK has no Image support: update typesafe_sdk") from error
-            state["screen"] = Image(image)
+            try:  # the provider refuses any edge outside 280..1568
+                from .screen_image import fit
+
+                shot = fit(image)
+            except Exception:  # an unreadable capture goes as it came; the provider decides
+                shot = image
+            state["screen"] = Image(shot)
             extra["extra_headers"] = {"TypeSafe-Danger-Zone-Images": "true"}
         question = {"candidate": Choice(instructions=request.goal, criteria=request.criteria)}
         try:

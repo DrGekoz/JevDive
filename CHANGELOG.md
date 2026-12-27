@@ -3,6 +3,42 @@
 Newest first. Anything older than the first entry here lives in the GitHub releases
 (`https://github.com/DrGekoz/JevDive/releases`) and in `docs/ARCHITECTURE.md`.
 
+## 0.11.0 - 2026-12-27
+
+### Added
+
+- **Every reply is drawn on screen.** A closed-choice decision picks the style per reply - text on
+  screen, a pointer, a box, a circle, or an arrow around the control or window the answer is about -
+  and JevDive draws it on the overlay instead of printing the answer in the bar. `none` prints in
+  the bar as before. Toggle: **Annotate Answers** on the Decision Model tab (on by default).
+  Geometry comes from the answer's own anchor (the control or window it names); the model chooses a
+  style, never a coordinate.
+- **The agent cursor follows the decision.** Every pointer action the decision model picks is
+  dispatched with the driver session label, so cua-driver's own agent cursor (the second, drawn
+  pointer) glides to the chosen control or point. Shown before the first pointer action, hidden when
+  the run ends; keyboard-only decisions never show it. It only ever follows - the model picks an id
+  from the runner's table, and `move_cursor` is sent `scope: window` (never the real desktop pointer).
+- **The full action list.** When the decision model abstains on - or is not confident about - the
+  24-row shortlist, the same goal is re-asked against every action CUA can perform: every offerable
+  cua-driver tool whose arguments bind to the observation, every key sequence in the commands table,
+  every app the goal names, plus the observed controls (`decision` phase `full_table`, once per run).
+  The table is still closed - ActionGuard approves only ids the runner offered, and the runner owns
+  every argument. Key parsing no longer swallows the rest of the sentence: "press ctrl+t and type x"
+  binds a press of ctrl+t.
+- **Jev with images actually sees the screen again.** TypeSafe refuses any image edge outside
+  280..1568 px (`400 Invalid image dimensions`), which is why every screenshot request had been
+  silently retried text-only. Captures are now fitted into that window (scaled down, short side
+  padded, never stretched) before they are sent; a live 1920x1080 desktop capture returns 200.
+
+### Fixed
+
+- The update / changelog popup's X and Close button work. `create()` in `desktop/src/main.ts`
+  swallowed the close event for every window except Settings, so the popup could not be closed at
+  all; now only the bar intercepts close (Alt+F4 hides it).
+- Field-bound typing: blind `type-text` is replaced by `type:<control>` rows that send the observed
+  token and read the field back to verify the text landed; clicking a field no longer counts as
+  finishing the task; an occluded window offers `reveal-window` behind the Allow gate.
+
 ## 0.10.1 - 2026-12-27
 
 - A written prompt is typed into the app you were in. "engineer a prompt for X" / "write me a

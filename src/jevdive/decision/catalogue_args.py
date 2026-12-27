@@ -157,6 +157,11 @@ def key_list(goal: str) -> tuple[str, ...]:
     raw = tail(goal, r"\b(?:press|hit|hotkey|shortcut)")
     if not raw:
         return ()
+    # One keystroke the sentence names, not the rest of the sentence: "press ctrl+t and type x"
+    # is a press of ctrl+t. Articles and a trailing "key" are the sentence's, not the key's.
+    raw = re.split(r"\s+(?:and|then)\s+|,", raw.casefold())[0]
+    raw = re.sub(r"^(?:the|a|an)\s+", "", raw.strip())
+    raw = re.sub(r"\s+key$", "", raw)
     aliases = {"return": "enter", "escape": "esc", "control": "ctrl", "windows": "win", "spacebar": "space"}
     keys = tuple(aliases.get(part, part) for part in re.split(r"\s*\+\s*", raw.casefold()))
     valid = r"[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4])|enter|esc|tab|up|down|left|right|home|end|pageup|pagedown|delete|backspace|insert|ctrl|win|shift|alt|space"
@@ -425,6 +430,24 @@ class ArgumentParser:
                     or tool == "clipboard_read" and not args.get("include_text"))
         return Grounded(f"cua:{tool}", tool, description[:180].rstrip() + ".", freeze(args),
                         frozenset() if readonly else frozenset({capability.kind}), control)
+
+    def full_band(self, tools: Mapping[str, Any]) -> tuple[Grounded, ...]:
+        """The full action list: every offerable driver tool bound to this observation.
+
+        No word filter and no CAP - this is what the decision model picks from when the
+        shortlist found nothing, or when the shortlist's pick was not good enough. A tool
+        whose arguments cannot be grounded here (bind returns None) is left out rather than
+        offered with invented values.
+        """
+        rows = []
+        for candidate_id in catalogue.candidate_ids(tools):
+            _, tool = candidate_id.split(":", 1)
+            if tool not in RULES:
+                continue
+            row = self.bind(tool, tools[tool])
+            if row is not None:
+                rows.append(row)
+        return tuple(rows)
 
     def band(self, tools: Mapping[str, Any]) -> tuple[Grounded, ...]:
         matched = []

@@ -222,7 +222,8 @@ def test_reveal_never_reuses_the_pre_reveal_snapshot_or_reports_success_by_itsel
     )
     assert result.outcome == "abstained" and result.steps == 3
     assert result.history == [{"selected_id": "reveal-window", "outcome": "no_change"}]
-    assert [request.snapshot_id for request in model.requests] == ["s00000001", "s00000002"]
+    # the abstain is re-asked once against the full action list, on the same snapshot
+    assert [request.snapshot_id for request in model.requests] == ["s00000001", "s00000002", "s00000002"]
     assert [name for name, _ in driver.calls] == ["get_window_state", "bring_to_front", "get_window_state", "get_window_state"]
 
 

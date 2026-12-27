@@ -43,6 +43,8 @@ KEY_PREFIX = "key:"
 APP_PREFIX = "app:"
 MAX_KEY_CANDIDATES = 6
 MAX_APP_CANDIDATES = 2
+MAX_WIDE_KEYS = 18  # every key sequence the commands table carries in the full action list
+MAX_WIDE_CONTROLS = 10  # observed controls offered beside the full action list
 ACTION_VERB: Mapping[str, str] = {
     "press": "Press",
     "toggle": "Toggle",
@@ -333,7 +335,7 @@ class DecisionRunner:
         )
         return NativeObservation.from_window_state(payload, expected_pid=pid, expected_window_id=window_id)
 
-    def _key_candidates(self, goal: str) -> list[Candidate]:
+    def _key_candidates(self, goal: str, wide: bool = False) -> list[Candidate]:
         """Key sequences the goal's own words name, as ``key:<action id>`` rows.
 
         Scored on the id's words (heavily) and the normalised phrase's words, so
@@ -343,20 +345,23 @@ class DecisionRunner:
         if self.press is None:
             return []
         wanted = _words(goal)
-        if not wanted:
+        if not wanted and not wide:
             return []
         scored: list[tuple[int, str, str, tuple[tuple[str, ...], ...]]] = []
         for action_id, done, keys, id_words, phrase_words in key_actions():
             shared = wanted & (id_words | phrase_words)
-            if not shared:
-                continue
             score = 2 * len(wanted & id_words) + len(wanted & phrase_words)
-            if score < 2:  # one phrase word alone is too weak to offer a keystroke
+            # The shortlist needs a shared word and a real score; the full action list
+            # carries every key sequence, the goal's own words only ordering them.
+            if wide:
+                if shared:
+                    score += 1
+            elif not shared or score < 2:  # one phrase word alone is too weak to offer a keystroke
                 continue
             scored.append((score, action_id, done, keys))
         scored.sort(key=lambda row: (-row[0], row[1]))
         rows: list[Candidate] = []
-        for _score, action_id, done, keys in scored[:MAX_KEY_CANDIDATES]:
+        for _score, action_id, done, keys in scored[:MAX_KEY_CANDIDATES if not wide else MAX_WIDE_KEYS]:
             label = " then ".join("+".join(step) for step in keys)
             rows.append(
                 Candidate(
@@ -400,7 +405,17 @@ class DecisionRunner:
         return rows
 
     def candidates(self, observation: NativeObservation, window_id: int, goal: str = "", *,
-                   browser: BrowserTab | None = None) -> list[Candidate]:
+                   browser: BrowserTab | None = None, wide: bool = False) -> list[Candidate]:
+        """The action table for one decision; ``wide`` is the full action list.
+
+        The default table is the shortlist: what the goal's own words and the accessibility
+        tree make relevant, inside one ``max_candidates`` ceiling. ``wide`` drops the shortlist
+        filter - every offerable cua-driver tool the argument parser can bind, every key
+        sequence the commands table carries, every app the goal names, and the observed
+        controls. Both tables are equally closed: the model still returns only an id from the
+        rows the runner built, and ActionGuard approves nothing that was not offered, so
+        widening the menu never lets a model invent an action, target or argument.
+        """
         tools = getattr(self.driver, "tools", None) or {}
         synthetic = []
         target = reveal_target(observation, tools)
@@ -409,7 +424,7 @@ class DecisionRunner:
                 REVEAL_WINDOW_ID, "Bring the covered window to the front and look again before acting.",
                 tool="bring_to_front", arguments=MappingProxyType(target), risk=frozenset({"foreground"}),
             ))
-        synthetic.extend(self._key_candidates(goal) + self._app_candidates(goal))
+        synthetic.extend(self._key_candidates(goal, wide=wide) + self._app_candidates(goal))
         synthetic.append(Candidate(LOOK_AT_SCREEN_ID, "Look at the screen: capture it as an image and look again before choosing."))
 
         entries = ({entry.control.id: entry for entry in text_entries(observation, self.platform, tools)}
@@ -423,50 +438,65 @@ class DecisionRunner:
                 "Write the text the goal asks for with the LLM and type it into the already focused field.",
             ))
 
+        controls = () if is_occluded(observation) else eligible_controls(observation, self.platform).controls
+        parser = ArgumentParser(observation, self.platform, goal, browser, self.session, target is not None)
+
+        def control_rows(limit: int) -> list[Candidate]:
+            built: list[Candidate] = []
+            for control in _most_relevant(controls, goal):
+                if len(built) >= limit:
+                    break
+                state = element_state(control)
+                if (entry := entries.get(control.id)) is not None:
+                    built.append(Candidate(
+                        entry.id, f"Write and enter the requested text in “{control.label}” ({state}).",
+                        tool=entry.tool, arguments=MappingProxyType(entry.target_arguments()), text_entry=entry,
+                    ))
+                    if len(built) >= limit:
+                        break
+                if control.role_class == "text_input":
+                    if not observation.snapshot_id or control.element_token != f"{observation.snapshot_id}:{control.element_index}":
+                        continue
+                    description = f"Put the cursor in “{control.label}” ({state}); focus only, without typing."
+                else:
+                    verb = ACTION_VERB.get(control.action, "Act on")
+                    description = f"{verb} {control.role_class} “{control.label}” ({state})"
+                built.append(
+                    Candidate(
+                        id=control.id,
+                        description=description,
+                        tool="click",
+                        arguments={
+                            "pid": observation.pid,
+                            "window_id": window_id,
+                            "element_token": control.element_token,
+                            "delivery_mode": "background",
+                        },
+                        risk=control.risk,
+                        control=control,
+                    )
+                )
+            return built
+
+        if wide:
+            # The full action list: no shortlist ceiling (request.MAX_CANDIDATES is the outer
+            # bound). The controls that are on screen lead, then every action CUA can perform.
+            rows = control_rows(MAX_WIDE_CONTROLS)
+            rows.extend(synthetic)
+            rows.extend(Candidate(row.id, row.description, row.tool, row.arguments, row.risk, row.control)
+                        for row in parser.full_band(tools))
+            rows.append(Candidate("reobserve", "Look again before acting; the current view may be stale."))
+            rows.append(Candidate("abstain", "Stop without acting; nothing here matches the goal."))
+            return rows
+
         # Every action, including typing and recovery, shares one ceiling. Only
         # reobserve and abstain sit outside it. Covered AX trees may be stale.
         synthetic = synthetic[:max(0, self.max_candidates)]
         budget = max(0, self.max_candidates - len(synthetic))
-        controls = () if is_occluded(observation) else eligible_controls(observation, self.platform).controls
         # Keep room for a field write and its focus action ahead of fallback reads.
         keep_ax = min(budget, 2 if entries else bool(controls))
-        band = ArgumentParser(observation, self.platform, goal, browser, self.session, target is not None).band(tools)
-        band = band[:budget - keep_ax]
-        budget -= len(band)
-        rows: list[Candidate] = []
-        for control in _most_relevant(controls, goal):
-            if len(rows) >= budget:
-                break
-            state = element_state(control)
-            if (entry := entries.get(control.id)) is not None:
-                rows.append(Candidate(
-                    entry.id, f"Write and enter the requested text in “{control.label}” ({state}).",
-                    tool=entry.tool, arguments=MappingProxyType(entry.target_arguments()), text_entry=entry,
-                ))
-                if len(rows) >= budget:
-                    break
-            if control.role_class == "text_input":
-                if not observation.snapshot_id or control.element_token != f"{observation.snapshot_id}:{control.element_index}":
-                    continue
-                description = f"Put the cursor in “{control.label}” ({state}); focus only, without typing."
-            else:
-                verb = ACTION_VERB.get(control.action, "Act on")
-                description = f"{verb} {control.role_class} “{control.label}” ({state})"
-            rows.append(
-                Candidate(
-                    id=control.id,
-                    description=description,
-                    tool="click",
-                    arguments={
-                        "pid": observation.pid,
-                        "window_id": window_id,
-                        "element_token": control.element_token,
-                        "delivery_mode": "background",
-                    },
-                    risk=control.risk,
-                    control=control,
-                )
-            )
+        band = parser.band(tools)[:budget - keep_ax]
+        rows = control_rows(budget - len(band))
         rows.extend(synthetic)
         rows.extend(Candidate(row.id, row.description, row.tool, row.arguments, row.risk, row.control) for row in band)
         rows.append(Candidate("reobserve", "Look again before acting; the current view may be stale."))
@@ -741,6 +771,7 @@ class DecisionRunner:
         invalidated_snapshots: set[str] = set()
         pending_reveal: tuple[dict[str, str], str | None] | None = None
         browser: BrowserTab | None = None
+        wide_done = False  # the full action list is offered once, on the first unsettled answer
         for step in range(1, self.max_steps + 1):
             if self.should_stop():
                 return RunResult("stopped", step - 1, "Stopped by the user", last_model, history)
@@ -785,6 +816,37 @@ class DecisionRunner:
             if low_confidence:
                 top, margin = self._scores(decision, selected_id)
                 self._emit({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected_id, "score": top, "margin": margin})
+
+            # -- the full action list -----------------------------------------------------
+            # A pick that did not settle on the shortlist is re-asked against EVERY action CUA
+            # can perform: the fuzzy shortlist is a convenience, never the limit of what the
+            # model may choose. One closed table again - the same ActionGuard approves the pick,
+            # so a wider menu never widens what the model can make up.
+            if not wide_done and (decision.kind in {"abstain", "error"} or low_confidence) and (getattr(self.driver, "tools", None) or {}):
+                wide_done = True
+                wide = (self.candidates(before, window_id, goal, browser=browser, wide=True) if browser is not None
+                        else self.candidates(before, window_id, goal, wide=True))
+                if len(wide) > len(candidates):
+                    candidates = [replace(candidate, arguments=MappingProxyType(dict(candidate.arguments)))
+                                  for candidate in wide]
+                    wire = self.request_for(goal, before, candidates, history)
+                    request = DecisionRequest.from_validated(validate_request(wire))
+                    if request.screenshot is None and self.capture is not None:
+                        try:
+                            request = replace(request, screenshot=self.capture())
+                        except Exception as error:  # no screen to show: the full table goes as text
+                            self._emit({"type": "decision", "step": step, "phase": "capture_failed", "detail": str(error)[:200]})
+                    self._emit({"type": "decision", "step": step, "phase": "full_table", "offered": len(candidates)})
+                    decision = choose(self.model, request)
+                    last_model = decision.model
+                    self._emit_decided(step, decision, candidates, started, retry=True)
+                    if decision.kind == "reobserve":
+                        history.append({"selected_id": "reobserve", "outcome": "reobserve"})
+                        continue
+                    selected_id, low_confidence = decision.selected_id or "", self._low(decision)
+                    if low_confidence:
+                        top, margin = self._scores(decision, selected_id)
+                        self._emit({"type": "decision", "step": step, "phase": "low_confidence", "selected_id": selected_id, "score": top, "margin": margin})
 
             # -- the screenshot tier: one text-only -> image re-ask ---------------------
             # A decision that could not settle WITHOUT the screen is re-asked once WITH it,

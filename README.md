@@ -75,14 +75,14 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 
 ## Stats
 
-**JevDive itself** (v0.10.1, `git rev-list --count HEAD` = 75 commits, 30 tagged releases):
+**JevDive itself** (v0.11.0, `git rev-list --count HEAD` = 85 commits, 32 tagged releases):
 
 | | |
 | --- | --- |
-| Engine | 16,066 lines of Python across 54 modules (`src/jevdive/`) |
-| Desktop shell | 5,141 lines of TypeScript (`desktop/src/`, Electron + electron-forge) |
+| Engine | 18,181 lines of Python across 63 modules (`src/jevdive/`) |
+| Desktop shell | 5,174 lines of TypeScript (`desktop/src/`, Electron + electron-forge) |
 | STT sidecar | a fork of Handy: 39,358 lines of Rust under `stt/`, shipped as `jevdive-stt.exe` |
-| Tests | **1,097** collected by pytest (39 files), plus a Linux CI runner for the engine and a Windows release job |
+| Tests | **1,190** collected by pytest (50 files), plus a Linux CI runner for the engine and a Windows release job |
 | Platforms | Windows 10/11 installers built in CI (`npm run make`), engine frozen by `packaging/build_engine.ps1` |
 | Licence | MIT, upstream credits in [NOTICE](NOTICE) |
 
@@ -169,6 +169,8 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 **Models**
 
 - Decision Model tab: provider rows with keys (in the credential store) and live status, a chain editor, a Test button that sends a fixed choice and shows the pick, confidence and latency, the local Kev models with a fits-your-GPU badge, a Download button on any local model whose GGUF is not on disk yet (progress bar, percentage, and Start enabled the moment it finishes), and a Hugging Face GGUF search with resumable sha256-checked downloads.
+- **The full action list.** The decision table leads with what the goal's words and the accessibility tree make relevant (24 rows). When Jev abstains on that shortlist - or is not confident - the same goal is re-asked against every action CUA can perform: every offerable cua-driver tool whose arguments bind to what is observed, every key sequence in the commands table and every app the goal names. Both tables are closed: the model returns an id the runner offered and ActionGuard approves nothing else, so no model ever invents a tool, target or argument.
+- **The agent cursor.** Decisions that click or drag are dispatched with the driver session label, so cua-driver's own drawn cursor glides to the control the decision model picked.
 - **Jev with images (experimental)**: a toggle on the Decision Model tab sends the screenshot with each decision request (`TypeSafe-Danger-Zone-Images: true`, the screen as `screen` in the state) so Jev picks actions from what is on the screen. The panel warns that it is experimental and that image tokens raise API costs; turning it on switches the LLM vision loop off and leaves the LLM conversational only (write text, answer you).
 - Local Kev servers: one supervised server at a time (Kev-4B/9B/27B on the CUDA llama-server, Kev-0.8B via `kev.serve`, Cua-S1-4B), switched by model with a VRAM wait, one restart after a crash then unhealthy, and no orphan left on exit.
 - GPU-only local inference: the managed llama-server is the CUDA build, `jevdive gpu` and `jevdive doctor` verify the GPU and the build, and every launch goes through `gpu.llama_args` (`--device CUDA0 --gpu-layers 99`, flash attention, `--spec-type` with a drafter). There is no CPU fallback.
@@ -220,7 +222,8 @@ Both the decision model and the LLM support **ordered fallback chains**: a quota
 | **v0.8.0** | Setup installs the STT sidecar (`jevdive-stt.exe` rides beside the engine and lands in `tools/jevdive-stt/`), a fresh install builds its venv from the bundled jevdive wheel so Setup never asks PyPI, Settings opens on the General tab (General · Decision Model · LLM · Voice & STT), and the footer carries a v0.8.0 / Up to date — Update available chip that opens the update window |
 | **v0.8.1** | Installing or updating no longer wipes the environment: the data root moved out of the folder Squirrel empties on every setup (`%LOCALAPPDATA%\JevDiveData`), with a one-time move of whatever an older version left behind |
 | **v0.9.0** | One installer for the whole program: `JevDiveSetup.exe` carries llama-server + CUDA, `magnitude-inference`, cua-driver, uv, the STT sidecar, a pinned Python 3.11 archive and the full wheelhouse beside the engine, so Setup unpacks everything offline with nothing downloaded; only models stay separate downloads inside the app |
-| **v0.10.1** (this release) | Written prompts are typed into the app you were in (the bar answers with one line and keeps the clipboard copy); the beacon and the bar keep their size while dragged (`setPosition` on a transparent window grew them every tick, `setBounds` pins them). |
+| **v0.11.0** (this release) | Every reply is drawn on screen (text / pointer / box / circle / arrow around the control it is about) instead of printed in the bar, chosen per reply by the decision model; cua-driver's agent cursor follows every pointer action the decision model picks; a decision that abstains on the 24-row shortlist is re-asked against the full action list (every bindable cua-driver tool, every key sequence, every app the goal names); TypeSafe images work again - captures are fitted to its 280..1568 px window instead of 400ing; the update/changelog popup closes; typing is field-bound and read back |
+| **v0.10.1** | Written prompts are typed into the app you were in (the bar answers with one line and keeps the clipboard copy); the beacon and the bar keep their size while dragged (`setPosition` on a transparent window grew them every tick, `setBounds` pins them). |
 | **v0.10.0** | Reads the screen: "summarize what's on the page" and 26 more phrasings across 8 intents are answered by the LLM chain from the live screenshot (window control text when nothing in the chain sees), typed or spoken; a question or writing ask that names nothing on the computer is answered conversationally with the last turns as context; every LLM provider composes text, including ChatGPT / OpenCode / Gemini CLI through their own CLIs with no API key (the ChatGPT path keeps one warm app-server and a fresh thread per request - the "not set up as a text composer" refusal is gone); when Jev abstains, errors or is unsure the LLM chain chooses from the same closed candidate table, every pick re-checked by a fail-closed action guard and traced to JSONL; and the jev-use protocol ships standalone as `jevdive judge` / `jevdive gate` with its routing skill inside the app (`jevdive skill jev-use`) |
 | **v0.9.13** | Saving settings from the LLM tab answers again (the IPC payload cap sat at 20 fields while settings.save had grown to 21 - "payload has too many fields"); dragging the bar moves it now - every pointer move is sent to the main process instead of a cursor-polling timer that fought the layout pass, so no flicker and no snap-back; a decision model that fails says why (model_error now carries the real message, an image the provider refuses is retried as text, and the screenshot agent picks the task up); 142 Modelless Actions each answer many phrasings, and prompt engineering turns a rough idea into a full agent prompt on the clipboard |
 | **v0.9.12** | Clicking anywhere off the bar hides it, and the bar can be dragged by its card to any spot (remembered across restarts, clamped to the display it was left on); the settings cog is redrawn as a proper upright gear and is pure white on the night bar; the bar's logo is the transparent keycap |

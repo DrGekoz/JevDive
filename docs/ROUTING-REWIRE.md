@@ -104,3 +104,25 @@ asks for the screenshot:
    The model picks the id from the table (guard-checked, no invented arguments); the composer
    produces only the literal text for `adapt`/`retry`/`edit`. Enter is its own gated action and
    is armed only once the typed text is verified present. Silence expires the state.
+
+## Implementation status (shipped in v0.11.0)
+
+- One router: `route.classify` in `_route_input`, called by `run_task` and by `_stt_event`.
+- Screen is conditional: no rule-based gate; `look-at-screen` is a first-class decision candidate and
+  the screenshot rides every decision only because `decision_images` is on, with a one-shot
+  screenshot re-ask (`screen_retry`) when a text-only answer abstains.
+- Full action list: `DecisionRunner.candidates(..., wide=True)` offers every offerable cua-driver
+  tool the argument parser can bind, every key sequence in the commands table and every app the
+  goal names - the shortlist (24 rows) is re-asked against it on the first abstain or low-confidence
+  pick (`phase: full_table`, once per run). Wire ceiling raised: `MAX_CANDIDATES` 32 -> 128,
+  `MAX_INPUT_BYTES` 64 KiB -> 256 KiB. The table is still closed: ActionGuard approves only offered
+  ids and the runner owns every argument.
+- The 21 withheld driver tools (script/session/cursor-admin) stay out of the catalogue by design.
+- TypeSafe images fixed: the provider refuses any edge outside 280..1568 px (`400 Invalid image
+  dimensions`). `decision/screen_image.py` fits each capture into that window (scale down, pad the
+  short side, never stretch); a real 1920x1080 desktop capture now returns 200 with the image sent.
+- Target window: `_decision_target` scores window titles against the goal's words, then the window
+  remembered at summon time, then the foreground window; `_focus_route_target` does the same for
+  the exact/fuzzy table paths.
+- Agent is the last fallback: `abstained`/`error` with `fallback=agent` only after the screenshot
+  re-ask and the LLM escalation both declined.
